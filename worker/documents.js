@@ -108,6 +108,20 @@ export function renderGuide(pathname, publication, repo) {
   return {status:200, title:escape(doc.title), html:aside + article + toc};
 }
 
+export function renderApps({data, current}, repo) {
+  const project = 'https://github.com/' + repo;
+  const source = project + '/blob/' + data.commit;
+  const articles = data.documents.filter(doc => /^apps\/[^/]+\.md$/.test(doc.file) && doc.file !== 'apps/README.md');
+  const entries = articles.map(doc => {
+    const {body} = renderBody(doc, data.documents, source);
+    return '<article>' + body.replace('<h1 ', '<h2 ').replace('</h1>', '</h2>') + '</article>';
+  });
+  const label = current ? 'GitHub · ' : 'Saved copy · ';
+  const revision = '<a class="revision" href="' + project + '/commit/' + data.commit + '">' + label + data.commit.slice(0, 9) + '</a>';
+  if (!entries.length) return {status:503, html:'<p>Application list unavailable.</p>' + revision};
+  return {status:200, html:entries.join('') + revision};
+}
+
 export async function documentation(request, env, publication, repo) {
   const url = new URL(request.url);
   const file = publication.data.documents.find(d => '/docs/' + encodePath(d.file) === url.pathname);
@@ -119,9 +133,10 @@ export async function documentation(request, env, publication, repo) {
     if (!/^image\/(png|webp|jpeg|gif)\b/i.test(type)) return new Response(null, {status:415});
     return new Response(asset.body, {headers:{'Content-Type':type, 'Cache-Control':'public, max-age=120','X-Content-Type-Options':'nosniff'}});
   }
-  const shell = await env.ASSETS.fetch(new URL('/docs', url));
+  const apps = url.pathname === '/apps';
+  const shell = await env.ASSETS.fetch(new URL(apps ? '/apps' : '/docs', url));
   if (!shell.ok) return shell;
-  const page = renderGuide(url.pathname, publication, repo);
+  const page = apps ? renderApps(publication, repo) : renderGuide(url.pathname, publication, repo);
   const html = (await shell.text()).replace('<!--title-->', () => page.title + ' · ')
     .replace('<!--reader-->', () => page.html);
   const headers = new Headers({'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'no-cache', 'X-Source-Revision':publication.data.commit, 'X-Source-Status':publication.current ? 'github' : 'snapshot'});

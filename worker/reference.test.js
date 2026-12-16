@@ -5,13 +5,28 @@ import {readFileSync} from 'node:fs';
 import {zipSync, strToU8} from 'fflate';
 import {catalogue} from './catalog.js';
 import {graph, published} from './published.js';
-import {renderGuide} from './documents.js';
+import {renderApps, renderGuide} from './documents.js';
 
 // Only the tracked names are used. Do not copy the working tree into fixtures.
 const tracked = execFileSync('git', ['ls-files', '-z', '--', 'docs', 'Cargo.toml', ':(glob)**/Cargo.toml', ':(glob)**/src/**/*.rs']).toString().split('\0').filter(Boolean);
 const files = Object.fromEntries(tracked.map(file => ['tree/' + file,
   file.endsWith('Cargo.toml') || /\.(md|json)$/.test(file) ? readFileSync(file) : new Uint8Array()]));
 const data = catalogue(zipSync(files), 'a'.repeat(40));
+
+test('the applications directory follows the same revision and serves local illustrations', () => {
+  const profile = revision({
+    'docs/apps/sample.md':'# Example\n\n![Artwork](../assets/icon.webp)\n\n[Project](https://example.org/)',
+    'docs/assets/icon.webp':'image',
+  });
+  const state = {data:catalogue(profile, 'd'.repeat(40)), current:true};
+  const page = renderApps(state, 'test/repo');
+  assert.equal(page.status, 200);
+  assert.match(page.html, /<h2 [^>]+>Example<\/h2>/);
+  assert(page.html.includes('src="/docs/assets/icon.webp?raw=1"'));
+  assert(page.html.includes('href="https://example.org/"'));
+  assert(page.html.includes('/commit/' + state.data.commit));
+  assert.equal(renderApps({data:catalogue(revision(), 'e'.repeat(40))}, 'test/repo').status, 503);
+});
 
 test('workspace packages, aliases and target conditions agree with Cargo metadata', () => {
   const expected = JSON.parse(execFileSync('python3', ['-c', "import runpy;print(runpy.run_path('tools/site.py')['snapshot']())"]));

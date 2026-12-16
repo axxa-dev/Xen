@@ -1,5 +1,3 @@
-import { createRelief } from './relief.js?v=d7aa706a7d';
-
 // The engraved sky is static geometry. The three waves change shape each frame.
 const art = document.querySelector('.art');
 const sky = art.querySelector('#stars');
@@ -39,8 +37,6 @@ const swells = [
 const width = 760, height = 370, step = 4;
 const crest = new Float32Array(width / step + 1);
 const spacing = new Float32Array(crest.length);
-waves.scale(2, 2);
-waves.strokeStyle = '#ffd198';
 
 function drawWaves(t) {
   waves.clearRect(0, 0, width, height);
@@ -76,19 +72,25 @@ function drawWaves(t) {
   }
 }
 
-let tiltTitle;
-createRelief(document.querySelector('#hero-title')).then(render => { tiltTitle = render; });
-
 let elapsed = 0, lastFrame = null, frame = null;
 function animateHero(now) {
   const dt = lastFrame === null ? 0 : Math.min(now - lastFrame, 100) / 1000;
   elapsed += dt;
   lastFrame = now;
   drawWaves(elapsed);
-  tiltTitle?.(dt);
   frame = requestAnimationFrame(animateHero);
 }
-drawWaves(0);
+// Match the backing store to the pixels actually displayed. A small screen
+// should not repaint a fixed 1520 × 740 bitmap for every pointer frame.
+new ResizeObserver(([entry]) => {
+  const scale = Math.min(2, entry.contentRect.width * devicePixelRatio / width);
+  if (!scale) return;
+  waves.canvas.width = Math.round(width * scale);
+  waves.canvas.height = Math.round(height * scale);
+  waves.setTransform(waves.canvas.width / width, 0, 0, waves.canvas.height / height, 0, 0);
+  waves.strokeStyle = '#ffd198';
+  drawWaves(elapsed);
+}).observe(waves.canvas);
 
 const button=document.querySelector('#motion');
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');

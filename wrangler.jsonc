@@ -9,7 +9,7 @@
     "directory": "./site",
     "binding": "ASSETS",
     "html_handling": "drop-trailing-slash",
-    "run_worker_first": ["/docs", "/docs/*", "/architecture/map.json"]
+    "run_worker_first": ["/docs", "/docs/*", "/apps", "/architecture/map.json"]
   },
   "routes": [{ "pattern": "xen.axxa.dev", "custom_domain": true }]
 }

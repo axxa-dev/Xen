@@ -34,7 +34,7 @@ async function starCount() {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    const docs = url.pathname === '/docs' || url.pathname.startsWith('/docs/');
+    const docs = url.pathname === '/docs' || url.pathname.startsWith('/docs/') || url.pathname === '/apps';
     if (docs || url.pathname === '/architecture/map.json') {
       if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, {status:405, headers:{Allow:'GET, HEAD'}});
       const state = await published(request, ctx, repository, fallback);
