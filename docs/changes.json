@@ -70,7 +70,8 @@
    "tools/gate.sh first checks that every crate's LICENSE-APACHE and NOTICE are identical to the root files; docs/development.md documents the packaging rehearsal, a private temporary directory for the probes and a scheduling scope for comparisons on a busy machine.",
    "`bench/android/probe` (an application built only on the public API, with its own test keyboard) and `bench/android/device.py` run 22 lifecycle, focus, key, text and gesture checks per backend on an emulator or, with `--physical --model`, on a phone, restoring every setting they touch.",
    "`bench/android/lifecycle.py` asserts an interrupted transition from the application's own state and runs on a phone as well.",
-   "`cargo run -p xen-kit --release --example slime_strips` renders window-free contact sheets of the slime components under `target/slime/`; `cargo run --release --example measure_goo` measures goo preparation and software raster as their own stage; the gallery has nine pieces."
+   "`cargo run -p xen-kit --release --example slime_strips` renders window-free contact sheets of the slime components under `target/slime/`; `cargo run --release --example measure_goo` measures goo preparation and software raster as their own stage; the gallery has nine pieces.",
+   "`cargo run --release --example measure_surface` measures a live surface that shows other pixels on every frame, at its own size and stretched, on the CPU renderer."
   ],
   "Documentation": [
    "Documented the engine contract in semantics.md, architecture.md, decisions D-0001 … D-0009 and the roadmap.",

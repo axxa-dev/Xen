@@ -106,4 +106,12 @@ fn a_live_surface_is_read_in_place_and_refuses_pixels_it_cannot_show() {
     let mut px = [0; 5];
     raster.software(&mut px, 5, 1);
     assert_eq!(px, [0, 0, 0x010203, 0x040506, 0]);
+    // Three pixels over five, the first of them off the window: each one shows the pixel under its centre.
+    let uneven = Surface::new(3, 1, [1, 0, 0, 255, 2, 0, 0, 255, 3, 0, 0, 255]).unwrap();
+    scene.reset(Rect::new(0., 0., 4., 1.));
+    uneven.paint(&mut scene, Rect::new(-1., 0., 5., 1.));
+    raster.prepare(&scene, 1.);
+    let mut px = [0; 4];
+    raster.software(&mut px, 4, 1);
+    assert_eq!(px, [0x010000, 0x020000, 0x030000, 0x030000]);
 }

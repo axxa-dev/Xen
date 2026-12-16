@@ -797,6 +797,11 @@ fn composite(pixels: &mut [u32], width: usize, rect: [f32; 4], area: [usize; 4],
     let [x0, y0, x1, y1] = rect;
     let [left, top, right, bottom] = area;
     let unscaled = x1 - x0 == w as f32 && y1 - y0 == h as f32;
+    // The source pixel under the centre of destination pixel `i` of `across` is
+    // `(2i + 1) * n / (2 * across)`, kept exact by carrying its remainder along the row.
+    let across = ((x1 - x0) as usize).max(1) * 2;
+    let first = (2 * (left as f32 - x0) as usize + 1) * w;
+    let (whole, part) = (2 * w / across, 2 * w % across);
     for y in top..bottom {
         let source = &bytes[sample(y, y0, y1, h) * w * 4..][..w * 4];
         let row = &mut pixels[y * width + left..y * width + right];
@@ -806,8 +811,15 @@ fn composite(pixels: &mut [u32], width: usize, rect: [f32; 4], area: [usize; 4],
                 over(dst, src);
             }
         } else {
-            for (x, dst) in (left..).zip(row) {
-                over(dst, &source[sample(x, x0, x1, w) * 4..][..4]);
+            let (mut index, mut rest) = (first / across, first % across);
+            for dst in row {
+                over(dst, &source[index.min(w - 1) * 4..][..4]);
+                index += whole;
+                rest += part;
+                if rest >= across {
+                    index += 1;
+                    rest -= across;
+                }
             }
         }
     }
