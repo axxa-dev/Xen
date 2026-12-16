@@ -3,6 +3,14 @@ use crate::{
     Backend, Raster,
     raster::{ATLAS_WIDTH, AtlasCursor, Instance},
 };
+use std::collections::HashMap;
+
+struct Live {
+    texture: wgpu::Texture,
+    bindings: wgpu::BindGroup,
+    version: usize,
+    frame: usize,
+}
 
 pub(crate) struct Gpu {
     pub(crate) software_adapter: bool,
@@ -18,6 +26,9 @@ pub(crate) struct Gpu {
     bindings: wgpu::BindGroup,
     uploaded: AtlasCursor,
     instance_frame: usize,
+    /// One texture per live surface drawn by the latest frame, by surface identity.
+    surfaces: HashMap<usize, Live>,
+    blank: wgpu::BindGroup,
     solid: Option<(wgpu::RenderPipeline, wgpu::BindGroup)>,
     #[cfg(windows)]
     presented_size: Option<(u32, u32)>,
@@ -135,6 +146,8 @@ impl Gpu {
         });
         let instances = instance_buffer(&device, 4096);
         let (atlas, bindings) = bind_atlas(&device, &pipeline, &viewport, 64);
+        // Transparent, for every draw range that ends without a live surface.
+        let blank = bind_surface(&device, &pipeline, 1, 1).1;
         Ok(Self {
             software_adapter,
             window,
@@ -149,6 +162,8 @@ impl Gpu {
             bindings,
             uploaded: AtlasCursor::default(),
             instance_frame: 0,
+            surfaces: HashMap::new(),
+            blank,
             solid: None,
             #[cfg(windows)]
             presented_size: None,
@@ -211,7 +226,56 @@ impl Gpu {
             );
         });
         self.instance_frame = raster.frame;
+        self.upload_surfaces(raster);
         Ok(())
+    }
+
+    // A surface the device cannot hold is left out of this device's frame: what
+    // another program sends must not cost the window its renderer.
+    fn upload_surfaces(&mut self, raster: &Raster) {
+        let limit = self.device.limits().max_texture_dimension_2d;
+        for (_, surface) in &raster.surfaces {
+            let (width, height) = surface.size();
+            let pixels = surface.bytes();
+            if pixels.is_empty() || width.max(height) > limit {
+                continue;
+            }
+            let live = match self.surfaces.entry(surface.id()) {
+                std::collections::hash_map::Entry::Occupied(live)
+                    if (live.get().texture.width(), live.get().texture.height())
+                        == (width, height) =>
+                {
+                    live.into_mut()
+                }
+                entry => {
+                    let (texture, bindings) =
+                        bind_surface(&self.device, &self.pipeline, width, height);
+                    entry
+                        .insert_entry(Live {
+                            texture,
+                            bindings,
+                            version: 0,
+                            frame: 0,
+                        })
+                        .into_mut()
+                }
+            };
+            live.frame = raster.frame;
+            if live.version != surface.version() {
+                live.version = surface.version();
+                self.queue.write_texture(
+                    live.texture.as_image_copy(),
+                    pixels,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(width * 4),
+                        rows_per_image: None,
+                    },
+                    live.texture.size(),
+                );
+            }
+        }
+        self.surfaces.retain(|_, live| live.frame == raster.frame);
     }
 
     pub(crate) fn draw(
@@ -309,7 +373,22 @@ impl Gpu {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, bindings, &[]);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
-                pass.draw(0..4, 0..raster.instance_count() as u32);
+                // Paint order is kept: each range ends with the surface it samples.
+                let mut drawn = 0;
+                for (slot, surface) in &raster.surfaces {
+                    let end = *slot as u32 + 1;
+                    let live = self.surfaces.get(&surface.id());
+                    pass.set_bind_group(1, live.map_or(&self.blank, |live| &live.bindings), &[]);
+                    pass.draw(0..4, drawn..end);
+                    drawn = end;
+                }
+                let count = raster.instance_count() as u32;
+                if drawn < count {
+                    if !solid {
+                        pass.set_bind_group(1, &self.blank, &[]);
+                    }
+                    pass.draw(0..4, drawn..count);
+                }
             }
         }
         let commands = encoder.finish();
@@ -377,6 +456,38 @@ fn bind_atlas(
         ],
     });
     (atlas, bindings)
+}
+
+fn bind_surface(
+    device: &wgpu::Device,
+    pipeline: &wgpu::RenderPipeline,
+    width: u32,
+    height: u32,
+) -> (wgpu::Texture, wgpu::BindGroup) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Live surface"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
+    });
+    let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("Live surface"),
+        layout: &pipeline.get_bind_group_layout(1),
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(&texture.create_view(&Default::default())),
+        }],
+    });
+    (texture, bindings)
 }
 
 fn pipeline(

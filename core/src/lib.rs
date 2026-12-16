@@ -53,7 +53,7 @@ impl Rect {
     }
 }
 mod resource;
-pub use resource::{Picture, Resource};
+pub use resource::{Picture, Resource, Surface};
 mod shape;
 pub use shape::{
     Cap, Cover, Fill, Inked, Join, Outline, Part, Segment, Shape, ShapeBuilder, Stroke,
@@ -68,6 +68,15 @@ pub enum Primitive {
         clip: Rect,
         /// Shared source pixels retained for this draw.
         image: Picture,
+    },
+    /// Scale the pixels a live surface shows now to its full destination before applying the clip.
+    Surface {
+        /// Destination of the entire surface, including any hidden part.
+        rect: Rect,
+        /// Visible area in scene coordinates.
+        clip: Rect,
+        /// The identity kept across frames and the pixels retained for this draw.
+        surface: Surface,
     },
     /// Cover the pixels of a vector drawing in one ink, its box stretched to the destination.
     Shape {

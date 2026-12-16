@@ -18,6 +18,7 @@ What each concept means and what the engine guarantees. The reasons are in `deci
 | Feedback | Hovered control, pressed control and focus visible during keyboard navigation | Engine | Current input state |
 | Described region | Role, name, value and visible bounds of something painted, optionally tied to an identity | Scene | One frame |
 | Resource | Shared bytes with stable identity (image, font) | Application creates the resource | Until the last reference disappears; the atlas has a separate lifetime |
+| Surface | Pixels drawn elsewhere and replaced while shown, under one identity | Application creates it and replaces its pixels | The owner of the pixels is kept until every frame showing them has been replaced; a device's texture lasts while the surface is drawn |
 | Transition | Time-driven interpolation between two rectangles | Application holds state | For the duration of motion |
 
 ## Coordinates, colors, time
@@ -182,6 +183,14 @@ For hardware input routed to XEN, `Render::key` gets first refusal. If it return
 Android hardware keys — verified on one phone (Android 16) and an API 30 emulator with synthetic key events; a physical keyboard has not been typed on. The host reports changed modifiers before deciding ownership. With the native input bridge, Back belongs to the activity and an active platform editor owns ordinary keys; these do not also reach the application’s press or release hooks. Other hardware keys follow the order above. Releases carry no text. On Android, `Editor::key` does not implement clipboard shortcuts.
 
 `Render::focus_changed` reports window keyboard focus, not Tab selection. Both hosts report the first observed state and each subsequent transition once. Loss follows editor blur and precedes drag cancellation. Android focus — verified on one phone and an API 30 emulator: GainedFocus reports gain; LostFocus, Pause and Stop report loss without duplicate notifications.
+
+## Live surfaces
+
+- A `Surface` shows pixels made elsewhere that change while it is on screen: the finished frame of another process, a video, a remote screen. `Surface::new(width, height, pixels)` takes packed premultiplied-alpha RGBA, top row first, from any owner that lends bytes (`AsRef<[u8]> + Send + Sync`, so a shared-memory mapping is shown without a copy); `replace` shows other pixels, of any size, under the same identity. Pixels the surface cannot show (no area, fewer than four bytes per pixel) are refused and it keeps what it had.
+- It paints like a `Picture`: the whole surface stretched to the destination, then clipped, nearest pixel. A `Picture` is for pixels that stay (straight alpha, kept in the atlas); a `Surface` is for pixels that change, and costs the atlas nothing however often they do.
+- Replacing the pixels changes the frame only where the surface is drawn: the same scene with the same pixels is not drawn again.
+- A GPU device that cannot hold a surface (wider or taller than its texture limit) leaves it out of the frame and keeps drawing the rest.
+- The application asks for the frame that shows new pixels (`Redraw::request`); a surface does not wake the window by itself.
 
 ## Vector shapes
 

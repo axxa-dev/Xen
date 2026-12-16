@@ -150,7 +150,7 @@ fn picture(s: &Scene<Action>) -> Vec<Draw> {
                 color,
                 clip,
             ),
-            Primitive::Image { .. } | Primitive::Shape { .. } => {
+            Primitive::Image { .. } | Primitive::Surface { .. } | Primitive::Shape { .. } => {
                 panic!("a component may not bake the animation into a picture or a shape")
             }
         })

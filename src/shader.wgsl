@@ -1,5 +1,7 @@
 @group(0) @binding(0) var<uniform> viewport: vec4f;
 @group(0) @binding(1) var atlas: texture_2d<f32>;
+// The live surface of the draw range being issued; premultiplied RGBA.
+@group(1) @binding(0) var surface: texture_2d<f32>;
 
 struct Fragment {
     @builtin(position) position: vec4f,
@@ -43,6 +45,15 @@ fn channel(index:u32) -> f32 {
 fn fs(input: Fragment) -> @location(0) vec4f {
     let p = input.position.xy;
     var alpha = 1.0;
+    if (input.mask.y & 0x40000000u) != 0u {
+        let size=textureDimensions(surface);
+        let uv=(p-input.rect.xy)/(input.rect.zw-input.rect.xy);
+        let texel=textureLoad(surface,vec2i(min(vec2u(uv*vec2f(size)),size-vec2u(1u))),0);
+        // The pipeline blends straight alpha.
+        var rgb=min(texel.rgb/max(texel.a,0.001),vec3f(1.0));
+        if viewport.z != 0.0 {rgb=select(pow((rgb+vec3f(0.055))/1.055,vec3f(2.4)),rgb/12.92,rgb<=vec3f(0.04045));}
+        return vec4f(rgb,texel.a);
+    }
     if (input.mask.y & 0x80000000u) != 0u {
         let size=vec2u(input.mask.y & 0x7fffffffu, u32(input.radius));
         let uv=(p-input.rect.xy)/(input.rect.zw-input.rect.xy);

@@ -1,7 +1,7 @@
 use crate::damage::{Damage, Regions};
 use crate::label::Simple;
 use crate::typeface::{self, Fallbacks, Outline};
-use crate::{Primitive, Rect, Scene};
+use crate::{Primitive, Rect, Scene, Surface};
 use ab_glyph::{Font as _, FontRef, GlyphId, VariableFont as _};
 use bytemuck::{Pod, Zeroable};
 #[cfg(feature = "bundled-font")]
@@ -48,6 +48,8 @@ pub(crate) struct Atlas {
 }
 
 const RGBA: u32 = 1 << 31;
+// A live surface: `color` is its place in `Raster::surfaces`, the offset its version.
+const SURFACE: u32 = 1 << 30;
 fn append(pixels: &mut Vec<u8>, cursor: &mut AtlasCursor, data: &[u8]) -> u32 {
     static NEXT: AtomicUsize = AtomicUsize::new(1);
     let offset = cursor.used;
@@ -225,6 +227,8 @@ struct TextRun {
 pub struct Raster {
     pub(crate) instances: Vec<Instance>,
     pub(crate) atlas: Atlas,
+    /// Live surfaces of this frame in paint order, each with the instance that draws it.
+    pub(crate) surfaces: Vec<(usize, Surface)>,
     cache_budget: usize,
     runs: Vec<TextRun>,
     goos: goo::Cache,
@@ -341,6 +345,7 @@ impl Raster {
         self.stats = PrepareStats::default();
         self.damage = Regions::default();
         self.dirty.clear();
+        self.surfaces.clear();
         if !scale.is_finite() || scale <= 0.0 {
             self.damage = Regions::FULL;
             self.instances.clear();
@@ -404,6 +409,24 @@ impl Raster {
                         h as f32,
                         [offset, RGBA | w],
                     );
+                }
+                Primitive::Surface {
+                    rect,
+                    clip,
+                    ref surface,
+                } => {
+                    // Its pixels never enter the atlas: a new frame costs no cache and no rebuild.
+                    let slot = self.used;
+                    self.push(
+                        edges(rect, scale),
+                        edges(clip, scale),
+                        self.surfaces.len() as u32,
+                        0.,
+                        [surface.version() as u32, SURFACE],
+                    );
+                    if self.used > slot {
+                        self.surfaces.push((slot, surface.clone()));
+                    }
                 }
                 Primitive::Shape {
                     rect,
@@ -692,13 +715,14 @@ impl Raster {
                 continue;
             }
             let [offset, stride] = item.mask.map(|v| v as usize);
-            if stride & RGBA as usize != 0 {
+            if stride & SURFACE as usize != 0 {
+                if let Some((_, surface)) = self.surfaces.get(item.color as usize) {
+                    composite(pixels, w, item.rect, [left, top, right, bottom], surface);
+                }
+            } else if stride & RGBA as usize != 0 {
                 let [x0, y0, x1, y1] = item.rect;
                 let w = stride & !(RGBA as usize);
                 let h = item.radius as usize;
-                let sample = |v: usize, min: f32, max: f32, n: usize| {
-                    (((v as f32 + 0.5 - min) / (max - min) * n as f32) as usize).min(n - 1)
-                };
                 for y in top..bottom {
                     let row = offset + sample(y, y0, y1, h) * w * 4;
                     for x in left..right {
@@ -753,6 +777,54 @@ impl Instance {
             let dx = (x0 + r - x).max(x - (x1 - r)).max(0.0);
             let coverage = r + 0.5 - (dx * dx + dy * dy).sqrt();
             blend(&mut row[i], self.color, (coverage * 255.0).round() as u8);
+        }
+    }
+}
+
+// Nearest source pixel under the centre of a destination pixel.
+fn sample(v: usize, min: f32, max: f32, n: usize) -> usize {
+    (((v as f32 + 0.5 - min) / (max - min) * n as f32) as usize).min(n - 1)
+}
+
+// Premultiplied source pixels read where their owner keeps them, over the window buffer.
+fn composite(pixels: &mut [u32], width: usize, rect: [f32; 4], area: [usize; 4], from: &Surface) {
+    let (w, h) = from.size();
+    let (w, h) = (w as usize, h as usize);
+    let bytes = from.bytes();
+    if bytes.is_empty() {
+        return;
+    }
+    let [x0, y0, x1, y1] = rect;
+    let [left, top, right, bottom] = area;
+    let unscaled = x1 - x0 == w as f32 && y1 - y0 == h as f32;
+    for y in top..bottom {
+        let source = &bytes[sample(y, y0, y1, h) * w * 4..][..w * 4];
+        let row = &mut pixels[y * width + left..y * width + right];
+        if unscaled {
+            let skipped = (left as f32 - x0) as usize * 4;
+            for (dst, src) in row.iter_mut().zip(source[skipped..].chunks_exact(4)) {
+                over(dst, src);
+            }
+        } else {
+            for (x, dst) in (left..).zip(row) {
+                over(dst, &source[sample(x, x0, x1, w) * 4..][..4]);
+            }
+        }
+    }
+}
+
+fn over(dst: &mut u32, src: &[u8]) {
+    let color = u32::from_be_bytes([0, src[0], src[1], src[2]]);
+    match src[3] {
+        255 => *dst = color,
+        0 if color == 0 => (),
+        alpha => {
+            let rest = 255 - u32::from(alpha);
+            let channel = |shift: u32| {
+                let d = (*dst >> shift) & 255;
+                (((color >> shift) & 255) + (d * rest + 127) / 255).min(255) << shift
+            };
+            *dst = channel(16) | channel(8) | channel(0);
         }
     }
 }

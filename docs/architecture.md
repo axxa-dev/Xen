@@ -29,7 +29,7 @@ This document describes the mechanisms. See `semantics.md` for what each concept
 
 | Package | Owns | Does not touch |
 |---|---|---|
-| `xen-scene` (`core/`) | `Rect`, `Primitive`, `Scene`, `Element`, targets, shields, `Feedback`, `ListState`, `Transition`, `Motion`, `Resource`, `Picture`. Primitives are `Quad`, `Text`, `Image`, `Shape` (vector outlines covered in one ink) and `Goo` (merged rounded shapes in one ink, D-0018); slime components live in `xen-kit`. `reset_at` takes an explicit instant; `default` and `reset` read the monotonic clock. | windows, GPU, files, external dependencies |
+| `xen-scene` (`core/`) | `Rect`, `Primitive`, `Scene`, `Element`, targets, shields, `Feedback`, `ListState`, `Transition`, `Motion`, `Resource`, `Picture`, `Surface`. Primitives are `Quad`, `Text`, `Image`, `Surface` (pixels replaced while shown), `Shape` (vector outlines covered in one ink) and `Goo` (merged rounded shapes in one ink, D-0018); slime components live in `xen-kit`. `reset_at` takes an explicit instant; `default` and `reset` read the monotonic clock. | windows, GPU, files, external dependencies |
 | `xen-ui` (root) | host, input translation, `Editor`, `Placement`, `Label`, `Typeface`, raster, backends, `Renderer`, `Redraw` | product modules or specific consumer layouts |
 | `xen-kit` (`kit/`, library `xen_kit`) | `Theme`, `Button`, `Switch`, `Slider`, `Tabs`, `TextField`, `List` and `Dialog`, built only on the public API of `xen-ui` | engine internals, product state |
 | `xen-terminal` (`extensions/terminal/`, library `xen_terminal`) | `TerminalInput`, `Grid`, `Key`, `Modes` and `Colors` | engine internals, VT parser, transport |
@@ -126,7 +126,7 @@ The host samples feedback from the previous map before resetting the scene. Afte
 
 The shared clock is Scene::now. Until reset, the scene retains the shortest delay among the elements’ request_frame_in(delay) requests, the inertia request and the delay returned by Render::render. The host schedules the deadline at least 8 ms after composition starts, if the instant is representable. For asynchronous data, publish state before Redraw::request; the handle does not keep the window alive.
 
-Picture::rgba takes non-premultiplied RGBA pixels in row-major order. Keep Picture and Typeface in the model. The shared atlas is indexed by resource identifier and rasterization parameters. Images scale relative to the original rectangle, not the clip.
+Picture::rgba takes non-premultiplied RGBA pixels in row-major order. Keep Picture and Typeface in the model. The shared atlas is indexed by resource identifier and rasterization parameters. Images scale relative to the original rectangle, not the clip. A `Surface` is the other kind of picture: premultiplied RGBA that the application replaces while it is shown (`Surface::replace`), under one identity. Its pixels stay with their owner and never enter the atlas: the software renderer reads them in place, and each GPU device keeps one RGBA texture per surface it draws, written again only when the surface shows other pixels and released by the first frame that no longer draws it. A frame is drawn in ranges that each end with the surface they sample, so paint order holds with one more draw call per surface.
 
 ## Editors and the platform bridge
 
