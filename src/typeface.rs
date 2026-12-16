@@ -1,6 +1,6 @@
 use crate::{Label, Rect, Resource, Scene, TextSize};
 use rustybuzz::{Face, Feature, UnicodeBuffer, ttf_parser};
-use std::{cell::OnceCell, fmt, sync::Arc};
+use std::{borrow::Cow, cell::OnceCell, fmt, sync::Arc};
 
 /// An application-owned OpenType face with shared immutable bytes. Keep it across
 /// frames so cloned faces and painted runs share the same resource identity.
@@ -57,6 +57,63 @@ impl Typeface {
     pub fn width(&self, text: &str, size: f32) -> f32 {
         self.measure(text, size).width
     }
+    /// `text` with a line break wherever its words would pass `width` at `size`, so that a label of it stands in a column that
+    /// wide. The breaks the text already has are kept, a line breaks between words, and a word wider than the column alone
+    /// breaks between its letters. Text that fits is given back as it is, without being copied.
+    pub fn wrap<'t>(&self, text: &'t str, size: f32, width: f32) -> Cow<'t, str> {
+        if !(1.0..=512.).contains(&size) || !width.is_finite() {
+            return Cow::Borrowed(text);
+        }
+        let Some(face) = shaper(self.data.bytes(), self.weight) else {
+            return Cow::Borrowed(text);
+        };
+        let advance = |piece: &str| {
+            let mut pen = 0.;
+            shape(&face, piece, size, self.ligatures, |_, _, _, _, advance| {
+                pen += advance
+            });
+            pen
+        };
+        if text.split('\n').all(|line| advance(line) <= width) {
+            return Cow::Borrowed(text);
+        }
+        let space = advance(" ");
+        let mut wrapped = String::with_capacity(text.len() + 8);
+        for (index, line) in text.split('\n').enumerate() {
+            if index > 0 {
+                wrapped.push('\n');
+            }
+            let (mut pen, mut begun) = (0., false);
+            for word in line.split(' ') {
+                let wide = advance(word);
+                if begun && pen + space + wide > width {
+                    wrapped.push('\n');
+                    pen = 0.;
+                } else if begun {
+                    wrapped.push(' ');
+                    pen += space;
+                }
+                begun = true;
+                if wide <= width {
+                    wrapped.push_str(word);
+                    pen += wide;
+                    continue;
+                }
+                let mut letter = [0; 4];
+                for ch in word.chars() {
+                    let wide = advance(ch.encode_utf8(&mut letter));
+                    if pen > 0. && pen + wide > width {
+                        wrapped.push('\n');
+                        pen = 0.;
+                    }
+                    wrapped.push(ch);
+                    pen += wide;
+                }
+            }
+        }
+        Cow::Owned(wrapped)
+    }
+
     /// Shaped line advances and block height, without frame fallbacks.
     pub fn measure(&self, text: &str, size: f32) -> TextSize {
         self.label(text, size, 0).measure()

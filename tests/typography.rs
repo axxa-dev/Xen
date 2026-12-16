@@ -212,3 +212,38 @@ fn a_weight_moves_a_variable_face_along_its_axis_and_leaves_a_static_face_alone(
         drawn(&fixed, text).0
     );
 }
+
+#[test]
+fn wrapped_text_stands_in_its_column_and_keeps_every_word() {
+    let face = Typeface::new(ttf_noto_sans::REGULAR).unwrap();
+    let text = "Pairing trusts the other device until you forget it.\nA file sent by code alone never does.";
+    let whole = face.width(text, 16.);
+
+    // Text that fits is the same text, not a copy of it.
+    assert!(
+        matches!(face.wrap(text, 16., whole), std::borrow::Cow::Borrowed(same) if same == text)
+    );
+
+    let column = whole / 3.;
+    let wrapped = face.wrap(text, 16., column);
+    assert!(wrapped.lines().count() > 2);
+    assert!(wrapped.lines().all(|line| face.width(line, 16.) <= column));
+    // Only spaces became breaks: the words and the break the text had are all there, in order.
+    assert_eq!(wrapped.replace('\n', " "), text.replace('\n', " "));
+    assert!(wrapped.contains("it.\nA"));
+    assert_eq!(
+        face.measure(&wrapped, 16.).height,
+        wrapped.lines().count() as f32 * face.measure("i", 16.).height
+    );
+
+    // A word wider than the column breaks between its letters and loses none.
+    let long = "abcdefghijklmnopqrstuvwxyz";
+    let narrow = face.width(long, 16.) / 4.;
+    let broken = face.wrap(long, 16., narrow);
+    assert!(broken.lines().count() >= 4);
+    assert!(broken.lines().all(|line| face.width(line, 16.) <= narrow));
+    assert_eq!(broken.replace('\n', ""), long);
+
+    // A column no letter fits in still ends: one letter a line.
+    assert_eq!(face.wrap("ab", 16., 0.), "a\nb");
+}
