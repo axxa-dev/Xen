@@ -1,13 +1,20 @@
 # The XEN site
 
-The site is a static, local-first guide to the development checkout. It is not a new engine backend. Its design takes the editorial split, dark palette and moving planes from the Athena site and the generated architecture view from Peersus. No application, credentials, analytics service or remote content is needed to serve it.
+The website combines static demos with documentation and a workspace map built from the public GitHub repository. The browser requests these pages from the site itself. No login, third-party scripts or analytics are required.
 
 ## Boundaries
 
-- **Architecture** reads a portable snapshot of the workspace packages, local dependency edges and target constraints from Cargo metadata. Selecting a package shows its responsibilities and direct relationships. The separate runtime walkthrough describes execution, not import edges. No local paths, private repository links or machine identifiers go into the snapshot.
+- **Documentation** at [the guide index](README.md) includes the public Markdown, change history and assets from the same commit as the map. Navigation follows the folder tree. Relative links retain their fragments; the source link opens the file at that exact commit. Local design exports and private working notes are excluded.
+- **Architecture** reads workspace members, normal path dependencies, aliases and target conditions from Cargo manifests. Select a crate to view its incoming and outgoing dependencies, features, manifest and Rust sources. Positions follow dependency depth. Runtime walkthroughs are separate: each file in `docs/flows/` supplies its own steps, not dependency edges.
 - **Try it** uses ordinary desktop programs in `site/examples/`. A visitor can copy either the complete program, the paint/event sections or the dependency table. The preview translates browser actions locally and labels them as examples of Rust events, not native input traces. No code sent by a visitor runs on a server. The text editor uses the browser's own text handling; native composition, gesture thresholds and focus behavior are tested in the engine, not inferred from the web preview.
 - **Motion** has independent scenery, light, orbit, terrain and particle layers. Decorative motion stops when hidden, paused or outside the viewport. Reduced motion leaves the illustration visible and eliminates automatic travel. The kit's animated selector previews use deterministic frames of the same Rust examples through Headless.
-- **Build**: run `python3 tools/site.py` at the repository root with Rust, the locked workspace dependencies and ImageMagick 7. It checks the Rust programs and writes the generated map and previews. Serve only `site/` over HTTP for local review. Do not serve the workspace root. After changing a crate dependency or either animated program regenerate the assets. The site does not publish or tag builds.
+- **Build**: run `npm ci --ignore-scripts` for the Worker and `npm test` to compare the graph with Cargo and verify document links. Run `python3 tools/site.py` at the repository root with Rust, the locked workspace dependencies and ImageMagick 7 to regenerate the native previews and the static map. Serve only the assets, never the workspace root. Building does not publish or tag a release.
+
+## Keeping the reference current
+
+The Worker checks the public main branch on demand at most once every two minutes per edge cache. When the commit changes, it reads the ZIP for that SHA and extracts manifests and documentation together. A failed refresh keeps the last complete copy and labels it **Saved copy**. That entry expires after seven days without use. For a cold cache, the deployment bundles a fallback built by `npm run reference` from the committed remote-tracking branch (or HEAD in a single-branch checkout). It never walks the local documentation folder. Refresh the browser after the check interval to see a newly pushed revision.
+
+Changes to a guide or a workspace manifest need a push, not a website redeploy. Changes to the Worker, reader, map UI or native previews need a deploy. The live graph describes standard workspace members, directory globs and path dependencies. It is not a full Cargo resolver: compare with Cargo metadata when introducing a new manifest pattern.
 
 The home headline uses XEN Umbra, original lettering drawn for those two lines only. Rebuild the local WOFF2 with `python3 tools/hero_font.py` (fontTools with Brotli support). The remaining headings use Plus Jakarta Sans, body text uses Space Grotesk and the wordmark uses Newsreader. Those three fonts ship locally with their SIL Open Font Licenses. The layered artwork and architecture viewer are specific to this site, not copies of application artwork or the Floorplan viewer.
 
@@ -17,4 +24,6 @@ Use `wrangler dev --local` to serve the checked-in site with the same extensionl
 
 Studio's window can be closed, reopened, minimized and expanded. The Code toggle hides its inspector. The instrument above the control is a browser visualization of the model, not part of the copied program. The ten standalone Rust sources are served directly as text. The architecture walkthroughs are authored explanations separate from the machine-generated package graph.
 
-`wrangler.jsonc` serves only `site/` through a static-assets Worker. The image for social previews is a Chromium capture of the Solar scene. The domain, preview policy and HTML routing belong to the deployment config; local validation uses `wrangler dev --local`. A build or a dry run does not publish. No Git operations are part of deploying the site.
+`wrangler.jsonc` serves assets from `site/`. The Worker handles the guide and the architecture JSON before static assets. For `GET /api/stars` it uses GitHub's API, then the public repository page's structured sidebar if the API fails. It checks the repository path and caches valid counts, including zero, for 600 seconds. If neither source yields a valid count the Worker returns an uncached 503. The repository link remains available.
+
+The image for social previews is a Chromium capture of the Solar scene. The domain, preview policy and HTML routing belong to the deployment config; local validation uses `wrangler dev --local`. A build or a dry run does not publish. No Git operations are part of deploying the site.

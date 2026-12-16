@@ -17,6 +17,7 @@ local.properties
 .env.*
 !.env.example
 /.wrangler/
+/node_modules/
 
 # Local working notes and design exports
 /docs/*-log.*

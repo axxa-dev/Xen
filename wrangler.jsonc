@@ -1,8 +1,15 @@
 {
   "name": "xen-site",
+  "main": "site-worker.js",
+  "build": { "command": "npm run reference --silent" },
   "compatibility_date": "2025-09-01",
   "workers_dev": false,
   "preview_urls": false,
-  "assets": { "directory": "./site", "html_handling": "drop-trailing-slash" },
+  "assets": {
+    "directory": "./site",
+    "binding": "ASSETS",
+    "html_handling": "drop-trailing-slash",
+    "run_worker_first": ["/docs", "/docs/*", "/architecture/map.json"]
+  },
   "routes": [{ "pattern": "xen.axxa.dev", "custom_domain": true }]
 }

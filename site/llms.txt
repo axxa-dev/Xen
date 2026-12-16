@@ -7,6 +7,10 @@
 - [Website](https://xen.axxa.dev/): Overview, examples and current limitations.
 - [Interactive Studio](https://xen.axxa.dev/try): Explore controls and motion in the browser.
 - [Architecture](https://xen.axxa.dev/architecture): Explore the engine's components and their boundaries.
+- [Documentation](https://xen.axxa.dev/docs): Technical guides, design decisions, migration notes, roadmap and change history from the public repository.
+- [Source](https://github.com/axxa-dev/Xen): Workspace manifests and implementation.
+- [Issue tracker](https://github.com/axxa-dev/Xen/issues): Search existing reports before submitting a non-sensitive issue.
+- [Security policy](https://github.com/axxa-dev/Xen/security/policy): Private disclosure instructions.
 - [Event guide](https://xen.axxa.dev/#events): Follow input from the platform to application intent.
 
 ## Development notice

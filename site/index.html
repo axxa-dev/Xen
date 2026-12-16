@@ -16,16 +16,21 @@
   <link rel="icon" href="assets/mark.svg?v=a5ce977a7c" type="image/svg+xml">
   <link rel="preload" href="assets/umbra.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=2459bd7bad">
-  <script type="module" src="home.js?v=a9b5cc065f"></script>
+  <link rel="stylesheet" href="style.css?v=df650b90b9">
+  <script type="module" src="repository.js?v=d4a42d0234"></script>
+  <script type="module" src="home.js?v=5048f0b75a"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="wrap">
   <a class="brand" href="/" aria-label="XEN home"><img src="assets/mark.svg?v=a5ce977a7c" width="40" height="40" alt="X">EN</a>
+  <a class="repository" href="https://github.com/axxa-dev/Xen" rel="external noopener noreferrer" aria-label="XEN on GitHub">GitHub
+    <span class="stars" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 1.2 10.1 5.5 14.8 6.2 11.4 9.5 12.2 14.2 8 12 3.8 14.2 4.6 9.5 1.2 6.2 5.9 5.5Z"/></svg><span class="count"></span></span>
+  </a>
   <nav aria-label="Main">
     <a href="/try">Try me</a>
     <a href="/architecture" >Architecture</a>
+    <a href="/docs">Docs</a>
     <a href="/#events">Events</a>
     <a class="pill" href="/#start">Get started <span aria-hidden="true">↗</span></a>
   </nav>
@@ -66,8 +71,8 @@
 </section>
 <section class="wrap chapter" id="events"><div class="intro"><div><p class="kicker">Event field guide</p><h2>From input<br>to <em>intent.</em></h2></div><p>Give each target an ID. The host resolves the gesture, then your <code>Render::event</code> decides what it means. Return <code>true</code> to consume the event and request a frame.</p></div>
 <div id="guide"></div></section>
-<section class="wrap chapter split" id="structure"><div><p class="kicker">Inside XEN</p><h2>Five crates.<br><em>One contract.</em></h2><p>A control paints into a flat scene. The scene knows nothing about windows, files or GPUs. Follow both directions: input travels to your state, drawing travels to the screen.</p><a class="link" href="/architecture">Open the interactive map ↗</a></div>
-<a class="orbital" href="/architecture" aria-label="Open the architecture map"><span>Kit</span><span>Terminal</span><span>Scene</span><span>Android IME</span><img src="assets/astrolabe.svg" loading="lazy" alt="" width="400" height="400"></a></section>
+<section class="wrap chapter split" id="structure"><div><p class="kicker">Inside XEN</p><h2>Explore the <em>workspace</em></h2><p>Follow a frame from application input to pixels. Inspect each crate and its dependencies at the same revision as the <a href="/docs">documentation</a>.</p><a class="link" href="/architecture">Open the interactive map ↗</a></div>
+<a class="orbital" href="/architecture" aria-label="Open the architecture map"><img src="assets/astrolabe.svg" loading="lazy" alt="" width="400" height="400"></a></section>
 <section class="wrap chapter" id="start"><p class="kicker">Get started</p><h2>Run it <em>locally.</em></h2>
 <div class="steps"><article><h3>Checkout</h3><p>Use Rust 1.92+ and a local checkout named <code>Xen</code>. In its parent directory run <code>cargo new lamp</code>. This development version is not on crates.io.</p></article>
 <article><h3>Cargo.toml</h3><p>Add these lines under <code>[dependencies]</code> in the new project.</p><pre><code id="deps">xen = { package = "xen-ui", path = "../Xen" }

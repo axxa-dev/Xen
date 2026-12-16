@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="theme-color" content="#000000">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Architecture atlas · XEN</title>
-  <meta name="description" content="Explore the dependencies of five XEN crates and follow a press through the engine.">
+  <title>Workspace architecture · XEN</title>
+  <meta name="description" content="Explore the Rust workspace, dependencies, source files and runtime paths at the current GitHub revision.">
   <link rel="canonical" href="https://xen.axxa.dev/architecture">
-  <meta property="og:title" content="Architecture atlas · XEN">
-  <meta property="og:description" content="Explore the dependencies of five XEN crates and follow a press through the engine.">
+  <meta property="og:title" content="Workspace architecture · XEN">
+  <meta property="og:description" content="Trace dependencies, inspect manifests and follow operations through the engine.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://xen.axxa.dev/architecture">
   <meta property="og:image" content="https://xen.axxa.dev/assets/social.jpg?v=0de9f0eda4">
@@ -16,31 +16,50 @@
   <link rel="icon" href="assets/mark.svg?v=a5ce977a7c" type="image/svg+xml">
   <link rel="preload" href="assets/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=5809a9e75a">
-  <script type="module" src="architecture.js"></script>
+  <link rel="stylesheet" href="style.css?v=df650b90b9">
+  <link rel="stylesheet" href="architecture.css?v=b8b32383ec">
+  <script type="module" src="repository.js?v=d4a42d0234"></script>
+  <script type="module" src="architecture.js?v=762be18399"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="wrap">
   <a class="brand" href="/" aria-label="XEN home"><img src="assets/mark.svg?v=a5ce977a7c" width="40" height="40" alt="X">EN</a>
+  <a class="repository" href="https://github.com/axxa-dev/Xen" rel="external noopener noreferrer" aria-label="XEN on GitHub">GitHub
+    <span class="stars" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 1.2 10.1 5.5 14.8 6.2 11.4 9.5 12.2 14.2 8 12 3.8 14.2 4.6 9.5 1.2 6.2 5.9 5.5Z"/></svg><span class="count"></span></span>
+  </a>
   <nav aria-label="Main">
     <a href="/try">Try me</a>
     <span aria-current="page">Architecture</span>
+    <a href="/docs">Docs</a>
     <a href="/#events">Events</a>
     <a class="pill" href="/#start">Get started <span aria-hidden="true">↗</span></a>
   </nav>
 </header>
 <main id="main">
-<section class="wrap atlas"><p class="kicker">Architecture &nbsp; / &nbsp; 0.1.0</p><h1>Inside <em>the frame.</em></h1>
-<p>Explore what each crate depends on, or follow a real operation across the boundaries. Select any node to inspect it.</p>
-<div id="paths" role="group" aria-label="Map mode"></div>
-<div class="mapbox"><div id="diagram"><svg aria-hidden="true"></svg><div id="nodes"></div></div>
-<aside id="detail" aria-live="polite"></aside></div>
-<div class="footnote"><span id="legend"></span><a href="architecture/map.json">View map JSON ↗</a></div></section>
-<section class="wrap chapter"><p class="kicker">The rendering contract</p><h2>One scene, <em>three ways.</em></h2>
-<div class="steps"><article><h3>Software</h3><p>The CPU draws prepared primitives into a pixel buffer. This is the reference path and the one used for headless snapshots.</p></article><article><h3>OpenGL ES</h3><p>The GPU path uploads changed atlas regions and draws instances in scene order. OpenGL can also run through a software adapter.</p></article><article><h3>Vulkan</h3><p>Automatic selection tries Vulkan → OpenGL ES → software, skipping detected software GPU adapters. The same prepared instances and shader go to a Vulkan surface. Requesting an unavailable adapter returns an error, not a different backend.</p></article></div>
-<a class="gold" href="/try">Try a component ↗</a></section>
+<section class="wrap atlas" aria-labelledby="map-title">
+  <div class="atlas-heading">
+    <div><h1 id="map-title">Architecture</h1><p id="summary" role="status">Reading the workspace…</p></div>
+    <a id="revision" href="https://github.com/axxa-dev/Xen">GitHub ↗</a>
+  </div>
+  <div id="atlas" hidden>
+    <div id="paths" role="group" aria-label="Explore by dependency or operation"></div>
+    <div class="mapbox">
+      <div class="plot">
+        <div class="map-scroll">
+          <div id="diagram">
+            <svg aria-hidden="true"><defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1L7 4L1 7" fill="none" stroke="#c5a873" stroke-width="1.3"/></marker></defs><g id="edges"></g></svg>
+            <div id="nodes"></div>
+          </div>
+        </div>
+        <div id="legend"><span>Depends on</span><span>Conditional</span></div>
+      </div>
+      <aside id="detail" aria-live="polite" aria-label="Selection details"></aside>
+    </div>
+  </div>
+  <div class="atlas-links"><a href="/docs/architecture">Architecture guide ↗</a><a href="/docs/semantics">Engine contract ↗</a><a href="/architecture/map.json">Map JSON ↗</a><a href="/try">Try a component ↗</a></div>
+</section>
 </main>
-<footer class="wrap"><a class="brand" href="/" aria-label="XEN home"><img src="assets/mark.svg?v=a5ce977a7c" width="32" height="32" alt="X">EN</a><span>0.1.0 · In development</span><a href="/try">Try me</a><a href="#main">Back to top ↑</a></footer>
+<footer class="wrap"><a class="brand" href="/" aria-label="XEN home"><img src="assets/mark.svg?v=a5ce977a7c" width="32" height="32" alt="X">EN</a><span>Workspace architecture</span><a href="/try">Try me</a><a href="#main">Back to top ↑</a></footer>
 </body>
 </html>

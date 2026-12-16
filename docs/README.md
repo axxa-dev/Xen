@@ -4,14 +4,15 @@ Start with [the architecture](architecture.md) and [the semantics](semantics.md)
 
 | Document | Answers | Changes when |
 |---|---|---|
-| `semantics.md` | What each concept means and what the engine guarantees | A contract changes |
-| `architecture.md` | How the engine works today, from event to pixel | A mechanism changes |
-| `decisions/` | Why each rule was chosen and when to review it | A decision is made or reviewed |
-| `roadmap/README.md` | What comes next, in what order, and which deviations from the contract remain | A stage closes or is added |
-| `website.md` | Static website, interactive Studio and architecture snapshot | Site content or its build changes |
-| `development.md` | Commands, probes and reproducible measurements | A tool or probe changes |
-| `changes.json` | What changed for consumers | Each visible change |
-| `user/migrations/` | API migration guides | A breaking contract changes |
+| [Semantics](semantics.md) | What each concept means and what the engine guarantees | A contract changes |
+| [Architecture](architecture.md) | How the engine works today, from event to pixel | A mechanism changes |
+| [Decisions](#decisions) | Why each rule was chosen and when to review it | A decision is made or reviewed |
+| [Roadmap](roadmap/README.md) | What comes next, in what order, and which deviations from the contract remain | A stage closes or is added |
+| [Website](website.md) | Documentation, interactive Studio and live architecture | Site content or its build changes |
+| [Frame](flows/frame.md), [press](flows/input.md), [text edit](flows/text.md) | How an operation crosses crate boundaries | Runtime behavior changes |
+| [Development](development.md) | Commands, probes and reproducible measurements | A tool or probe changes |
+| [Change history](changes.json) | What changed for consumers | Each visible change |
+| [Input migration](user/migrations/0001-d0010.md) · [Android migration](user/migrations/0002-d0017.md) | API migration guides | A breaking contract changes |
 
 Workspace: `xen-scene` (`core/`) defines the scene and event vocabulary; `xen-ui` (root, library `xen`) hosts and renders it, using `xen-android-ime` (`android/ime/`) on Android. `xen-kit` (`kit/`, library `xen_kit`) provides the standard components and the optional `xen-terminal` component (`extensions/terminal/`, library `xen_terminal`) depend on the public engine API, not the other way around.
 
@@ -24,15 +25,15 @@ Workspace: `xen-scene` (`core/`) defines the scene and event vocabulary; `xen-ui
 
 | No. | Decision |
 |---|---|
-| D-0001 | Scene composed per frame |
-| D-0002 | Layers and agnosticism |
-| D-0003 | Identity is a value |
-| D-0004 | Single event path |
-| D-0005 | Components, custom events and binding |
-| D-0006 | No language of our own |
-| D-0007 | Performance contract |
-| D-0008 | Provenance, licenses and language |
-| D-0009 | Stability, versions and publishing conditions |
+| D-0001 | [Scene composed per frame](decisions/0001-scene-composed-per-frame.md) |
+| D-0002 | [Layers and agnosticism](decisions/0002-layers-and-agnosticism.md) |
+| D-0003 | [Identity is a value](decisions/0003-identity-is-a-value.md) |
+| D-0004 | [Single event path](decisions/0004-single-event-path.md) |
+| D-0005 | [Components, custom events and binding](decisions/0005-components-and-custom-events.md) |
+| D-0006 | [No language of our own](decisions/0006-no-own-language.md) |
+| D-0007 | [Performance contract](decisions/0007-performance-contract.md) |
+| D-0008 | [Provenance, licenses and language](decisions/0008-provenance-and-language.md) |
+| D-0009 | [Stability, versions and publishing conditions](decisions/0009-stability-and-publishing.md) |
 | D-0010 | [Own key vocabulary, targeted text input, consumer-painted editors](decisions/0010-keys-input-identity-and-painted-editors.md) |
 | D-0011 | [Text: one face chain, one measuring rule, optional bundled font](decisions/0011-text-faces-and-measurement.md) |
 | D-0012 | [Interaction shields, the component kit and themes](decisions/0012-shields-component-kit-and-theme.md) |

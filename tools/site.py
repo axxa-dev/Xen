@@ -19,14 +19,24 @@ def snapshot():
     raw = run('cargo', 'metadata', '--no-deps', '--locked', '--format-version', '1',
               stdout=sp.PIPE).stdout
     workspace = json.loads(raw)['packages']
-    local = {p['name'] for p in workspace}
+    local = {str(Path(p['manifest_path']).parent) for p in workspace}
+    tracked = run('git', 'ls-files', '-z', '--', ':(glob)**/src/**/*.rs', stdout=sp.PIPE).stdout
+    sources = [name for name in tracked.decode().split(chr(0)) if name]
     result = []
     for p in sorted(workspace, key=lambda p: p['name']):
-        deps = {d['name']: d['target'] for d in p['dependencies']
-                if d['kind'] is None and d['name'] in local}
-        result.append(dict(name=p['name'], version=p['version'],
-                           dependencies=sorted(deps),
-                           conditions={k: v for k, v in deps.items() if v}))
+        directory = Path(p['manifest_path']).parent
+        prefix = (directory / 'src').relative_to(ROOT).as_posix() + '/'
+        deps = [d for d in p['dependencies'] if d['kind'] is None and d.get('path') in local]
+        conditions = {}
+        for name in sorted({d['name'] for d in deps}):
+            targets = {d['target'] for d in deps if d['name'] == name}
+            if None not in targets:
+                conditions[name] = ' or '.join(sorted(targets))
+        result.append(dict(name=p['name'], version=p['version'], description=p['description'] or '',
+                           manifest=Path(p['manifest_path']).relative_to(ROOT).as_posix(),
+                           files=sorted(name for name in sources if name.startswith(prefix)),
+                           features=sorted(p['features']), dependencies=sorted({d['name'] for d in deps}),
+                           aliases={d['name']: d['rename'] for d in deps if d['rename']}, conditions=conditions))
     return json.dumps({'schema': 'xen/architecture@1', 'packages': result}, indent=2) + chr(10)
 
 

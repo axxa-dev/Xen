@@ -1,96 +1,186 @@
-const el = id => document.getElementById(id);
-const chart = el('diagram');
-const edges = chart.querySelector('svg');
-const details = el('detail');
-const crates = {
-  'xen-kit': ['Components', 'Controls translate your parameters into primitives, descriptions and hit regions. Your application still owns selection, scroll and editor state.', 'Segments · Slider · Dialog'],
-  'xen-terminal': ['Terminal input', 'An optional input surface for character grids. It draws its own draft and drains committed bytes directly. It does not interpret terminal escape codes.', 'Draft · Direct · Placement'],
-  'xen-ui': ['Host & drawing', 'The host resolves input against the last scene. It asks the application to compose another frame when needed and prepares shared masks and instances for presentation.', 'Render · Editor · Raster · Headless'],
-  'xen-scene': ['Scene core', 'A flat list of clipped primitives, feedback and hit regions. It knows nothing about files, native windows or GPU devices. A scene is rebuilt, not diffed as a widget tree.', 'Scene · Element · Event · Rect'],
-  'xen-android-ime': ['Android text', 'Android only. The host builds the requested bridge to XenActivity. It owns the JNI reference and routes edits by session, so an old connection cannot overwrite a new field.', 'AndroidApp · InputConnection']
-};
-const routes = {
-  crates: ['Crate map'],
-  input: ['A press',
-    ['Pointer up','Host','The host checks where the press started and ended. A release outside the control or a gesture already claimed by a drag is not an activation.','xen-ui · input'],
-    ['Target','Scene','The interaction map resolves a target by kind and position, respecting modal shields. An action is a Copy + Eq value defined by the application.','xen-scene · Scene'],
-    ['Dispatch','Application','The action arrives with Event::Press. The application decides whether to handle it.','Render::event'],
-    ['State','Component','Switch::toggled turns the press and your current value into a new boolean. Store it in the application and return true.','xen-kit · Switch'],
-    ['Redraw','Host','The host requests a new frame. The next composition reads the updated value and paints the new switch position.','xen-ui · Render::render']],
-  frame: ['A frame',
-    ['Compose','Application','The app paints elements into one scene. Controls register only the regions that need input. A frame deadline is optional.','Render::render'],
-    ['Commands','Scene','Quad, Text, Image and Goo retain paint order and their clips. The scene clock is shared across the frame.','xen-scene · Primitive'],
-    ['Prepare','Raster','Resolve text runs, reuse the glyph atlas, and turn merged shapes into coverage masks. Mark the regions that changed.','xen-ui · Raster::prepare'],
-    ['Draw','Renderer','The CPU uses prepared instances directly. OpenGL ES and Vulkan upload changed regions and use the same GPU shader.','Software · OpenGl · Vulkan'],
-    ['Present','Surface','Present on the selected surface. Without another deadline or redraw request, the host waits for input.','xen-ui · host']],
-  text: ['A text edit',
-    ['Focus','Application','A field press activates the editor. Return its ID and mutable reference from the editor hook.','Render::editor'],
-    ['Platform','Text input','Desktop receives window events. On Android an application may opt into the packaged native bridge.','Render::native_ime'],
-    ['Edit','Editor','Text, composition and selection update before notification. A password field masks its painted text.','xen-ui · Editor'],
-    ['Notify','Application','The active target receives Event::Input(Input::Type). Read the current value; do not insert it a second time.','Render::event'],
-    ['Respond','Component','A field can show validation on change and save on Submit. Blur and Dismiss are not submissions.','xen-kit · TextField']]
-};
-let packages, items, links, mode, active;
-function button(name, activate) {
-  const b=document.createElement('button'); b.textContent=name; b.onclick=activate; return b;
+const get = id => document.getElementById(id);
+const diagram = get('diagram');
+const nodes = get('nodes');
+const detail = get('detail');
+const edges = get('edges');
+const paths = get('paths');
+let workspace, selected, activeFlow;
+
+function element(parent, tag, text, className) {
+  const item = document.createElement(tag);
+  if (text) item.textContent = text;
+  if (className) item.className = className;
+  parent.append(item);
+  return item;
 }
-function add(tag, text){const n=document.createElement(tag); n.textContent=text;details.append(n);return n;}
-function openView(next, id){
-  if(location.hash === '#'+next+'/'+id) show();
-  else location.hash=next+'/'+id;
+
+function link(parent, text, href, className) {
+  const item = element(parent, 'a', text, className);
+  item.href = href;
+  return item;
 }
-function show(){
-  const [name, id]=location.hash.slice(1).split('/');
-  mode=Object.hasOwn(routes,name)?name:'crates';
-  const isMap=mode==='crates';
-  items=isMap?Object.keys(crates):routes[mode].slice(1).map((_,i)=>String(i+1));
-  active=items.includes(id)?id:items[2];
-  const index=items.indexOf(active);
-  links=isMap?packages.flatMap(p=>p.dependencies.map(d=>[items.indexOf(p.name),items.indexOf(d)])):[[0,1],[1,2],[2,3],[3,4]];
-  el('legend').textContent=isMap?'Arrow = depends on · Android edge is conditional':'Arrow = next step · select a step';
-  for(const b of el('paths').children)b.setAttribute('aria-pressed',String(b.dataset.mode===mode));
-  const focused=el('nodes').contains(document.activeElement);
-  el('nodes').replaceChildren();
-  const positions=isMap?[[26,16],[74,16],[50,50],[26,84],[74,84]]:[[26,16],[74,16],[74,50],[26,50],[26,84]];
-  items.forEach((key,i)=>{
-    const [x,y]=positions[i];
-    const b=button(isMap?key:routes[mode][i+1][0],()=>openView(mode,key));
-    const small=document.createElement('small');small.textContent=isMap?crates[key][0]:'Step 0'+key;
-    b.prepend(small);b.style.left=x+'%';b.style.top=y+'%';b.setAttribute('aria-pressed',String(active===key));el('nodes').append(b);
-  });
-  if(focused)el('nodes').children[index].focus({preventScroll:true});
-  details.replaceChildren();
-  const [title,subtitle,body,api]=isMap?[active,...crates[active]]:routes[mode][index+1];
-  add('p',subtitle).className='kicker'; add('h2',title); add('p',body);add('code',api);
-  if(isMap){
-    const outgoing=packages.find(p=>p.name===active).dependencies;
-    const incoming=packages.filter(p=>p.dependencies.includes(active)).map(p=>p.name);
-    for(const [label,list] of [['Uses',outgoing],['Used by',incoming]]){
-      add('h3',label);if(!list.length)add('span','No workspace crates');
-      for(const key of list)details.append(button(key+' ↗',()=>openView(mode,key)));
-    }
-  }else{
-    const next=items[(index+1)%items.length];details.append(button(index===4?'Start again ↺':'Next step →',()=>openView(mode,next)));
+
+function select(parent, text, route, current, className) {
+  const item = link(parent, text, '#' + route, className);
+  if (current) item.setAttribute('aria-current', 'location');
+  return item;
+}
+
+// Draw arrows from a consumer to its dependencies. A package sits one rank
+// above its deepest dependency, regardless of workspace order or the root name.
+function layout(packages) {
+  const index = new Map(packages.map(p => [p.name, p]));
+  const ranks = new Map();
+  const visiting = new Set();
+  function rank(name) {
+    if (ranks.has(name)) return ranks.get(name);
+    if (visiting.has(name) || !index.has(name)) throw Error('Invalid workspace graph');
+    visiting.add(name);
+    const level = Math.max(-1, ...index.get(name).dependencies.map(rank)) + 1;
+    ranks.set(name, level);
+    visiting.delete(name);
+    return level;
   }
+  const rows = [];
+  for (const p of packages) (rows[rank(p.name)] ??= []).push(p);
+  return rows.reverse();
+}
+
+function draw() {
+  if (!workspace || activeFlow) return;
+  edges.replaceChildren();
+  const bounds = diagram.getBoundingClientRect();
+  const boxes = new Map([...nodes.querySelectorAll('a')].map(a => [a.dataset.name, a.getBoundingClientRect()]));
+  for (const pkg of workspace.packages) {
+    for (const dependency of pkg.dependencies) {
+      const a = boxes.get(pkg.name), b = boxes.get(dependency);
+      const x = a.left + a.width / 2 - bounds.left, y = a.bottom - bounds.top;
+      const u = b.left + b.width / 2 - bounds.left, v = b.top - bounds.top - 3;
+      const middle = (y + v) / 2;
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d','M'+x+' '+y+' C'+x+' '+middle+' '+u+' '+middle+' '+u+' '+v);
+      if (pkg.conditions[dependency]) path.classList.add('conditional');
+      if (pkg.name === selected.name || dependency === selected.name) path.classList.add('related');
+      edges.append(path);
+    }
+  }
+}
+
+function crateInfo(pkg) {
+  const {source, packages} = workspace;
+  const uses = packages.filter(p => pkg.dependencies.includes(p.name));
+  const clients = packages.filter(p => p.dependencies.includes(pkg.name));
+  const base = source ? 'https://github.com/' + source.repository + '/blob/' + source.commit + '/' : get('revision').href + '/blob/main/';
+  const top = element(detail, 'div', '', 'identity');
+  element(top, 'h2', pkg.name);
+  element(top, 'span', 'v' + pkg.version);
+  if (pkg.description) element(detail, 'p', pkg.description);
+  if (pkg.manifest) link(detail, 'View manifest ↗', base + pkg.manifest, 'source-link');
+  for (const [label, group] of [['Depends on', uses], ['Used by', clients]]) {
+    if (!group.length) continue;
+    element(detail, 'h3', label);
+    for (const other of group) {
+      const [from, to] = group === uses ? [pkg, other] : [other, pkg];
+      const a = link(detail, other.name, '#crates/' + other.name, 'relation');
+      const alias = from.aliases?.[to.name];
+      if (alias) element(a, 'small', 'as ' + alias);
+      if (from.conditions[to.name]) element(a, 'small', from.conditions[to.name]);
+    }
+  }
+  if (pkg.files?.length) {
+    const files = element(detail, 'details');
+    element(files, 'summary', 'Rust sources (' + pkg.files.length + ')');
+    for (const file of pkg.files) link(files, file, base + file);
+  }
+  if (pkg.features?.length) {
+    const features = element(detail, 'details');
+    element(features, 'summary', 'Features (' + pkg.features.length + ')');
+    for (const name of pkg.features) element(features, 'code', name);
+  }
+}
+
+function showCrates(id) {
+  const {packages, rows} = workspace;
+  selected = packages.find(p => p.name === id) ?? workspace.root;
+  for (const [rank, layer] of rows.entries()) {
+    const row = element(nodes, 'div', '', 'rank');
+    for (const pkg of layer) {
+      const a = select(row, '', 'crates/' + pkg.name, selected === pkg, 'crate');
+      a.dataset.name = pkg.name;
+      // The highlighted plate corresponds to the crate's dependency depth.
+      const plates = element(a, 'span', '', 'plates');
+      plates.setAttribute('aria-hidden', 'true');
+      for (let i = 0; i < rows.length; i++) element(plates, 'i', '', i === rank ? 'level' : '');
+      const name = element(a, 'strong', pkg.name);
+      name.title = pkg.name;
+      element(a, 'small', pkg.files ? pkg.files.length + (pkg.files.length === 1 ? ' Rust file' : ' Rust files') : 'v' + pkg.version);
+    }
+  }
+  crateInfo(selected);
+  get('legend').hidden = false;
   draw();
 }
-function draw(){
-  if(!items)return;
-  edges.innerHTML='<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5 0 10Z" fill="#edc587"/></marker></defs>';
-  const nodes=el('nodes').children;
-  for(const [a,b] of links){
-    const p=nodes[a],q=nodes[b];const vertical=p.offsetTop!==q.offsetTop;
-    const x=p.offsetLeft,y=p.offsetTop,u=q.offsetLeft,v=q.offsetTop;
-    const sign=Math.sign(u-x), mid=(y+v)/2;
-    const path=document.createElementNS('http://www.w3.org/2000/svg','path');
-    path.setAttribute('d',vertical?'M'+x+' '+(y+p.offsetHeight/2)+' C'+x+' '+mid+' '+u+' '+mid+' '+u+' '+(v-q.offsetHeight/2-3):'M'+(x+sign*p.offsetWidth/2)+' '+y+' H'+(u-sign*(q.offsetWidth/2+3)));
-    path.setAttribute('marker-end','url(#arrow)');path.setAttribute('class',a===items.indexOf(active)||b===items.indexOf(active)?'lit-edge':'edge');edges.append(path);
-  }
+
+function showFlow(id) {
+  const {steps, title} = activeFlow;
+  const index = steps[Number(id) - 1] ? Number(id) - 1 : 0;
+  const route = i => activeFlow.id + '/' + (i + 1);
+  const sequence = element(nodes, 'div', '', 'sequence');
+  steps.forEach((step, i) => {
+    const a = select(sequence, '', route(i), index === i, 'operation');
+    element(a, 'strong', step.name);
+    element(a, 'small', step.group);
+  });
+  const step = steps[index];
+  element(detail, 'h2', step.name);
+  element(detail, 'p', step.text);
+  element(detail, 'code', step.api);
+  link(detail, index === steps.length - 1 ? 'Start again' : 'Next step →', '#' + route((index + 1) % steps.length), 'next');
+  link(detail, 'Read “' + title + '” ↗', '/docs/flows/' + activeFlow.id, 'source-link');
+  get('legend').hidden = true;
 }
-try{
-  const data=await (await fetch('architecture/map.json')).json();packages=data.packages;
-  for(const [key,[label]] of Object.entries(routes)){
-    const b=button(label,()=>openView(key,key==='crates'?'xen-ui':'1'));b.dataset.mode=key;el('paths').append(b);
+
+function show() {
+  const [mode, id] = location.hash.slice(1).split('/');
+  activeFlow = workspace.flows.find(flow => mode === flow.id);
+  const keepFocus = nodes.contains(document.activeElement) || detail.contains(document.activeElement);
+  for (const tab of paths.children) {
+    if (tab.dataset.mode === (activeFlow?.id ?? 'crates')) tab.setAttribute('aria-current', 'location');
+    else tab.removeAttribute('aria-current');
   }
-  addEventListener('hashchange',show);new ResizeObserver(draw).observe(chart);show();
-}catch{details.textContent='The architecture snapshot could not load. Serve the site over HTTP and reload.';}
+  nodes.replaceChildren();
+  detail.replaceChildren();
+  edges.replaceChildren();
+  if (activeFlow) showFlow(id); else showCrates(id);
+  if (keepFocus) nodes.querySelector('[aria-current]')?.focus({preventScroll:true});
+}
+
+async function load() {
+  const response = await fetch('/architecture/map.json');
+  if (!response.ok) throw Error('Unavailable');
+  const {packages, source, flows = []} = await response.json();
+  const rows = layout(packages);
+  const root = packages.find(p => p.manifest === 'Cargo.toml') ?? packages.reduce((a, b) => a.dependencies.length > b.dependencies.length ? a : b);
+  workspace = {packages, source, rows, root, flows};
+  const summary = get('summary');
+  const count = packages.reduce((sum, p) => sum + p.dependencies.length, 0);
+  summary.textContent = packages.length + (packages.length === 1 ? ' crate' : ' crates') + ' · ' + count + (count === 1 ? ' dependency' : ' dependencies');
+  if (source) {
+    const revision = get('revision');
+    revision.href = 'https://github.com/' + source.repository + '/commit/' + source.commit;
+    revision.textContent = (source.current ? 'GitHub · ' : 'Saved copy · ') + source.commit.slice(0, 9) + ' ↗';
+    revision.title = 'Last check: ' + new Date(source.checked).toLocaleString();
+  }
+  link(paths, 'Workspace', '#crates/' + root.name).dataset.mode = 'crates';
+  for (const flow of flows) link(paths, flow.title, '#' + flow.id + '/1').dataset.mode = flow.id;
+  get('atlas').hidden = false;
+  show();
+  addEventListener('hashchange', show);
+  new ResizeObserver(draw).observe(diagram);
+  document.fonts.ready.then(draw);
+}
+
+load().catch(() => {
+  get('atlas').hidden = true;
+  get('summary').textContent = 'The map is unavailable. Read the architecture guide below.';
+});

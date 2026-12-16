@@ -19,3 +19,26 @@ for(const [title,signal,description,id] of guide){
   const d=node('details',$('guide'));const s=node('summary',d,title);node('code',s,signal);node('p',d,description);
   const a=node('a',d,'Try '+title+' ↗');a.href='try#try-'+id;
 }
+
+// Name the workspace around the instrument only when it comes into view.
+const instrument = document.querySelector('.orbital');
+const visible = new IntersectionObserver(async ([entry]) => {
+  if (!entry.isIntersecting) return;
+  visible.disconnect();
+  try {
+    const response = await fetch('/architecture/map.json');
+    if (!response.ok) return;
+    const {packages} = await response.json();
+    const surrounding = packages.filter(p => p.manifest !== 'Cargo.toml');
+    const labels = surrounding.length > 6 ? [packages.length + ' crates'] : surrounding.map(p => p.name);
+    labels.forEach((text, i) => {
+      const label = node('span', instrument, text);
+      const angle = 2 * Math.PI * i / labels.length - Math.PI / 3;
+      label.style.left = (50 + 47 * Math.cos(angle)) + '%';
+      label.style.top = (50 + 47 * Math.sin(angle)) + '%';
+    });
+  } catch {
+    // The local illustration and architecture link work without map data.
+  }
+});
+visible.observe(instrument);

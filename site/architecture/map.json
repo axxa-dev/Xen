@@ -4,38 +4,119 @@
     {
       "name": "xen-android-ime",
       "version": "0.1.0",
+      "description": "Android text-input bridge used by the XEN UI engine; not an application API",
+      "manifest": "android/ime/Cargo.toml",
+      "files": [
+        "android/ime/src/lib.rs"
+      ],
+      "features": [],
       "dependencies": [],
+      "aliases": {},
       "conditions": {}
     },
     {
       "name": "xen-kit",
       "version": "0.1.0",
+      "description": "Standard components for the XEN UI engine: button, switch, slider, tabs, text field, list, dialog, with an explicit theme",
+      "manifest": "kit/Cargo.toml",
+      "files": [
+        "kit/src/button.rs",
+        "kit/src/controls.rs",
+        "kit/src/dialog.rs",
+        "kit/src/field.rs",
+        "kit/src/lib.rs",
+        "kit/src/list.rs",
+        "kit/src/slime.rs",
+        "kit/src/slime/drip.rs",
+        "kit/src/slime/pull.rs",
+        "kit/src/theme.rs"
+      ],
+      "features": [
+        "bundled-font",
+        "default"
+      ],
       "dependencies": [
         "xen-ui"
       ],
+      "aliases": {
+        "xen-ui": "xen"
+      },
       "conditions": {}
     },
     {
       "name": "xen-scene",
       "version": "0.1.0",
+      "description": "Scene, layout, event and key vocabulary of the XEN UI engine; no window, GPU or file knowledge",
+      "manifest": "core/Cargo.toml",
+      "files": [
+        "core/src/control.rs",
+        "core/src/described.rs",
+        "core/src/event.rs",
+        "core/src/keyboard.rs",
+        "core/src/layout.rs",
+        "core/src/lib.rs",
+        "core/src/resource.rs",
+        "core/src/transition.rs"
+      ],
+      "features": [],
       "dependencies": [],
+      "aliases": {},
       "conditions": {}
     },
     {
       "name": "xen-terminal",
       "version": "0.1.0",
+      "description": "Terminal input component for the XEN UI engine: inline draft and direct key input placed on a character grid; no VT parser or transport",
+      "manifest": "extensions/terminal/Cargo.toml",
+      "files": [
+        "extensions/terminal/src/lib.rs"
+      ],
+      "features": [],
       "dependencies": [
         "xen-ui"
       ],
+      "aliases": {
+        "xen-ui": "xen"
+      },
       "conditions": {}
     },
     {
       "name": "xen-ui",
       "version": "0.1.0",
+      "description": "UI rendering engine: a scene composed per frame, one event path, software, OpenGL ES and Vulkan backends",
+      "manifest": "Cargo.toml",
+      "files": [
+        "src/android_cpu.rs",
+        "src/damage.rs",
+        "src/editor.rs",
+        "src/gpu.rs",
+        "src/host.rs",
+        "src/host/android.rs",
+        "src/host/android_tests.rs",
+        "src/host/headless.rs",
+        "src/host/tests.rs",
+        "src/input.rs",
+        "src/kinetic.rs",
+        "src/label.rs",
+        "src/lib.rs",
+        "src/raster.rs",
+        "src/raster/goo.rs",
+        "src/raster/goo/filter.rs",
+        "src/renderer.rs",
+        "src/testfont.rs",
+        "src/timing.rs",
+        "src/typeface.rs"
+      ],
+      "features": [
+        "bundled-font",
+        "default",
+        "frame-metrics"
+      ],
       "dependencies": [
         "xen-android-ime",
         "xen-scene"
       ],
+      "aliases": {},
       "conditions": {
         "xen-android-ime": "cfg(target_os = \"android\")"
       }
