@@ -696,6 +696,7 @@ impl<T: Render> Host<T> {
 
     /// A secondary press at `point` (scene units) goes to the target under it, unless a gesture holds the pointer.
     /// Returns whether the application took it.
+    #[cfg(not(target_os = "android"))]
     fn secondary(&mut self, point: (f32, f32)) -> bool {
         if self.captured.is_some() || self.pointer_owner().is_some() {
             return false;
