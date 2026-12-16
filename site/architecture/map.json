@@ -1,0 +1,44 @@
+{
+  "schema": "xen/architecture@1",
+  "packages": [
+    {
+      "name": "xen-android-ime",
+      "version": "0.1.0",
+      "dependencies": [],
+      "conditions": {}
+    },
+    {
+      "name": "xen-kit",
+      "version": "0.1.0",
+      "dependencies": [
+        "xen-ui"
+      ],
+      "conditions": {}
+    },
+    {
+      "name": "xen-scene",
+      "version": "0.1.0",
+      "dependencies": [],
+      "conditions": {}
+    },
+    {
+      "name": "xen-terminal",
+      "version": "0.1.0",
+      "dependencies": [
+        "xen-ui"
+      ],
+      "conditions": {}
+    },
+    {
+      "name": "xen-ui",
+      "version": "0.1.0",
+      "dependencies": [
+        "xen-android-ime",
+        "xen-scene"
+      ],
+      "conditions": {
+        "xen-android-ime": "cfg(target_os = \"android\")"
+      }
+    }
+  ]
+}

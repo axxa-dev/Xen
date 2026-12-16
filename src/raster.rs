@@ -1,0 +1,1252 @@
+use crate::damage::{Damage, Regions};
+use crate::label::Simple;
+use crate::typeface::{self, Fallbacks, Outline};
+use crate::{Primitive, Rect, Scene};
+use ab_glyph::{Font as _, FontRef, GlyphId};
+use bytemuck::{Pod, Zeroable};
+#[cfg(feature = "bundled-font")]
+use fontdue::Font;
+use std::{
+    collections::HashMap,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+mod goo;
+
+// The atlas is a linear stream of tightly packed masks. A glyph can cross any
+// number of texture rows; no per-glyph padding, sampler or allocator is needed.
+pub(crate) const ATLAS_WIDTH: usize = 2048;
+
+#[derive(Default, Copy, Clone, PartialEq, Eq)]
+pub(crate) struct AtlasCursor {
+    generation: usize,
+    // Only the append-only glyph/image prefix counts against the cache budget.
+    used: usize,
+    // Frame that last rewrote the transient suffix (also unique across rasters).
+    transient: usize,
+}
+
+#[derive(Copy, Clone)]
+struct Glyph {
+    offset: u32,
+    width: u32,
+    height: u32,
+    left: i32,
+    top: i32,
+    advance: f32,
+}
+
+#[derive(Default)]
+pub(crate) struct Atlas {
+    glyphs: HashMap<(usize, u16, u32), Glyph>,
+    images: HashMap<usize, u32>,
+    pixels: Vec<u8>,
+    cursor: AtlasCursor,
+}
+
+const RGBA: u32 = 1 << 31;
+fn append(pixels: &mut Vec<u8>, cursor: &mut AtlasCursor, data: &[u8]) -> u32 {
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    let offset = cursor.used;
+    if !data.is_empty() {
+        if offset == 0 {
+            cursor.generation = NEXT.fetch_add(1, Ordering::Relaxed);
+        }
+        cursor.used += data.len();
+        // A still-live mask may follow these bytes at its previous address.
+        // Only the final packing pass may truncate the transient suffix.
+        if cursor.used > pixels.len() {
+            pixels.resize(cursor.used.next_multiple_of(ATLAS_WIDTH), 0);
+        }
+        pixels[offset..cursor.used].copy_from_slice(data);
+    }
+    offset as u32
+}
+impl Atlas {
+    #[cfg(feature = "bundled-font")]
+    fn glyph(&mut self, font: &Font, id: usize, index: u16, px: f32) -> Glyph {
+        let key = (id, index, px.to_bits());
+        *self.glyphs.entry(key).or_insert_with(|| {
+            let (metrics, mask) = font.rasterize_indexed(index, px);
+            Glyph {
+                offset: append(&mut self.pixels, &mut self.cursor, &mask),
+                width: metrics.width as u32,
+                height: metrics.height as u32,
+                left: metrics.xmin,
+                top: -metrics.ymin - metrics.height as i32,
+                advance: metrics.advance_width,
+            }
+        })
+    }
+    fn outline(&mut self, face: &Outline<'_>, index: u16, px: f32) -> Glyph {
+        let font = face.raster();
+        let factor = px / face.face.units_per_em() as f32;
+        let mut glyph =
+            self.shaped_glyph(font, face.data.id(), index, font.height_unscaled() * factor);
+        glyph.advance = face.advance(index, px);
+        glyph
+    }
+    fn fallback(&mut self, faces: &Fallbacks<'_>, ch: char, px: f32) -> Option<Glyph> {
+        faces.find(ch, |face, index| {
+            let glyph = self.outline(face, index, px);
+            typeface::mask_fits(glyph.width, glyph.height).then_some(glyph)
+        })
+    }
+
+    // User fonts may contain tens of thousands of complex icons. Borrow their
+    // bytes and rasterize only glyphs that actually make it to the atlas.
+    fn shaped_glyph(&mut self, font: &FontRef<'_>, id: usize, index: u16, size: f32) -> Glyph {
+        *self
+            .glyphs
+            .entry((id, index, size.to_bits()))
+            .or_insert_with(|| {
+                let empty = Glyph {
+                    offset: 0,
+                    width: 0,
+                    height: 0,
+                    left: 0,
+                    top: 0,
+                    advance: 0.,
+                };
+                let Some(outline) = font.outline_glyph(GlyphId(index).with_scale(size)) else {
+                    return empty;
+                };
+                let bounds = outline.px_bounds();
+                let (width, height) = (bounds.width() as u32, bounds.height() as u32);
+                if !typeface::mask_fits(width, height) {
+                    return empty;
+                }
+                let mut mask = vec![0; (width * height) as usize];
+                outline.draw(|x, y, coverage| {
+                    mask[(y * width + x) as usize] = (coverage * 255.).round() as u8
+                });
+                Glyph {
+                    offset: append(&mut self.pixels, &mut self.cursor, &mask),
+                    width,
+                    height,
+                    left: bounds.min.x as i32,
+                    top: bounds.min.y as i32,
+                    advance: 0.,
+                }
+            })
+    }
+
+    pub(crate) fn rows(&self) -> u32 {
+        (self.pixels.len() / ATLAS_WIDTH) as u32
+    }
+
+    // Each GPU tracks its own cursor. Recreating a surface or switching rasters
+    // must not assume a previous texture still contains the cached glyphs.
+    pub(crate) fn changes(&self, uploaded: &mut AtlasCursor) -> Option<(u32, &[u8])> {
+        if *uploaded == self.cursor {
+            return None;
+        }
+        // A changed suffix can start in the last (partial) permanent row.
+        // A skipped frame may also have appended permanent bytes since then.
+        let first = if uploaded.generation == self.cursor.generation {
+            uploaded.used / ATLAS_WIDTH
+        } else {
+            0
+        };
+        *uploaded = self.cursor;
+        let pixels = &self.pixels[first * ATLAS_WIDTH..];
+        (!pixels.is_empty()).then_some((first as u32, pixels))
+    }
+}
+
+// The vertex format in gpu.rs consumes this exact layout. Bounds are clipped,
+// but corner distances and glyph coordinates always use the original rect.
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable, PartialEq)]
+pub(crate) struct Instance {
+    bounds: [f32; 4],
+    rect: [f32; 4],
+    color: u32,
+    radius: f32,
+    mask: [u32; 2], // byte offset and stride; zero stride means a solid quad
+}
+
+/// Work performed by one [`Raster::prepare`] call, not cumulative totals.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PrepareStats {
+    /// Text runs for which preparation rebuilt the drawing instructions.
+    pub labels_built: usize,
+    /// Text runs whose existing instructions could be reused.
+    pub labels_reused: usize,
+    /// New glyph cache entries added during preparation, not the number of characters drawn.
+    pub glyphs_rasterized: usize,
+    /// Merged coverage masks computed this frame, excluding reused masks.
+    pub goos_rasterized: usize,
+    /// Atlas bytes to upload on a device that has the preceding frame.
+    pub atlas_bytes: usize,
+    /// Changed instance bytes, including small coalesced gaps.
+    pub instance_bytes: usize,
+}
+
+#[derive(PartialEq, Default)]
+struct TextKey {
+    x: f32,
+    y: f32,
+    px: f32,
+    bold: bool,
+    face: usize,
+    ligatures: bool,
+    color: u32,
+    clip: [f32; 4],
+}
+
+#[derive(Default)]
+struct TextRun {
+    key: TextKey,
+    text: String,
+    start: usize,
+    end: usize,
+}
+
+/// Prepares a scene for rendering and retains its atlas and text runs between frames.
+/// Keep this value across frames to reuse work; it does not retain the application model.
+#[derive(Default)]
+pub struct Raster {
+    pub(crate) instances: Vec<Instance>,
+    pub(crate) atlas: Atlas,
+    cache_budget: usize,
+    runs: Vec<TextRun>,
+    goos: goo::Cache,
+    fallbacks: Vec<usize>,
+    used: usize,
+    dirty: Vec<std::ops::Range<usize>>,
+    previous_frame: usize,
+    pub(crate) frame: usize,
+    stats: PrepareStats,
+    pub(crate) damage: Regions,
+}
+
+fn edges(rect: Rect, scale: f32) -> [f32; 4] {
+    [rect.x, rect.y, rect.x + rect.w, rect.y + rect.h].map(|v| (v * scale).round())
+}
+
+impl Raster {
+    /// Start with an empty atlas and no prepared drawing instructions.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Number of prepared instance slots, including any empty slots retained for reuse.
+    pub fn instance_count(&self) -> usize {
+        self.instances.len()
+    }
+
+    /// Counters for the latest preparation, all zero before the first call.
+    pub fn stats(&self) -> PrepareStats {
+        self.stats
+    }
+    pub(crate) fn solid_only(&self) -> bool {
+        !self.instances.is_empty()
+            && self.runs.is_empty()
+            && self
+                .instances
+                .iter()
+                .all(|i| i.radius == 0. && i.mask[1] == 0)
+    }
+
+    // Each device owns its last uploaded frame. A skipped frame, new buffer
+    // or another Raster cannot consume deltas from an unrelated base.
+    pub(crate) fn visit_uploads(&self, base: usize, mut write: impl FnMut(std::ops::Range<usize>)) {
+        if self.instances.is_empty() || base == self.frame {
+            return;
+        }
+        if base == 0 || base != self.previous_frame {
+            write(0..self.instances.len());
+            return;
+        }
+        for range in &self.dirty {
+            write(range.clone());
+        }
+    }
+
+    fn emit(&mut self, instance: Instance) {
+        let index = self.used;
+        self.used += 1;
+        if let Some(old) = self.instances.get_mut(index) {
+            if old.color == instance.color && *old == instance {
+                return;
+            }
+            if old.bounds != instance.bounds {
+                self.damage.include(old.bounds);
+            }
+            *old = instance;
+        } else {
+            self.instances.push(instance);
+        }
+        self.damage.include(instance.bounds);
+        Self::mark_upload(&mut self.dirty, index);
+    }
+
+    fn mark_upload(dirty: &mut Vec<std::ops::Range<usize>>, index: usize) {
+        // Bound driver calls even if alternate glyphs change independently.
+        // A mask relocation can arrive out of order after the last emit.
+        let coalesce = dirty.len() >= 8;
+        if let Some(last) = dirty.last_mut()
+            && (coalesce || (index <= last.end + 4 && index + 5 >= last.start))
+        {
+            last.start = last.start.min(index);
+            last.end = last.end.max(index + 1);
+        } else {
+            dirty.push(index..index + 1);
+        }
+    }
+
+    fn push(&mut self, rect: [f32; 4], clip: [f32; 4], color: u32, radius: f32, mask: [u32; 2]) {
+        let bounds = [
+            rect[0].max(clip[0]).max(0.0),
+            rect[1].max(clip[1]).max(0.0),
+            rect[2].min(clip[2]),
+            rect[3].min(clip[3]),
+        ];
+        if bounds[0] < bounds[2] && bounds[1] < bounds[3] {
+            self.emit(Instance {
+                bounds,
+                rect,
+                color: color & 0x00ff_ffff,
+                radius,
+                mask,
+            });
+        }
+    }
+
+    /// Prepare the scene in paint order, replacing the previous frame. Pass physical
+    /// pixels per logical scene pixel, including system scale and application zoom.
+    /// A nonpositive or non-finite scale clears the prepared instances.
+    pub fn prepare<A>(&mut self, scene: &Scene<A>, scale: f32) {
+        static FRAME: AtomicUsize = AtomicUsize::new(1);
+        self.previous_frame = self.frame;
+        self.frame = FRAME.fetch_add(1, Ordering::Relaxed);
+        self.used = 0;
+        self.stats = PrepareStats::default();
+        self.damage = Regions::default();
+        self.dirty.clear();
+        if !scale.is_finite() || scale <= 0.0 {
+            self.damage = Regions::FULL;
+            self.instances.clear();
+            self.runs.clear();
+            self.pack_goos(0);
+            return;
+        }
+        // Reclaim stale sizes between frames, never while an instance points
+        // into the atlas. Leave room for scenes with a large live working set.
+        let rebuild = self.atlas.cursor.used > self.cache_budget.max(2 * 1024 * 1024);
+        if rebuild {
+            self.damage = Regions::FULL;
+            self.atlas = Atlas::default();
+            self.runs.clear();
+        }
+        // Runs bake fallback glyphs in; a different list invalidates all of them.
+        let fallbacks = scene.fallback_fonts.iter().map(|face| face.id());
+        if !self.fallbacks.iter().copied().eq(fallbacks.clone()) {
+            self.fallbacks.clear();
+            self.fallbacks.extend(fallbacks);
+            self.runs.clear();
+        }
+        let fonts = Fallbacks::new(&scene.fallback_fonts);
+        let old_glyphs = self.atlas.glyphs.len();
+        let mut old_atlas = self.atlas.cursor;
+        let mut label = 0;
+        let mut goo = 0;
+        for primitive in &scene.primitives {
+            match *primitive {
+                Primitive::Goo {
+                    rect,
+                    clip,
+                    color,
+                    soft,
+                    halo,
+                    ref range,
+                } => {
+                    if let Some(shapes) = scene.goo_shapes.get(range.clone())
+                        && let Some(key) = goo::Key::new(rect, clip, soft, halo, scale)
+                        && !shapes.is_empty()
+                    {
+                        self.prepare_goo(goo, key, shapes, clip, color);
+                        goo += 1;
+                    }
+                }
+                Primitive::Image {
+                    rect,
+                    clip,
+                    ref image,
+                } => {
+                    let (w, h) = image.size();
+                    let asset = image.resource();
+                    let atlas = &mut self.atlas;
+                    let offset = *atlas.images.entry(asset.id()).or_insert_with(|| {
+                        append(&mut atlas.pixels, &mut atlas.cursor, asset.bytes())
+                    });
+                    self.push(
+                        edges(rect, scale),
+                        edges(clip, scale),
+                        0,
+                        h as f32,
+                        [offset, RGBA | w],
+                    );
+                }
+                Primitive::Quad {
+                    rect,
+                    radius,
+                    color,
+                    clip,
+                } => {
+                    let rect = edges(rect, scale);
+                    let max_radius = (rect[2] - rect[0]).min(rect[3] - rect[1]) * 0.5;
+                    let radius = (radius * scale).min(max_radius);
+                    self.push(
+                        rect,
+                        edges(clip, scale),
+                        color,
+                        if radius > 0.5 { radius } else { 0.0 },
+                        [0; 2],
+                    );
+                }
+                Primitive::Text {
+                    x,
+                    y,
+                    size,
+                    bold,
+                    ref typeface,
+                    ligatures,
+                    ref range,
+                    color,
+                    clip,
+                } => {
+                    let Some(text) = scene.text.get(range.clone()) else {
+                        continue;
+                    };
+                    let px = size * scale;
+                    if !px.is_finite() || px <= 0.0 || px > 4096.0 {
+                        continue;
+                    }
+                    let clip = edges(clip, scale);
+                    let key = TextKey {
+                        face: typeface.as_ref().map_or(bold as usize, |f| f.id()),
+                        ligatures,
+                        x: x * scale,
+                        y: y * scale,
+                        px,
+                        bold,
+                        color,
+                        clip,
+                    };
+                    let index = label;
+                    label += 1;
+                    if let Some(run) = self.runs.get(index)
+                        && run.start == self.used
+                        && run.key == key
+                        && run.text == text
+                    {
+                        self.used = run.end;
+                        self.stats.labels_reused += 1;
+                        continue;
+                    }
+                    self.stats.labels_built += 1;
+                    let start = self.used;
+                    if let Some(face) = typeface {
+                        let (Ok(font), Some(shaper)) = (
+                            FontRef::try_from_slice(face.bytes()),
+                            rustybuzz::Face::from_slice(face.bytes(), 0),
+                        ) else {
+                            label -= 1;
+                            continue;
+                        };
+                        let factor = px / font.units_per_em().unwrap_or(1000.);
+                        let size = font.height_unscaled() * factor;
+                        let step = typeface::line_step(&shaper) * px;
+                        let mut baseline = y * scale + font.ascent_unscaled() * factor;
+                        for line in text.lines() {
+                            let mut pen = x * scale;
+                            typeface::shape(
+                                &shaper,
+                                line,
+                                px,
+                                ligatures,
+                                |index, missing, dx, dy, advance| {
+                                    let glyph = missing
+                                        .and_then(|ch| self.atlas.fallback(&fonts, ch, px))
+                                        .unwrap_or_else(|| {
+                                            let mut glyph = self.atlas.shaped_glyph(
+                                                &font,
+                                                face.id(),
+                                                index,
+                                                size,
+                                            );
+                                            glyph.advance = advance;
+                                            glyph
+                                        });
+                                    let x = (pen + dx).round() + glyph.left as f32;
+                                    let y = (baseline + dy).round() + glyph.top as f32;
+                                    pen += glyph.advance;
+                                    if glyph.width != 0 && glyph.height != 0 {
+                                        self.push(
+                                            [x, y, x + glyph.width as f32, y + glyph.height as f32],
+                                            clip,
+                                            color,
+                                            0.,
+                                            [glyph.offset, glyph.width],
+                                        );
+                                    }
+                                },
+                            );
+                            baseline += step;
+                        }
+                    } else if let Some(font) = Simple::new(bold, px, &fonts) {
+                        let (ascent, step) = font.metrics();
+                        let mut baseline = y * scale + ascent;
+                        for line in text.lines() {
+                            let mut pen = x * scale;
+                            let mut previous = None;
+                            for ch in line.chars() {
+                                // Allow for negative bearings beyond the right edge.
+                                if pen > clip[2] + px * 2.0 {
+                                    break;
+                                }
+                                let index = font.index(ch, &mut previous, &mut pen);
+                                let glyph = if index == 0 {
+                                    self.atlas.fallback(&fonts, ch, px)
+                                } else {
+                                    None
+                                }
+                                .unwrap_or_else(|| {
+                                    #[cfg(feature = "bundled-font")]
+                                    {
+                                        self.atlas.glyph(font.font, bold as usize, index, px)
+                                    }
+                                    #[cfg(not(feature = "bundled-font"))]
+                                    {
+                                        self.atlas.outline(font.font, index, px)
+                                    }
+                                });
+                                let x = pen.round() + glyph.left as f32;
+                                let y = baseline.round() + glyph.top as f32;
+                                pen += glyph.advance;
+                                if glyph.width != 0 && glyph.height != 0 {
+                                    self.push(
+                                        [x, y, x + glyph.width as f32, y + glyph.height as f32],
+                                        clip,
+                                        color,
+                                        0.0,
+                                        [glyph.offset, glyph.width],
+                                    );
+                                }
+                            }
+                            baseline += step;
+                        }
+                    } else {
+                        #[cfg(not(feature = "bundled-font"))]
+                        crate::label::missing_font();
+                    }
+                    // Keep the following labels at their original offsets on a
+                    // small deletion. Zero-area triangles clear the old slots in
+                    // the GPU buffer without drawing or keeping atlas references.
+                    let slack = (self.used - start).div_ceil(8).min(8);
+                    if let Some(run) = self.runs.get(index)
+                        && run.start == start
+                        && run.key == key
+                        && run.end > self.used
+                        && run.end - self.used <= slack
+                    {
+                        let end = run.end;
+                        while self.used < end {
+                            self.emit(Instance::zeroed());
+                        }
+                    }
+                    if index == self.runs.len() {
+                        self.runs.push(TextRun::default());
+                    }
+                    let run = &mut self.runs[index];
+                    run.start = start;
+                    run.end = self.used;
+                    run.key = key;
+                    run.text.clear();
+                    run.text.push_str(text);
+                }
+            }
+        }
+        self.runs.truncate(label);
+        self.pack_goos(goo);
+        for removed in &self.instances[self.used..] {
+            self.damage.include(removed.bounds);
+        }
+        self.instances.truncate(self.used);
+        self.stats.glyphs_rasterized = self.atlas.glyphs.len() - old_glyphs;
+        self.stats.atlas_bytes = self
+            .atlas
+            .changes(&mut old_atlas)
+            .map_or(0, |(_, pixels)| pixels.len());
+        self.stats.instance_bytes = self
+            .dirty
+            .iter()
+            .map(|range| range.len() * size_of::<Instance>())
+            .sum();
+        if rebuild {
+            self.cache_budget = self.atlas.cursor.used.saturating_mul(2);
+        }
+    }
+
+    /// Draw into a row-major 0x00RRGGBB window buffer.
+    /// Use physical pixel dimensions and a slice of at least `width * height` entries
+    /// for a nonempty image; a shorter buffer panics. The first pixel is at the top left.
+    pub fn software(&self, pixels: &mut [u32], width: u32, height: u32) {
+        self.software_region(pixels, width, height, Damage([0, 0, width, height]));
+    }
+
+    pub(crate) fn software_regions(
+        &self,
+        pixels: &mut [u32],
+        width: u32,
+        height: u32,
+        regions: Regions,
+    ) {
+        for region in regions.0 {
+            self.software_region(pixels, width, height, region);
+        }
+    }
+
+    fn software_region(&self, pixels: &mut [u32], width: u32, height: u32, region: Damage) {
+        let [x, y, right_edge, bottom_edge] = region.0.map(|v| v as usize);
+        if x >= right_edge || y >= bottom_edge {
+            return;
+        }
+        let (w, h) = (width as usize, height as usize);
+        assert!(pixels.len() / w >= h, "window buffer is too small");
+        let pixels = &mut pixels[..w * h];
+        let covered = self.instances.first().is_some_and(|item| {
+            let [l, t, r, b] = item.bounds;
+            item.mask[1] == 0
+                && item.radius == 0.0
+                && l == 0.0
+                && t == 0.0
+                && r >= width as f32
+                && b >= height as f32
+        });
+        if !covered {
+            for row in y..bottom_edge {
+                pixels[row * w + x..row * w + right_edge].fill(0);
+            }
+        }
+        for item in &self.instances {
+            let [left, top, right, bottom] = item.bounds.map(|v| v as usize);
+            let left = left.max(x);
+            let top = top.max(y);
+            let right = right.min(right_edge);
+            let bottom = bottom.min(bottom_edge);
+            if left >= right || top >= bottom {
+                continue;
+            }
+            let [offset, stride] = item.mask.map(|v| v as usize);
+            if stride & RGBA as usize != 0 {
+                let [x0, y0, x1, y1] = item.rect;
+                let w = stride & !(RGBA as usize);
+                let h = item.radius as usize;
+                let sample = |v: usize, min: f32, max: f32, n: usize| {
+                    (((v as f32 + 0.5 - min) / (max - min) * n as f32) as usize).min(n - 1)
+                };
+                for y in top..bottom {
+                    let row = offset + sample(y, y0, y1, h) * w * 4;
+                    for x in left..right {
+                        let idx = row + sample(x, x0, x1, w) * 4;
+                        let p = &self.atlas.pixels[idx..idx + 4];
+                        blend(
+                            &mut pixels[y * width as usize + x],
+                            u32::from_be_bytes([0, p[0], p[1], p[2]]),
+                            p[3],
+                        );
+                    }
+                }
+            } else if stride != 0 {
+                let mut src = offset
+                    + (top as f32 - item.rect[1]) as usize * stride
+                    + (left as f32 - item.rect[0]) as usize;
+                for y in top..bottom {
+                    let row = &mut pixels[y * w + left..y * w + right];
+                    let mask = &self.atlas.pixels[src..src + row.len()];
+                    for (dst, &alpha) in row.iter_mut().zip(mask) {
+                        blend(dst, item.color, alpha);
+                    }
+                    src += stride;
+                }
+            } else {
+                for y in top..bottom {
+                    let row = &mut pixels[y * w + left..y * w + right];
+                    item.paint_row(row, left, y);
+                }
+            }
+        }
+    }
+}
+
+impl Instance {
+    fn paint_row(&self, row: &mut [u32], left: usize, y: usize) {
+        let r = self.radius;
+        let [x0, y0, x1, y1] = self.rect;
+        let y = y as f32 + 0.5;
+        let dy = (y0 + r - y).max(y - (y1 - r));
+        if r == 0.0 || dy <= 0.0 {
+            row.fill(self.color);
+            return;
+        }
+        // Only the two corner spans need coverage calculations.
+        let right = left + row.len();
+        let begin = ((x0 + r) as usize).clamp(left, right) - left;
+        let end = ((x1 - r).ceil() as usize).clamp(left + begin, right) - left;
+        row[begin..end].fill(self.color);
+        for i in (0..begin).chain(end..row.len()) {
+            let x = (left + i) as f32 + 0.5;
+            let dx = (x0 + r - x).max(x - (x1 - r)).max(0.0);
+            let coverage = r + 0.5 - (dx * dx + dy * dy).sqrt();
+            blend(&mut row[i], self.color, (coverage * 255.0).round() as u8);
+        }
+    }
+}
+
+fn blend(dst: &mut u32, src: u32, alpha: u8) {
+    match alpha {
+        0 => (),
+        255 => *dst = src,
+        alpha => {
+            let a = u32::from(alpha);
+            let channel = |shift: u32| {
+                let s = (src >> shift) & 255;
+                let d = (*dst >> shift) & 255;
+                ((s * a + d * (255 - a) + 127) / 255) << shift
+            };
+            *dst = channel(16) | channel(8) | channel(0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Align, Element, Label, Typeface};
+
+    fn reset_text(scene: &mut Scene<()>, view: Rect) {
+        scene.reset(view);
+        #[cfg(not(feature = "bundled-font"))]
+        {
+            static FONT: std::sync::OnceLock<Typeface> = std::sync::OnceLock::new();
+            FONT.get_or_init(|| Typeface::new(ttf_noto_sans::REGULAR).unwrap())
+                .fallback(scene);
+        }
+    }
+
+    #[test]
+    fn measurement_skips_the_same_oversized_fallback_as_the_atlas() {
+        let primary = Typeface::new(ttf_noto_sans::REGULAR).unwrap();
+        let wide = Typeface::new(crate::testfont::rectangle(9000, 500, 9500)).unwrap();
+        let narrow = Typeface::new(crate::testfont::rectangle(250, 500, 625)).unwrap();
+        let text = "\u{e000}\u{e000}";
+        let view = Rect::new(0., 0., 1024., 900.);
+        let mut scene = Scene::<()>::default();
+        let mut raster = Raster::new();
+        // The same mapped outline fits at 32 but exceeds the mask limit at 512.
+        for (size, expected) in [(32., &wide), (512., &narrow)] {
+            for label in [
+                Label::new(text, size, 0xffffff),
+                primary.label(text, size, 0xffffff),
+            ] {
+                scene.reset(view);
+                primary.fallback(&mut scene);
+                wide.fallback(&mut scene);
+                narrow.fallback(&mut scene);
+                label.paint(&mut scene, view);
+                raster.prepare(&scene, 1.);
+                let [a, b] = raster.instances.as_slice() else {
+                    panic!("expected two fallback glyphs")
+                };
+                let advance = expected.width("\u{e000}", size);
+                assert_eq!(b.bounds[0] - a.bounds[0], advance.round());
+                assert_eq!(label.measure_in(&scene).width, 2. * advance);
+            }
+        }
+    }
+
+    #[test]
+    fn shaped_block_metrics_match_direct_and_label_raster_positions() {
+        let face = Typeface::new(crate::testfont::rectangle(250, 500, 875)).unwrap();
+        let text = "\u{e000}\u{e000}\n\u{e000}";
+        let block = face.measure(text, 32.);
+        let view = Rect::new(0., 0., 64., 64.);
+        let mut scene = Scene::<()>::default();
+        let mut raster = Raster::new();
+        for direct in [true, false] {
+            scene.reset(view);
+            if direct {
+                face.paint(&mut scene, view, 32., 0xffffff, text);
+            } else {
+                face.label(text, 32., 0xffffff).paint(&mut scene, view);
+            }
+            raster.prepare(&scene, 2.);
+            let [a, b, c] = raster.instances.as_slice() else {
+                panic!("expected three glyphs")
+            };
+            assert_eq!(b.bounds[0] - a.bounds[0], block.width.round());
+            assert_eq!(c.bounds[0], a.bounds[0]);
+            assert_eq!(c.bounds[1] - a.bounds[1], block.height);
+        }
+    }
+
+    #[test]
+    fn fallback_advances_drive_frame_and_shaped_layout() {
+        let primary = Typeface::new(ttf_noto_sans::REGULAR).unwrap();
+        let first = Typeface::new(crate::testfont::rectangle(250, 500, 875)).unwrap();
+        let other = Typeface::new(crate::testfont::rectangle(500, 500, 625)).unwrap();
+        let view = Rect::new(0., 0., 128., 64.);
+        let text = "\u{e000}\u{e000}";
+        let mut scene = Scene::<()>::default();
+        let mut raster = Raster::new();
+        for label in [
+            Label::new(text, 32., 0xffffff),
+            primary.label(text, 32., 0xffffff),
+        ] {
+            scene.reset(view);
+            primary.fallback(&mut scene);
+            first.fallback(&mut scene);
+            other.fallback(&mut scene);
+            let measured = label.measure_in(&scene);
+            assert_ne!(measured.width, label.measure().width);
+            assert_eq!(measured.width, first.width(text, 32.));
+            label.align(Align::End).paint(&mut scene, view);
+            raster.prepare(&scene, 2.);
+            let [a, b] = raster.instances.as_slice() else {
+                panic!("expected two glyphs")
+            };
+            assert_eq!(a.bounds[0], (2. * (view.w - measured.width)).round());
+            assert_eq!(b.bounds[0] - a.bounds[0], measured.width.round());
+            label
+                .align(Align::Center)
+                .shrink_to_fit(10.)
+                .paint(&mut scene, Rect::new(0., 0., 29., 48.));
+            let Primitive::Text { size, x, .. } = scene.primitives[1] else {
+                panic!()
+            };
+            assert!((size - 16.).abs() < 0.001 && (x - 0.5).abs() < 0.001);
+        }
+    }
+
+    #[cfg(not(feature = "bundled-font"))]
+    #[test]
+    fn frame_text_draws_only_with_registered_faces() {
+        let face = Typeface::new(crate::testfont::rectangle(250, 500, 875)).unwrap();
+        let view = Rect::new(0., 0., 64., 64.);
+        let label = Label::new("\u{e000}\n\u{e000}", 32., 0xffffff).bold();
+        let mut scene = Scene::<()>::default();
+        let mut raster = Raster::new();
+        let mut pixels = [0; 64 * 64];
+        for registered in [false, true, false] {
+            scene.reset(view);
+            if registered {
+                face.fallback(&mut scene);
+            }
+            label.paint(&mut scene, view);
+            scene.label(32., 0., 32., false, 0xffffff, "\u{e000}");
+            raster.prepare(&scene, 1.);
+            raster.software(&mut pixels, 64, 64);
+            if registered {
+                assert_eq!(label.measure_in(&scene).height, 64.);
+                assert_eq!(label.measure_in(&scene).width, face.width("\u{e000}", 32.));
+                for (x, y) in [(4, 16), (4, 48), (36, 16)] {
+                    assert_eq!(pixels[y * 64 + x], 0xffffff);
+                }
+            } else {
+                assert_eq!(label.measure_in(&scene), crate::TextSize::default());
+                assert!(pixels.iter().all(|&pixel| pixel == 0));
+            }
+        }
+    }
+
+    #[test]
+    fn scaling_clip_and_paint_order_share_pixel_edges() {
+        let mut scene = Scene::<()>::default();
+        let rect = Rect::new(0.0, 0.0, 4.0, 2.0);
+        scene.reset(rect);
+        scene.quad(rect, 0.0, 0x123456);
+        scene.clip(Rect::new(1.0, 0.5, 2.0, 1.0), |scene| {
+            scene.quad(rect, 0.0, 0xffffff)
+        });
+        scene.quad(Rect::new(2.0, 1.0, 1.0, 1.0), 0.0, 0xff0000);
+        let mut raster = Raster::new();
+        raster.prepare(&scene, 2.0);
+        let mut pixels = [0; 32];
+        raster.software(&mut pixels, 8, 4);
+        for y in 0..4 {
+            for x in 0..8 {
+                let expected = match (x, y) {
+                    (4..=5, 2..=3) => 0xff0000,
+                    (2..=5, 1) | (2..=3, 2) => 0xffffff,
+                    _ => 0x123456,
+                };
+                assert_eq!(pixels[y * 8 + x], expected);
+            }
+        }
+    }
+
+    #[test]
+    fn clipping_does_not_move_rounded_corners() {
+        let mut scene = Scene::<()>::default();
+        let rect = Rect::new(0.0, 0.0, 8.0, 8.0);
+        scene.reset(rect);
+        scene.clip(Rect::new(4.0, 0.0, 4.0, 8.0), |s| {
+            s.quad(rect, 4.0, 0xff0000)
+        });
+        let mut raster = Raster::new();
+        raster.prepare(&scene, 1.0);
+        let mut pixels = [0xffffff; 64];
+        raster.software(&mut pixels, 8, 8);
+        assert_eq!(pixels[7], 0);
+        assert!((1..255).contains(&(pixels[6] >> 16)));
+        assert!(pixels[4] > pixels[6]);
+        assert_eq!(pixels[4 * 8 + 3], 0);
+        assert_eq!(pixels[4 * 8 + 4], 0xff0000);
+    }
+
+    #[test]
+    fn clipping_reuses_the_original_mask_and_respects_later_quads() {
+        let mut scene = Scene::<()>::default();
+        let rect = Rect::new(0.0, 0.0, 64.0, 48.0);
+        let label = |scene: &mut Scene<()>| scene.label(0.0, 0.0, 32.0, false, 0xffffff, "MÉ");
+        reset_text(&mut scene, rect);
+        label(&mut scene);
+        let mut raster = Raster::new();
+        raster.prepare(&scene, 1.0);
+        let mut full = [0; 64 * 48];
+        raster.software(&mut full, 64, 48);
+        assert!(full.contains(&0xffffff));
+        let mut cursor = AtlasCursor::default();
+        assert_eq!(raster.atlas.changes(&mut cursor).unwrap().0, 0);
+        reset_text(&mut scene, rect);
+        scene.clip(Rect::new(5.0, 12.0, 35.0, 16.0), label);
+        scene.quad(Rect::new(12.0, 10.0, 7.0, 20.0), 0.0, 0xabcdef);
+        raster.prepare(&scene, 1.0);
+        assert!(raster.atlas.changes(&mut cursor).is_none());
+        let mut cropped = [0; 64 * 48];
+        raster.software(&mut cropped, 64, 48);
+        for i in 0..cropped.len() {
+            let expected = match (i % 64, i / 64) {
+                (12..=18, 10..=29) => 0xabcdef,
+                (5..=39, 12..=27) => full[i],
+                _ => 0,
+            };
+            assert_eq!(cropped[i], expected);
+        }
+    }
+
+    #[test]
+    fn atlas_uploads_only_changed_rows_and_replays_for_new_devices() {
+        let mut raster = Raster::new();
+        let mut scene = Scene::<()>::default();
+        let rect = Rect::new(0.0, 0.0, 256.0, 256.0);
+        reset_text(&mut scene, rect);
+        scene.label(0.0, 0.0, 128.0, false, 0xffffff, "W");
+        raster.prepare(&scene, 1.0);
+        let mut cursor = AtlasCursor::default();
+        let mut texture = raster.atlas.changes(&mut cursor).unwrap().1.to_vec();
+        let old_used = cursor.used;
+        reset_text(&mut scene, rect);
+        let next = if cfg!(feature = "bundled-font") {
+            "W"
+        } else {
+            "M"
+        };
+        scene.label(0.0, 0.0, 128.0, true, 0xffffff, next);
+        raster.prepare(&scene, 1.0);
+        let (row, data) = raster.atlas.changes(&mut cursor).unwrap();
+        assert_eq!(row as usize, old_used / ATLAS_WIDTH);
+        texture.truncate(row as usize * ATLAS_WIDTH);
+        texture.extend_from_slice(data);
+        let (from, fresh) = raster.atlas.changes(&mut AtlasCursor::default()).unwrap();
+        assert_eq!(from, 0);
+        assert_eq!(texture, fresh);
+        raster.prepare(&scene, 1.0);
+        assert!(raster.atlas.changes(&mut cursor).is_none());
+    }
+    #[test]
+    fn incremental_text_matches_cold_raster_and_gpu_replay() {
+        let mut raster = Raster::new();
+        let mut scene = Scene::<()>::default();
+        let view = Rect::new(0., 0., 240., 140.);
+        let mut gpu = Vec::<Instance>::new();
+        let mut submitted = 0;
+        for frame in 0..12 {
+            let scale = if frame == 7 { 1.5 } else { 1. };
+            reset_text(&mut scene, view);
+            if frame != 9 {
+                for row in 0..4 {
+                    let value = match (frame, row) {
+                        (2, 1) => "edited label",
+                        (3, 1) => "A",
+                        (4, 1) => "zoom → ceva foarte lung",
+                        _ => "sample label",
+                    };
+                    let width = if frame == 5 { 36. } else { 210. };
+                    scene.clip(Rect::new(0., 0., width, 140.), |s| {
+                        s.label(3., row as f32 * 24., 14., frame == 6, 0xffeecc, value)
+                    });
+                }
+            }
+            scene.quad(Rect::new((frame * 2) as f32, 102., 4., 14.), 0., 0xffffff);
+            raster.prepare(&scene, scale);
+            if frame == 1 {
+                assert_eq!(raster.stats().labels_built, 0);
+                assert_eq!(raster.stats().labels_reused, 4);
+                assert_eq!(raster.stats().instance_bytes, size_of::<Instance>());
+                assert_eq!(raster.stats().atlas_bytes, 0);
+            }
+            if frame == 2 {
+                assert_eq!(raster.stats().labels_built, 1);
+            }
+            let mut reference = Raster::new();
+            reference.prepare(&scene, scale);
+            let mut cold = vec![0; 360 * 210];
+            let mut actual = cold.clone();
+            reference.software(&mut cold, 360, 210);
+            raster.software(&mut actual, 360, 210);
+            assert!(actual == cold, "pixel mismatch after frame {frame}");
+            if frame == 5 {
+                continue;
+            } // Surface missed a frame.
+            if frame == 8 {
+                submitted = 0;
+                gpu.clear();
+            } // Buffer reallocated.
+            gpu.resize(raster.instance_count(), Instance::zeroed());
+            raster.visit_uploads(submitted, |range| {
+                gpu[range.clone()].copy_from_slice(&raster.instances[range])
+            });
+            submitted = raster.frame;
+            assert!(gpu == raster.instances, "incomplete GPU replay at {frame}");
+        }
+    }
+    #[test]
+    fn erased_glyphs_clear_pixels_without_moving_an_unchanged_suffix() {
+        let mut raster = Raster::new();
+        let mut scene = Scene::<()>::default();
+        let mut pixels = vec![0; 320 * 140];
+        let mut gpu = Vec::<Instance>::new();
+        let mut base = 0;
+        for (frame, len) in [18, 17, 18, 16, 15, 1, 0, 20, 19, 20]
+            .into_iter()
+            .enumerate()
+        {
+            reset_text(&mut scene, Rect::new(0., 0., 320., 140.));
+            scene.label(20., 32., 15., false, 0xffffff, &"A".repeat(len));
+            scene.quad(Rect::new(4., 72., 240., 42.), 9., 0x625231);
+            scene.label(20., 82., 15., true, 0xaaccee, "same row");
+            raster.prepare(&scene, 1.);
+            let area = raster.damage.clipped(320, 140);
+            if matches!(frame, 1 | 2 | 3 | 8 | 9) {
+                assert_eq!(raster.stats().labels_reused, 1);
+                let [left, top, _, bottom] = area.bounds().0;
+                assert!(left > 100 && top >= 32 && bottom < 72);
+                assert!(raster.stats().instance_bytes <= 2 * size_of::<Instance>());
+            }
+            raster.software_regions(&mut pixels, 320, 140, area);
+            let mut reference = Raster::new();
+            reference.prepare(&scene, 1.);
+            let mut fresh = vec![0; pixels.len()];
+            reference.software(&mut fresh, 320, 140);
+            assert!(pixels == fresh, "pixels after edit {frame}");
+            assert!(raster.instance_count() - reference.instance_count() <= len.div_ceil(8).min(8));
+            gpu.resize(raster.instance_count(), Instance::zeroed());
+            raster.visit_uploads(base, |range| {
+                gpu[range.clone()].copy_from_slice(&raster.instances[range])
+            });
+            assert!(gpu == raster.instances, "uploads after edit {frame}");
+            base = raster.frame;
+        }
+    }
+
+    #[test]
+    fn a_changed_fallback_list_rebuilds_cached_runs() {
+        let a = crate::Typeface::new(crate::testfont::rectangle(250, 500, 375)).unwrap();
+        let b = crate::Typeface::new(crate::testfont::rectangle(625, 750, 875)).unwrap();
+        let mut raster = Raster::new();
+        let mut scene = Scene::<()>::default();
+        let mut frame = |name: &str, faces: &[&crate::Typeface], reused: usize| {
+            scene.reset(Rect::new(0., 0., 128., 64.));
+            for face in faces {
+                face.fallback(&mut scene);
+            }
+            scene.label(2., 2., 32., false, 0xffffff, "A\u{e000}B");
+            raster.prepare(&scene, 1.);
+            let mut cold = Raster::new();
+            cold.prepare(&scene, 1.);
+            let (mut actual, mut fresh) = (vec![0; 128 * 64], vec![0; 128 * 64]);
+            raster.software(&mut actual, 128, 64);
+            cold.software(&mut fresh, 128, 64);
+            assert!(actual == fresh, "{name}: pixels differ from cold raster");
+
+            // Atlas offsets depend on insertion order. Translate the cold glyphs
+            // by cache key before comparing every field of the GPU instances.
+            for instance in &mut cold.instances {
+                let (key, _) = cold
+                    .atlas
+                    .glyphs
+                    .iter()
+                    .find(|(_, glyph)| glyph.width != 0 && glyph.offset == instance.mask[0])
+                    .unwrap();
+                instance.mask[0] = raster.atlas.glyphs[key].offset;
+            }
+            assert!(
+                raster.instances == cold.instances,
+                "{name}: instances differ"
+            );
+            assert_eq!(raster.stats().labels_built, 1 - reused, "{name}");
+            assert_eq!(raster.stats().labels_reused, reused, "{name}");
+            actual
+        };
+        let missing = frame("none", &[], 0);
+        let only_a = frame("[A]", &[&a], 0);
+        frame("[A] unchanged", &[&a], 1);
+        let only_b = frame("[B]", &[&b], 0);
+        let ab = frame("[A, B]", &[&a, &b], 0);
+        let ba = frame("[B, A]", &[&b, &a], 0);
+        let removed = frame("none restored", &[], 0);
+        assert!(only_a != missing && only_b != missing);
+        assert!(only_a != only_b, "the two fallback glyphs must be distinct");
+        assert!(ab != ba, "fallback order must change the glyph");
+        assert!(ab == only_a && ba == only_b, "first matching face must win");
+        assert!(removed == missing);
+    }
+
+    #[test]
+    fn glyph_replacing_a_goo_at_the_same_atlas_address_repaints_even_with_identical_vertices() {
+        let view = Rect::new(0., 0., 32., 32.);
+        let mut text = Scene::<()>::default();
+        text.reset(view);
+        let font = Typeface::new(crate::testfont::rectangle(500, 500, 625)).unwrap();
+        font.paint(&mut text, view, 20., 0xffffff, "\u{e000}");
+        let mut reference = Raster::new();
+        reference.prepare(&text, 1.);
+        let [l, t, r, b] = reference.instances[0].rect;
+        let mut shape = Scene::<()>::default();
+        shape.reset(view);
+        shape.goo(0xffffff, 0., 0., [(Rect::new(l, t, r - l, b - t), 5.)]);
+        let mut raster = Raster::new();
+        raster.prepare(&shape, 1.);
+        assert!(raster.instances == reference.instances);
+        let mut pixels = [0; 32 * 32];
+        raster.software(&mut pixels, 32, 32);
+        raster.prepare(&text, 1.);
+        raster.software_regions(&mut pixels, 32, 32, raster.damage);
+        assert_eq!(pixels[t as usize * 32 + l as usize], 0xffffff);
+    }
+
+    #[test]
+    fn cached_goo_survives_an_image_insert_and_a_neighbor_shrinking_by_the_same_size() {
+        let mut raster = Raster::new();
+        let mut scene = Scene::<()>::default();
+        let image = crate::Picture::rgba(8, 8, vec![255; 8 * 8 * 4]).unwrap();
+        let mut gpu = Vec::new();
+        let mut previous = 0;
+        for (frame, width) in [72., 64., 56., 56.].into_iter().enumerate() {
+            scene.reset(Rect::new(0., 0., 180., 96.));
+            // Losing 8 columns of a 32-row mask frees exactly 8 x 8 x 4 bytes.
+            scene.goo(0xff0000, 0., 0., [(Rect::new(8., 8., width, 32.), 4.)]);
+            scene.goo(0x00ff00, 3., 0.4, [(Rect::new(108., 24., 40., 40.), 14.)]);
+            if frame > 0 {
+                image.clone().paint(&mut scene, Rect::new(8., 64., 8., 8.));
+            }
+            raster.prepare(&scene, 1.);
+            let mut pixels = vec![0; 180 * 96];
+            raster.software(&mut pixels, 180, 96);
+            assert_eq!(
+                pixels[44 * 180 + 128],
+                0x00ff00,
+                "lost cached mask in frame {frame}"
+            );
+            assert_eq!(raster.stats().goos_rasterized, [2, 1, 1, 0][frame]);
+            gpu.resize(raster.instance_count(), Instance::zeroed());
+            raster.visit_uploads(previous, |r| {
+                gpu[r.clone()].copy_from_slice(&raster.instances[r])
+            });
+            assert!(
+                gpu == raster.instances,
+                "mask relocation missed in frame {frame}"
+            );
+            previous = raster.frame;
+        }
+    }
+
+    #[test]
+    fn moving_goo_rewrites_only_the_transient_tail_without_disturbing_text() {
+        let mut scene = Scene::default();
+        let mut raster = Raster::new();
+        let mut uploaded = AtlasCursor::default();
+        let mut texture = Vec::new();
+        let mut first = AtlasCursor::default();
+        let mut rows = 0;
+        for frame in 0..200 {
+            reset_text(&mut scene, Rect::new(0., 0., 256., 152.));
+            let drop = |x| (Rect::new(x, 24., 28., 36.), 14.);
+            scene.goo(
+                0xff00ff,
+                3.,
+                0.4,
+                [drop(24.), drop(68. + (frame % 58) as f32), drop(188.)],
+            );
+            scene.label(3., 86., 42., false, 0xffffff, "Stable text");
+            raster.prepare(&scene, 1.);
+            let stats = raster.stats();
+            assert_eq!(stats.goos_rasterized, 1);
+            if frame == 0 {
+                first = raster.atlas.cursor;
+                rows = raster.atlas.rows();
+                assert!(first.used > ATLAS_WIDTH);
+            } else {
+                assert_eq!(raster.atlas.cursor.generation, first.generation);
+                assert_eq!(raster.atlas.cursor.used, first.used);
+                assert_eq!(raster.atlas.rows(), rows);
+                assert_eq!(
+                    (
+                        stats.labels_built,
+                        stats.labels_reused,
+                        stats.glyphs_rasterized
+                    ),
+                    (0, 1, 0)
+                );
+            }
+            if frame == 99 {
+                continue; // One skipped presentation must not lose rewritten rows.
+            }
+            let (y, data) = raster.atlas.changes(&mut uploaded).unwrap();
+            if frame > 0 {
+                assert_eq!(y as usize, first.used / ATLAS_WIDTH);
+            }
+            texture.truncate(y as usize * ATLAS_WIDTH);
+            texture.extend_from_slice(data);
+            assert_eq!(
+                texture, raster.atlas.pixels,
+                "stale texture at frame {frame}"
+            );
+        }
+        reset_text(&mut scene, Rect::new(0., 0., 256., 152.));
+        raster.prepare(&scene, 1.);
+        assert_eq!(
+            raster.atlas.rows() as usize,
+            first.used.div_ceil(ATLAS_WIDTH)
+        );
+    }
+
+    #[test]
+    fn atlas_reset_never_reuses_old_indices() {
+        let mut raster = Raster::new();
+        let mut scene = Scene::<()>::default();
+        reset_text(&mut scene, Rect::new(0., 0., 256., 100.));
+        scene.label(2., 2., 24., false, 0xffffff, "AVATAR");
+        raster.prepare(&scene, 1.);
+        let old = raster.atlas.cursor;
+        raster.atlas.cursor.used = 3 * 1024 * 1024;
+        raster.prepare(&scene, 1.);
+        assert_ne!(old.generation, raster.atlas.cursor.generation);
+        assert_eq!(raster.stats().labels_built, 1);
+        assert_eq!(raster.atlas.cursor.used, old.used);
+    }
+}

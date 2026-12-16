@@ -1,0 +1,519 @@
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+//! A frame of XEN drawing primitives, interaction targets and optional descriptions.
+//! Applications keep their state and supply stable target identities across frames.
+//! Coordinates are logical pixels from the top left, increasing right and down.
+//! As defined by D-0002 (Layers and agnosticism), the scene has no windowing,
+//! rendering backend, file access or product-specific components.
+use std::time::{Duration, Instant};
+mod control;
+pub use control::Feedback;
+use control::Hit;
+mod described;
+pub use described::{Described, Description, Role, Value};
+mod transition;
+pub use transition::Transition;
+mod layout;
+pub use layout::{Key, ListState, Scroll};
+mod event;
+pub use event::{Drag, DragPhase, Event, Input};
+mod keyboard;
+pub use keyboard::{KeyValue, Keystroke, Modifiers, NamedKey};
+/// An axis-aligned rectangle in logical pixels unless a caller specifies other units.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rect {
+    /// Left edge, increasing to the right.
+    pub x: f32,
+    /// Top edge, increasing downward.
+    pub y: f32,
+    /// Horizontal extent from the left edge.
+    pub w: f32,
+    /// Vertical extent from the top edge.
+    pub h: f32,
+}
+impl Rect {
+    /// Store the top-left corner and extents as given, without clipping or normalizing.
+    pub fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
+    }
+    /// Return the overlap, with zero extent on each axis where the rectangles do not overlap.
+    pub fn intersect(self, b: Self) -> Self {
+        let x = self.x.max(b.x);
+        let y = self.y.max(b.y);
+        Self::new(
+            x,
+            y,
+            ((self.x + self.w).min(b.x + b.w) - x).max(0.),
+            ((self.y + self.h).min(b.y + b.h) - y).max(0.),
+        )
+    }
+    /// Include the left and top edges but exclude the right and bottom edges.
+    pub fn contains(self, x: f32, y: f32) -> bool {
+        x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
+    }
+}
+mod resource;
+pub use resource::{Picture, Resource};
+/// One draw operation in scene order, with logical geometry and its own clip.
+pub enum Primitive {
+    /// Scale a picture to its full destination before applying the clip.
+    Image {
+        /// Destination of the entire picture, including any hidden part.
+        rect: Rect,
+        /// Visible area in scene coordinates.
+        clip: Rect,
+        /// Shared source pixels retained for this draw.
+        image: Picture,
+    },
+    /// Fill a rectangle with a solid color and optionally rounded corners.
+    Quad {
+        /// Full rectangle before clipping, used to position the corners.
+        rect: Rect,
+        /// Corner radius in logical pixels; zero gives square corners.
+        radius: f32,
+        /// Opaque fill in `0xRRGGBB` format.
+        color: u32,
+        /// Limit drawing to this scene rectangle without moving the corners.
+        clip: Rect,
+    },
+    /// One merged, softened body with an optional glow of the same ink.
+    Goo {
+        /// Bounds including filter margins, before clipping.
+        rect: Rect,
+        /// Range of (rectangle, corner radius) pairs in [`Scene::goo_shapes`].
+        range: std::ops::Range<usize>,
+        /// Gaussian standard deviation in logical pixels.
+        soft: f32,
+        /// Opacity of the glow under the body, from zero to one.
+        halo: f32,
+        /// Opaque ink in `0xRRGGBB` format.
+        color: u32,
+        /// Limit the merged result to this scene rectangle.
+        clip: Rect,
+    },
+    /// Draw a run from the current frame’s text buffer, starting at its top left.
+    Text {
+        /// Horizontal origin of each line in logical pixels.
+        x: f32,
+        /// Top of the first line in logical pixels, not its baseline.
+        y: f32,
+        /// Font size in logical pixels before raster scaling.
+        size: f32,
+        /// Select the bold bundled face when available and no face is named.
+        bold: bool,
+        /// A named face for shaping, or `None` for the frame’s font chain.
+        typeface: Option<Resource>,
+        /// Enable standard ligatures and contextual alternates on the shaped path.
+        ligatures: bool,
+        /// UTF-8 byte range in [`Scene::text`], valid only for this frame.
+        range: std::ops::Range<usize>,
+        /// Opaque text color in `0xRRGGBB` format.
+        color: u32,
+        /// Scene rectangle limiting visible glyph pixels.
+        clip: Rect,
+    },
+}
+/// Reusable storage for one frame. Begin with [`Scene::reset`] or [`Scene::reset_at`].
+/// Later drawing covers earlier drawing; targets are searched in reverse registration order by kind.
+pub struct Scene<A> {
+    /// Draw operations in paint order, cleared on reset.
+    pub primitives: Vec<Primitive>,
+    /// UTF-8 storage for this frame’s [`Primitive::Text`] ranges.
+    /// Keep referenced byte offsets valid until the frame is consumed.
+    pub text: String,
+    /// Rounded rectangles for this frame's [`Primitive::Goo`] ranges.
+    /// Keep referenced indices valid until the frame is consumed.
+    pub goo_shapes: Vec<(Rect, f32)>,
+    /// Application zoom, before the system DPI transform.
+    pub ui_scale: f32,
+    /// Text multiplier relative to the application zoom.
+    /// Labels apply it during painting; raw primitives do not.
+    pub text_scale: f32,
+    /// Fallback faces in lookup order. Register them before measuring or painting each frame.
+    pub fallback_fonts: Vec<Resource>,
+    clip: Rect,
+    hits: Vec<(Rect, Hit<A>)>,
+    /// Interaction state supplied before composition from the previous target map.
+    pub feedback: Feedback<A>,
+    now: Instant,
+    next_frame: Option<Duration>,
+    scrolls: Vec<(Rect, Option<A>)>,
+    keys: Vec<(Key, A)>,
+    // A modal inside inert content must not clear its parent's registrations.
+    inert_base: Option<(usize, usize, usize)>,
+    described: Vec<Described<A>>,
+    described_parent: Option<usize>,
+    described_names: String,
+    field_contents: Vec<std::ops::Range<usize>>,
+}
+impl<A> Default for Scene<A> {
+    fn default() -> Self {
+        Self {
+            primitives: vec![],
+            text: String::new(),
+            goo_shapes: vec![],
+            ui_scale: 1.,
+            text_scale: 1.,
+            fallback_fonts: Vec::new(),
+            feedback: Feedback::default(),
+            now: Instant::now(),
+            next_frame: None,
+            clip: Rect::default(),
+            hits: vec![],
+            scrolls: vec![],
+            keys: vec![],
+            inert_base: None,
+            described: vec![],
+            described_parent: None,
+            described_names: String::new(),
+            field_contents: vec![],
+        }
+    }
+}
+/// A single-use painter that may borrow application data for the current frame.
+pub trait Element<A> {
+    /// Consume the element to draw and register interactions in the supplied logical bounds.
+    /// Use [`Scene::clip`] when the bounds must also limit drawing and targets.
+    fn paint(self, scene: &mut Scene<A>, bounds: Rect);
+
+    /// Inset the child on each side. Apply before [Self::on_press] to keep
+    /// padding clickable or after it to shrink the target with the picture.
+    fn padded(self, horizontal: f32, vertical: f32) -> impl Element<A>
+    where
+        Self: Sized,
+    {
+        element(move |s, r| self.paint(s, r.inset(horizontal, vertical)))
+    }
+
+    /// Center the child in the largest area fitting this width-to-height ratio.
+    /// Does not clip overflow. See [Rect::fit_aspect].
+    fn aspect_ratio(self, ratio: f32) -> impl Element<A>
+    where
+        Self: Sized,
+    {
+        element(move |s, r| self.paint(s, r.fit_aspect(ratio)))
+    }
+
+    /// Limit both drawing and input to the supplied bounds using [Scene::clip].
+    fn clipped(self) -> impl Element<A>
+    where
+        Self: Sized,
+        A: Copy,
+    {
+        element(move |s, r| s.clip(r, |s| self.paint(s, r)))
+    }
+
+    /// Paint another element first, in the same bounds. Its targets sit behind
+    /// this element's targets and can still be active in uncovered regions.
+    fn background(self, behind: impl Element<A>) -> impl Element<A>
+    where
+        Self: Sized,
+    {
+        element(move |s, r| {
+            behind.paint(s, r);
+            self.paint(s, r)
+        })
+    }
+
+    /// Paint another element last. Its registered targets take priority;
+    /// simply painting on top does not block the input underneath.
+    fn overlay(self, front: impl Element<A>) -> impl Element<A>
+    where
+        Self: Sized,
+    {
+        front.background(self)
+    }
+
+    /// Register a pointer and keyboard control around this element.
+    /// Child controls take priority over the surrounding area.
+    fn on_press(self, action: A) -> Clickable<Self, A>
+    where
+        Self: Sized,
+        A: Copy,
+    {
+        Clickable {
+            child: self,
+            action,
+        }
+    }
+}
+
+/// Turn a closure into a composable element. The closure may borrow application
+/// state, including third-party animation objects; it is consumed in this frame.
+pub fn element<A>(paint: impl FnOnce(&mut Scene<A>, Rect)) -> impl Element<A> {
+    struct Paint<F>(F);
+    impl<A, F: FnOnce(&mut Scene<A>, Rect)> Element<A> for Paint<F> {
+        fn paint(self, scene: &mut Scene<A>, bounds: Rect) {
+            (self.0)(scene, bounds);
+        }
+    }
+    Paint(paint)
+}
+
+/// A wrapper that registers its entire visible bounds as a control before painting its child.
+#[must_use = "paint the element to register its action"]
+pub struct Clickable<E, A> {
+    child: E,
+    action: A,
+}
+
+impl<A: Copy, E: Element<A>> Element<A> for Clickable<E, A> {
+    fn paint(self, scene: &mut Scene<A>, bounds: Rect) {
+        scene.control(bounds, self.action);
+        self.child.paint(scene, bounds);
+    }
+}
+impl<A: Copy> Scene<A> {
+    /// Start a frame at the current instant with `viewport` as the logical clip.
+    /// Discard previous drawings, text, targets, descriptions, feedback, fonts and deadlines.
+    pub fn reset(&mut self, viewport: Rect) {
+        self.reset_at(viewport, Instant::now());
+    }
+
+    /// Begin a frame with one timestamp shared by every element and transition.
+    /// Like [`Self::reset`], it clears the previous frame and restores both scales to one.
+    pub fn reset_at(&mut self, viewport: Rect, now: Instant) {
+        self.now = now;
+        self.next_frame = None;
+        self.ui_scale = 1.;
+        self.text_scale = 1.;
+        self.fallback_fonts.clear();
+        self.primitives.clear();
+        self.feedback = Feedback::default();
+        self.inert_base = None;
+        self.described.clear();
+        self.described_parent = None;
+        self.described_names.clear();
+        self.field_contents.clear();
+        self.clear_interactions();
+        self.text.clear();
+        self.goo_shapes.clear();
+        self.clip = viewport;
+    }
+
+    /// The instant fixed at frame start, shared by every element until reset.
+    pub fn now(&self) -> Instant {
+        self.now
+    }
+
+    /// The earliest deadline wins. Stop calling this when animation settles;
+    /// no timer or component registration survives the current frame.
+    pub fn request_frame_in(&mut self, delay: Duration) {
+        self.next_frame = Some(self.next_frame.map_or(delay, |old| old.min(delay)));
+    }
+
+    /// Shortest delay requested since reset, or `None` when no frame was requested.
+    pub fn next_frame(&self) -> Option<Duration> {
+        self.next_frame
+    }
+
+    fn clear_interactions(&mut self) {
+        let (hits, scrolls, keys) = self.inert_base.unwrap_or_default();
+        self.hits.truncate(hits);
+        self.scrolls.truncate(scrolls);
+        self.keys.truncate(keys);
+    }
+
+    /// Paint normally, discard the child's interactions, then shield earlier
+    /// pointer and scroll targets inside `bounds`. Only the shield is clipped to it.
+    pub fn inert(&mut self, bounds: Rect, paint: impl FnOnce(&mut Self)) {
+        let outer = self.inert_base;
+        self.inert_base = Some((self.hits.len(), self.scrolls.len(), self.keys.len()));
+        paint(self);
+        self.clear_interactions();
+        self.inert_base = outer;
+        self.register(bounds, Hit::Blocked);
+    }
+
+    /// Discard earlier targets, scroll regions, key bindings and tab stops
+    /// before painting. Already emitted primitives remain in the scene.
+    /// Inside [`Self::inert`], only registrations made within that inert scope are discarded.
+    pub fn modal(&mut self, paint: impl FnOnce(&mut Self)) {
+        self.clear_interactions();
+        if self.inert_base.is_none() {
+            for region in &mut self.described {
+                region.blocked = true;
+            }
+        }
+        paint(self);
+    }
+
+    /// Intersect the current clip with `r` for drawing and interactions in `f`.
+    /// Skip `f` if the intersection is empty, then restore the previous clip.
+    pub fn clip(&mut self, r: Rect, f: impl FnOnce(&mut Self)) {
+        let prev = self.clip;
+        self.clip = prev.intersect(r);
+        if self.clip.w > 0. && self.clip.h > 0. {
+            f(self)
+        }
+        self.clip = prev;
+    }
+    /// Intersect a logical rectangle with the current clip, without testing occlusion.
+    pub fn visible(&self, rect: Rect) -> Rect {
+        self.clip.intersect(rect)
+    }
+
+    /// Fill the visible part of `rect` with opaque `0xRRGGBB`. Clamp the logical
+    /// corner radius between zero and half the shorter side.
+    pub fn quad(&mut self, rect: Rect, radius: f32, color: u32) {
+        let clip = self.clip;
+        let visible = clip.intersect(rect);
+        if visible.w > 0. && visible.h > 0. {
+            self.primitives.push(Primitive::Quad {
+                rect,
+                radius: radius.max(0.).min(rect.w.min(rect.h) * 0.5),
+                color,
+                clip,
+            })
+        }
+    }
+
+    /// Merge rounded rectangles into one body in opaque `0xRRGGBB` ink.
+    /// Each pair gives a rectangle and its corner radius, clamped as for [`Self::quad`].
+    /// For union coverage blurred by a Gaussian of standard deviation `soft` logical
+    /// pixels, the body's coverage is `clamp(20 * blurred - 8, 0, 1)`. The optional
+    /// glow underneath blurs that body at `1.1 * soft` and opacity `halo` (0–1).
+    /// Clipping is applied after both filters. Empty shapes are ignored.
+    pub fn goo(
+        &mut self,
+        color: u32,
+        soft: f32,
+        halo: f32,
+        shapes: impl IntoIterator<Item = (Rect, f32)>,
+    ) {
+        if !soft.is_finite() || !halo.is_finite() {
+            return;
+        }
+        let soft = soft.max(0.);
+        let halo = halo.clamp(0., 1.);
+        // One sigma already puts a solid half-plane below the body cutoff.
+        // Five cover both that expansion and the quantized 1.1-sigma glow.
+        let margin = soft * if halo > 0. { 5. } else { 1. };
+        let start = self.goo_shapes.len();
+        let (mut left, mut top) = (f32::INFINITY, f32::INFINITY);
+        let (mut right, mut bottom) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+        let mut visible = false;
+        for (r, radius) in shapes {
+            if r.w <= 0. || r.h <= 0. || !(r.x + r.w).is_finite() || !(r.y + r.h).is_finite() {
+                continue;
+            }
+            let radius = radius.max(0.).min(0.5 * r.w.min(r.h));
+            self.goo_shapes.push((r, radius));
+            let x = r.x - margin;
+            let y = r.y - margin;
+            let w = r.w + 2. * margin;
+            let h = r.h + 2. * margin;
+            let part = self.visible(Rect::new(x, y, w, h));
+            visible |= part.w > 0. && part.h > 0.;
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x + w);
+            bottom = bottom.max(y + h);
+        }
+        if !visible {
+            self.goo_shapes.truncate(start);
+            return;
+        }
+        self.primitives.push(Primitive::Goo {
+            rect: Rect::new(left, top, right - left, bottom - top),
+            range: start..self.goo_shapes.len(),
+            soft,
+            halo,
+            color,
+            clip: self.clip,
+        });
+    }
+
+    /// Record text at the logical top left `(x, y)` in opaque `0xRRGGBB` using the frame chain.
+    /// Empty text and font sizes outside 1–512 logical pixels are ignored.
+    pub fn label(&mut self, x: f32, y: f32, size: f32, bold: bool, color: u32, value: &str) {
+        if !(1.0..=512.).contains(&size) || value.is_empty() {
+            return;
+        }
+        let start = self.text.len();
+        self.text.push_str(value);
+        self.primitives.push(Primitive::Text {
+            x,
+            y,
+            size,
+            bold,
+            typeface: None,
+            ligatures: true,
+            color,
+            range: start..self.text.len(),
+            clip: self.clip,
+        })
+    }
+    /// Register the visible part of `r` for pointer input only, without adding a Tab stop.
+    pub fn hit(&mut self, r: Rect, a: A) {
+        self.register(r, Hit::Pointer(a));
+    }
+    /// Return the topmost pointer identity at this logical point, or `None` for a shield or miss.
+    pub fn target(&self, x: f32, y: f32) -> Option<A> {
+        self.target_with_bounds(x, y).map(|(action, _)| action)
+    }
+
+    /// The topmost pointer target and the clipped rectangle hit at this point.
+    /// A shield or miss returns `None`; coordinates are in scene units.
+    pub fn target_with_bounds(&self, x: f32, y: f32) -> Option<(A, Rect)> {
+        match self.top(x, y)? {
+            (bounds, Hit::Control(a) | Hit::Pointer(a)) => Some((*a, *bounds)),
+            (_, Hit::Blocked) => None,
+        }
+    }
+
+    /// Whether this pointer target is still present, even if it has moved.
+    /// This checks registration, not whether a later target or shield covers it.
+    pub fn has_target(&self, action: A) -> bool
+    where
+        A: Eq,
+    {
+        self.hits
+            .iter()
+            .any(|(_, hit)| matches!(hit, Hit::Control(a) | Hit::Pointer(a) if *a == action))
+    }
+}
+/// A horizontal motion profile for interpolating between two rectangles.
+#[derive(Clone, Copy)]
+pub enum Motion {
+    /// Move the center smoothly and draw the width toward the height at mid-flight.
+    Squeeze,
+    /// Move the leading horizontal edge first and let the trailing edge catch up.
+    Stretch,
+}
+impl Motion {
+    /// Sample normalized progress `t`, returning `a` at or below zero and `b` at or above one.
+    pub fn sample(self, a: Rect, b: Rect, t: f32) -> Rect {
+        if t <= 0. {
+            return a;
+        }
+        if t >= 1. {
+            return b;
+        }
+        let ease = |v: f32| {
+            let v = v.clamp(0., 1.);
+            v * v * (3. - 2. * v)
+        };
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let p = ease(t);
+        let y = mix(a.y, b.y, p);
+        let h = mix(a.h, b.h, p);
+        match self {
+            Self::Squeeze => {
+                let w = mix(mix(a.w, b.w, p), h, ease(1. - (2. * t - 1.).abs()));
+                Rect::new(mix(a.x + a.w / 2., b.x + b.w / 2., p) - w / 2., y, w, h)
+            }
+            Self::Stretch => {
+                let lead = ease(t * 1.6);
+                let tail = ease(t * 1.6 - 0.6);
+                let (l, r) = if a.x < b.x {
+                    (tail, lead)
+                } else {
+                    (lead, tail)
+                };
+                let x = mix(a.x, b.x, l);
+                Rect::new(x, y, mix(a.x + a.w, b.x + b.w, r) - x, h)
+            }
+        }
+    }
+}

@@ -1,0 +1,26 @@
+# Local workspaces and generated files
+/.backup/
+/.omp/
+target/
+__pycache__/
+*.py[cod]
+.gradle/
+local.properties
+*.apk
+*.aab
+*.idsig
+*.jks
+*.keystore
+*.p12
+*.serial
+.env
+.env.*
+!.env.example
+/.wrangler/
+
+# Local working notes and design exports
+/docs/*-log.*
+/docs/user/README.md
+/docs/assets/xen-*/
+/docs/assets/xen-*.zip
+/docs/assets/index.html

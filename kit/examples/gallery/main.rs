@@ -1,0 +1,405 @@
+mod demo;
+
+use demo::Demo;
+use std::{cell::Cell, process::ExitCode, rc::Rc, time::Duration};
+use xen::{
+    Align, Backend, Editor, Element, Event, Input, InputKind, ListState, Rect, Render, Renderer,
+    Scene, WindowCommand, element, run_with_renderer,
+};
+use xen_kit::{
+    Button, Dialog, Drip, List, PullState, PullSwitch, Segments, Slider, Switch, Tabs, TextField,
+    Theme,
+};
+
+const OUTPUTS: [&str; 3] = ["Studio", "Headphones", "Stream"];
+const MODES: [&str; 3] = ["Mono", "Stereo", "Spatial"];
+const PRESETS: [&str; 10] = [
+    "Warm tape",
+    "Clear voice",
+    "Small club",
+    "Deep house",
+    "Concert hall",
+    "Glass room",
+    "Night radio",
+    "Soft piano",
+    "Dry drums",
+    "Open air",
+];
+const ROW: f32 = 64.;
+const LEVEL: std::ops::RangeInclusive<f32> = 0.0..=100.0;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Pin,
+    Monitor,
+    Mute,
+    Level,
+    Output(usize),
+    Mode(usize),
+    Mix,
+    Name,
+    Bank,
+    Preset(usize),
+    Review,
+    Close,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Name {
+    Empty,
+    Editing,
+    Confirmed,
+}
+
+struct Gallery {
+    theme: Theme,
+    title: Theme,
+    field: Theme,
+    pinned: bool,
+    monitor: bool,
+    level: f32,
+    output: usize,
+    mode: usize,
+    marker: Drip,
+    wet: bool,
+    pull: PullState,
+    name: Editor,
+    editing: bool,
+    name_state: Name,
+    list: ListState,
+    preset: usize,
+    review: bool,
+    demo: Option<Demo>,
+}
+
+// One logical canvas on every backend. See the matching probe in bench/input.c.
+struct Layout {
+    pin: Rect,
+    tabs: Rect,
+    monitor: Rect,
+    mute: Rect,
+    level: Rect,
+    name: Rect,
+    bank: Rect,
+    review: Rect,
+    panel: Rect,
+    segments: Rect,
+    pull: Rect,
+}
+
+impl Layout {
+    fn new(r: Rect) -> Self {
+        Self {
+            pin: r.at(700., 62., 200., 48.),
+            tabs: r.at(80., 186., 384., 48.),
+            monitor: r.at(396., 270., 68., 36.),
+            mute: r.at(234., 333., 76., 36.),
+            level: r.at(80., 377., 384., 24.),
+            name: r.at(80., 481., 384., 48.),
+            bank: r.at(516., 186., 384., ROW * 6.),
+            review: r.at(80., 600., 384., 52.),
+            panel: r.at(306., 216., 368., 288.),
+            segments: r.at(80., 658., 384., 52.),
+            pull: r.at(516., 658., 384., 52.),
+        }
+    }
+}
+
+impl Render for Gallery {
+    type Action = Action;
+
+    fn renderer_changed(&mut self, status: xen::RendererStatus) {
+        eprintln!(
+            "renderer: {:?}; prior attempts: {:?}",
+            status.active, status.failures
+        );
+    }
+
+    fn ui_scale(&self, width: f32, height: f32) -> f32 {
+        (width / 980.).min(height / 720.)
+    }
+
+    fn editor(&mut self) -> Option<(Action, &mut Editor)> {
+        self.editing.then_some((Action::Name, &mut self.name))
+    }
+
+    fn event(&mut self, target: Action, event: Event) -> bool {
+        match (target, event) {
+            (Action::Pin, Event::Press) => self.pinned = !self.pinned,
+            (Action::Monitor, _) => {
+                let Some(on) = Switch::toggled(&event, self.monitor) else {
+                    return false;
+                };
+                self.monitor = on;
+            }
+            (Action::Mute, Event::Press) => self.level = 0.,
+            (Action::Level, _) => {
+                let Some(value) = Slider::changed(&event, LEVEL) else {
+                    return false;
+                };
+                self.level = value;
+            }
+            (Action::Output(index), Event::Press) => self.output = index,
+            (Action::Mode(index), Event::Press) => self.mode = index,
+            (Action::Mix, _) => {
+                return self.pull.handle(&event, &mut self.wet);
+            }
+            (Action::Name, Event::Press) => self.editing = true,
+            (Action::Name, Event::Input(Input::Blur | Input::Cancel | Input::Dismiss)) => {
+                self.editing = false
+            }
+            (Action::Name, _) => {
+                if let Some(text) = TextField::changed(&event, &self.name) {
+                    self.name_state = if text.is_empty() {
+                        Name::Empty
+                    } else {
+                        Name::Editing
+                    };
+                } else if let Some(text) = TextField::submitted(&event, &self.name) {
+                    self.name_state = if text.is_empty() {
+                        Name::Empty
+                    } else {
+                        Name::Confirmed
+                    };
+                    self.editing = false;
+                } else {
+                    return false;
+                }
+            }
+            (Action::Bank, _) => return List::scrolled(&event, &mut self.list),
+            (Action::Preset(index), Event::Press) => self.preset = index,
+            (Action::Review, Event::Press) => {
+                self.editing = false;
+                self.review = true;
+            }
+            (Action::Close, Event::Press) => self.review = false,
+            _ => return false,
+        }
+        true
+    }
+
+    fn take_window_command(&mut self) -> Option<WindowCommand> {
+        self.demo
+            .as_ref()?
+            .result
+            .get()
+            .map(|_| WindowCommand::Close)
+    }
+
+    fn render(&mut self, s: &mut Scene<Action>, view: Rect) -> Option<Duration> {
+        let t = &self.theme;
+        let r = view.at((view.w - 980.) * 0.5, (view.h - 720.) * 0.5, 980., 720.);
+        let layout = Layout::new(r);
+        s.quad(view, 0., t.background);
+        t.strong_label("XEN    /    STUDIO", t.accent)
+            .paint(s, r.at(80., 34., 400., 26.));
+        self.title
+            .strong_label("Mix console", t.text)
+            .paint(s, r.at(80., 64., 580., 48.));
+        let (pin, ink) = if self.pinned {
+            ("Pinned", t.on_accent)
+        } else {
+            ("Pin mix", t.text)
+        };
+        let pin = Button::new(
+            Action::Pin,
+            t.strong_label(pin, ink).align(Align::Center),
+            t,
+        );
+        (if self.pinned { pin.primary() } else { pin }).paint(s, layout.pin);
+
+        let left = |y| r.at(80., y, 384., 30.);
+        t.strong_label("Output", t.text).paint(s, left(146.));
+        Tabs::new(&OUTPUTS, self.output, t)
+            .on_select(Action::Output)
+            .paint(s, layout.tabs);
+        t.strong_label("Monitoring", t.text).paint(s, left(273.));
+        let monitoring = if self.monitor { "On" } else { "Off" };
+        t.label(monitoring, t.muted)
+            .align(Align::End)
+            .paint(s, r.at(278., 273., 100., 30.));
+        Switch::new(Action::Monitor, self.monitor, t)
+            .named("Monitoring")
+            .paint(s, layout.monitor);
+        t.strong_label("Output level", t.text).paint(s, left(336.));
+        let mute_ink = if s.feedback.pressed == Some(Action::Mute) {
+            t.accent_pressed
+        } else if s.feedback.hovered == Some(Action::Mute) {
+            t.accent_hover
+        } else {
+            t.accent
+        };
+        Button::new(
+            Action::Mute,
+            t.strong_label("Mute", mute_ink).align(Align::Center),
+            t,
+        )
+        .bare()
+        .paint(s, layout.mute);
+        let volume = if self.level == 0. {
+            "Muted"
+        } else if self.level < 33. {
+            "Quiet"
+        } else if self.level < 67. {
+            "Balanced"
+        } else {
+            "Loud"
+        };
+        t.label(volume, t.muted)
+            .align(Align::End)
+            .paint(s, left(336.));
+        Slider::new(Action::Level, self.level, LEVEL, t)
+            .named("Output level")
+            .paint(s, layout.level);
+        t.strong_label("Mix name", t.text).paint(s, left(440.));
+        TextField::new(Action::Name, &mut self.name, &self.field)
+            .placeholder("Name this mix")
+            .focused(self.editing)
+            .paint(s, layout.name);
+        let hint = match self.name_state {
+            Name::Empty => "Enter a name to label the mix",
+            Name::Editing => "Press Enter to confirm",
+            Name::Confirmed => "Name confirmed",
+        };
+        t.label(hint, t.muted).paint(s, left(540.));
+        Button::new(
+            Action::Review,
+            t.strong_label("Review mix", t.on_accent)
+                .align(Align::Center),
+            t,
+        )
+        .primary()
+        .paint(s, layout.review);
+
+        t.strong_label("Preset bank", t.text)
+            .paint(s, r.at(516., 146., 384., 30.));
+        t.label("Scroll to explore", t.muted)
+            .align(Align::End)
+            .paint(s, r.at(516., 146., 384., 30.));
+        List::new(Action::Bank, &mut self.list, PRESETS.len(), ROW, t)
+            .named("Preset bank")
+            .selected(Some(self.preset))
+            .on_select(Action::Preset)
+            .row(|s, row| {
+                let color = if row.selected { t.on_selected } else { t.text };
+                let content = row.bounds.inset(24., 0.);
+                t.label(PRESETS[row.index], color).paint(s, content);
+                if row.selected {
+                    t.strong_label("Active", color)
+                        .align(Align::End)
+                        .paint(s, content);
+                }
+            })
+            .paint(s, layout.bank);
+        let status = r.at(516., 600., 384., 52.);
+        t.label(OUTPUTS[self.output], t.muted).paint(s, status);
+        t.strong_label(PRESETS[self.preset], t.accent)
+            .align(Align::End)
+            .paint(s, status);
+        Segments::new(&MODES, self.mode, &mut self.marker, t)
+            .on_select(Action::Mode)
+            .paint(s, layout.segments);
+        PullSwitch::new(Action::Mix, ["Dry", "Wet"], self.wet, &mut self.pull, t)
+            .named("Effects mix")
+            .paint(s, layout.pull);
+
+        if self.review {
+            let content = element(|s, panel| {
+                let body = panel.inset(34., 0.);
+                let title = if self.name_state == Name::Confirmed {
+                    self.name.text()
+                } else {
+                    "Mix preview"
+                };
+                self.title
+                    .strong_label(title, t.text)
+                    .shrink_to_fit(t.text_size)
+                    .paint(s, body.band(18., 44.));
+                t.label(OUTPUTS[self.output], t.muted)
+                    .paint(s, body.band(90., 32.));
+                t.strong_label(PRESETS[self.preset], t.accent)
+                    .align(Align::End)
+                    .paint(s, body.band(90., 32.));
+                t.label("Monitoring", t.muted)
+                    .paint(s, body.band(130., 32.));
+                t.strong_label(monitoring, t.text)
+                    .align(Align::End)
+                    .paint(s, body.band(130., 32.));
+                Button::new(
+                    Action::Close,
+                    t.strong_label("Close", t.text).align(Align::Center),
+                    t,
+                )
+                .paint(s, body.band(206., 48.));
+            });
+            Dialog::new(layout.panel, content, t)
+                .named("Mix preview")
+                .on_dismiss(Action::Close)
+                .paint(s, view);
+        }
+        let mut demo = self.demo.take()?;
+        demo.frame(self, s, &layout);
+        self.demo = Some(demo);
+        Some(Duration::ZERO)
+    }
+}
+
+fn main() -> Result<ExitCode, String> {
+    let mut backend = None;
+    let mut scripted = false;
+    for arg in std::env::args().skip(1) {
+        if arg == "--demo" {
+            scripted = true;
+        } else if backend.is_none() {
+            backend = Some(Backend::from_name(&arg)?);
+        } else {
+            return Err("expected one backend and optional --demo".into());
+        }
+    }
+    let theme = Theme::dark();
+    #[cfg(not(feature = "bundled-font"))]
+    let theme = Theme {
+        regular: Some(xen::Typeface::new(ttf_noto_sans::REGULAR)?),
+        strong: Some(xen::Typeface::new(ttf_noto_sans::BOLD)?),
+        ..theme
+    };
+    let result = Rc::new(Cell::new(None));
+    let app = Gallery {
+        title: Theme {
+            text_size: 32.,
+            ..theme.clone()
+        },
+        // Keep the mix field flush with its fill until it gains focus.
+        field: Theme {
+            border: theme.control,
+            ..theme.clone()
+        },
+        theme,
+        pinned: false,
+        monitor: false,
+        level: 25.,
+        output: 0,
+        mode: 1,
+        marker: Drip::default(),
+        wet: false,
+        pull: PullState::default(),
+        name: Editor::new(InputKind::Text, ""),
+        editing: false,
+        name_state: Name::Empty,
+        list: ListState::default(),
+        preset: 0,
+        review: false,
+        demo: scripted.then(|| Demo::new(result.clone())),
+    };
+    run_with_renderer(
+        "XEN gallery",
+        backend.map(Renderer::Exact).unwrap_or_default(),
+        app,
+    )?;
+    // Closing the window before the script completes is not a successful demo.
+    Ok(ExitCode::from(if scripted {
+        result.get().unwrap_or(2)
+    } else {
+        0
+    }))
+}

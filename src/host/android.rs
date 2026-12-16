@@ -1,0 +1,391 @@
+//! One native loop per Activity. Neither the window nor the input queue
+//! survives for the entire lifetime of the application model.
+use super::{Host, Interaction, KeyEffect};
+use crate::{
+    AndroidApp, Key, KeyValue, Render, Scroll,
+    input::{self, Command},
+};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use winit::{
+    dpi::PhysicalSize,
+    event::{FingerId, PointerKind},
+    platform::android::activity::{
+        InputStatus, MainEvent, PollEvent,
+        input::{
+            Axis, InputEvent, KeyAction, KeyEvent, KeyMapChar, Keycode, MotionAction, MotionEvent,
+            ToolType,
+        },
+        ndk::native_window::NativeWindow,
+    },
+    raw_window_handle::{
+        DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
+    },
+};
+
+// wgpu keeps this owner until it has destroyed its surface. The Activity's
+// own window reference is only valid between InitWindow and TerminateWindow.
+#[derive(Debug)]
+pub(crate) struct Window {
+    pub(super) native: NativeWindow,
+    app: AndroidApp,
+    redraw: AtomicBool,
+}
+
+impl HasWindowHandle for Window {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        self.native.window_handle()
+    }
+}
+impl HasDisplayHandle for Window {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        Ok(DisplayHandle::android())
+    }
+}
+impl Window {
+    pub(super) fn surface_size(&self) -> PhysicalSize<u32> {
+        PhysicalSize::new(
+            self.native.width().max(0) as u32,
+            self.native.height().max(0) as u32,
+        )
+    }
+    /// NativeActivity reports its content view in physical window pixels.
+    /// The ANativeWindow itself can cover the status bar and the keyboard.
+    pub(super) fn content(&self, full: crate::Rect) -> crate::Rect {
+        let c = self.app.content_rect();
+        let safe = crate::Rect::new(
+            c.left as f32,
+            c.top as f32,
+            (c.right - c.left) as f32,
+            (c.bottom - c.top) as f32,
+        )
+        .intersect(full);
+        if safe.w > 0. && safe.h > 0. {
+            safe
+        } else {
+            full
+        }
+    }
+    pub(super) fn scale_factor(&self) -> f64 {
+        self.app
+            .config()
+            .density()
+            .filter(|dpi| *dpi > 0)
+            .map_or(1., |dpi| dpi as f64 / 160.)
+    }
+    // All requests originate on the polling thread, including GPU retries.
+    pub(crate) fn request_redraw(&self) {
+        self.redraw.store(true, Ordering::Relaxed);
+    }
+    pub(super) fn clear_redraw(&self) {
+        self.redraw.store(false, Ordering::Relaxed);
+    }
+}
+
+fn key_character(
+    app: &AndroidApp,
+    event: &KeyEvent<'_>,
+    accent: &mut Option<(i32, char)>,
+) -> KeyMapChar {
+    let device = event.device_id();
+    if device == 0 {
+        return KeyMapChar::None;
+    }
+    let Ok(map) = app.device_key_character_map(device) else {
+        return KeyMapChar::None;
+    };
+    let Ok(value) = map.get(event.key_code(), event.meta_state()) else {
+        return KeyMapChar::None;
+    };
+    // Key-up must neither consume a pending accent nor start another one.
+    if event.action() == KeyAction::Down {
+        match value {
+            KeyMapChar::CombiningAccent(c) => *accent = Some((device, c)),
+            KeyMapChar::Unicode(c) => {
+                if let Some((id, dead)) = accent.take()
+                    && id == device
+                    && let Ok(Some(composed)) = map.get_dead_char(dead, c)
+                {
+                    return KeyMapChar::Unicode(composed);
+                }
+            }
+            KeyMapChar::None => {}
+        }
+    }
+    value
+}
+
+fn pointer(tool: ToolType, id: i32) -> PointerKind {
+    if tool == ToolType::Mouse {
+        PointerKind::Mouse
+    } else {
+        // Finger, pen and tool-less injected contacts all have stable IDs.
+        PointerKind::Touch(FingerId::from_raw(id as usize))
+    }
+}
+
+impl<T: Render> Host<T> {
+    fn motion(&self, event: &MotionEvent<'_>, scale: f32) -> Option<Interaction<T::Action>> {
+        use MotionAction as M;
+        let action = event.action();
+        let owner = self.pointer_owner();
+        let p = match action {
+            M::Cancel | M::Outside => {
+                return Some(Interaction::Leave(
+                    owner.unwrap_or(PointerKind::Mouse),
+                    None,
+                ));
+            }
+            M::Down | M::Up | M::PointerUp => event.pointers().nth(event.pointer_index())?,
+            M::Move => event
+                .pointers()
+                .find(|p| Some(pointer(p.tool_type(), p.pointer_id())) == owner)?,
+            M::HoverEnter | M::HoverMove | M::HoverExit | M::Scroll => event.pointers().next()?,
+            _ => return None, // A second finger never starts a new gesture.
+        };
+        let kind = pointer(p.tool_type(), p.pointer_id());
+        let pos = (p.x() / scale, p.y() / scale);
+        Some(match action {
+            M::Down if kind != PointerKind::Mouse || event.button_state().primary() => {
+                Interaction::Press(kind, pos)
+            }
+            M::Up | M::PointerUp if owner == Some(kind) => Interaction::Release(kind, pos),
+            M::Move | M::HoverEnter | M::HoverMove => Interaction::Move(kind, pos),
+            M::HoverExit => Interaction::Leave(kind, None),
+            M::Scroll => {
+                let lines = -p.axis_value(Axis::Vscroll);
+                if lines == 0. {
+                    return None;
+                }
+                Interaction::Command(Command::Scroll(
+                    self.scene.scroll_target(pos.0, pos.1)?,
+                    Scroll::Lines(lines),
+                ))
+            }
+            _ => return None,
+        })
+    }
+
+    fn hardware_key(
+        &mut self,
+        app: &AndroidApp,
+        event: &KeyEvent<'_>,
+    ) -> Option<KeyEffect<T::Action>> {
+        let code = event.key_code();
+        let meta = event.meta_state().0;
+        self.android_modifiers(input::android_modifiers(meta));
+        // Back belongs to the Activity dispatcher; also handling it here can
+        // pop twice. An active EditText owns the entire ordinary key stream.
+        if self.ime.is_some() && (code == Keycode::Back || self.app.editor().is_some()) {
+            return None;
+        }
+        let pressed = match event.action() {
+            KeyAction::Down => true,
+            KeyAction::Up => false,
+            _ => return None, // Multiple and unknown actions are not transitions.
+        };
+        let value = key_character(app, event, &mut self.input.accent);
+        let mut utf8 = [0; 4];
+        let character = match value {
+            KeyMapChar::Unicode(c) => Some(c),
+            _ => None,
+        };
+        let mut stroke = input::android_keystroke(
+            code.into(),
+            meta,
+            event.repeat_count(),
+            character,
+            &mut utf8,
+        );
+        if let KeyMapChar::CombiningAccent(c) = value {
+            stroke.key = KeyValue::Dead(Some(c));
+        }
+        if !pressed {
+            stroke.text = None;
+        }
+        let key = input::command_key(stroke.key, stroke.modifiers);
+        self.route_key(&stroke, pressed, key)
+    }
+
+    fn drain(&mut self, app: &AndroidApp, resumed: bool) -> Result<(), String> {
+        // Acquire even while suspended: this reattaches Android's input queue.
+        let mut events = app.input_events_iter().map_err(|e| e.to_string())?;
+        loop {
+            let scale = self
+                .active
+                .as_ref()
+                .filter(|_| resumed)
+                .map(|(win, _)| win.scale_factor() as f32 * self.scene.ui_scale);
+            let mut pending = None;
+            let mut pending_key = None;
+            let mut time = Duration::ZERO;
+            if !events.next(|event| {
+                let Some(scale) = scale else {
+                    return InputStatus::Unhandled;
+                };
+                match event {
+                    InputEvent::MotionEvent(m) => {
+                        time = Duration::from_nanos(m.event_time().max(0) as u64);
+                        pending = self.motion(m, scale);
+                        if let Some(Interaction::Press(_, pos)) = &pending {
+                            let has_ime = self.ime.is_some();
+                            self.input.native_touch = self
+                                .app
+                                .editor()
+                                .is_some_and(|(_, editor)| editor.native_touch(*pos, has_ime));
+                        }
+                        // The Android field must receive the whole stream, not
+                        // just Down. Its own cursor, handles and long-press menu
+                        // use the platform font, selection and composing spans.
+                        if self.input.native_touch {
+                            pending = None;
+                            self.input.kinetic = Default::default();
+                            if matches!(
+                                m.action(),
+                                MotionAction::Up | MotionAction::Cancel | MotionAction::Outside
+                            ) {
+                                self.input.native_touch = false;
+                            }
+                            return InputStatus::Unhandled;
+                        }
+                    }
+                    InputEvent::KeyEvent(k) => {
+                        pending_key = self.hardware_key(app, k);
+                        if pending_key.is_none() {
+                            return InputStatus::Unhandled;
+                        }
+                    }
+                    _ => return InputStatus::Unhandled,
+                }
+                InputStatus::Handled
+            }) {
+                break;
+            }
+            // next has now called finishEvent. Never wait for I/O or a swap
+            // inside an Android input acknowledgement.
+            if let Some(effect) = pending_key {
+                pending = self.finish_key(effect).map(Interaction::Command);
+            }
+            if let Some(event) = pending {
+                self.dispatch_at(event, time)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn wait(&self) -> Option<Duration> {
+        let (win, _) = self.active.as_ref()?;
+        if win.redraw.load(Ordering::Relaxed) {
+            return Some(Duration::ZERO);
+        }
+        // The native looper takes signed, integral milliseconds. Round up to
+        // avoid spinning through the last fraction, and don't wrap to -1.
+        let ns = self.due?.saturating_duration_since(self.now()).as_nanos();
+        Some(Duration::from_millis(
+            ns.div_ceil(1_000_000).min(i32::MAX as u128) as u64,
+        ))
+    }
+}
+
+pub(super) fn run<T: Render>(mut host: Host<T>, app: AndroidApp) -> Result<(), String> {
+    let pending = Arc::new(AtomicBool::new(false));
+    let requested = pending.clone();
+    let waker = app.create_waker();
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        if !requested.swap(true, Ordering::Release) {
+            waker.wake();
+        }
+    });
+    let redraw = crate::Redraw(Arc::downgrade(&wake));
+    host.app.mounted(redraw.clone());
+    host.ime = super::android_ime(host.app.native_ime(), || {
+        xen_android_ime::Ime::new(&app, move || redraw.request())
+    })?;
+    let mut resumed = false;
+    loop {
+        let timeout = if resumed { host.wait() } else { None };
+        let mut result = Ok(());
+        let mut destroyed = false;
+        app.poll_events(timeout, |poll| {
+            let PollEvent::Main(event) = poll else { return };
+            match event {
+                MainEvent::Destroy => {
+                    host.detach();
+                    destroyed = true;
+                }
+                MainEvent::TerminateWindow { .. } => host.detach(),
+                MainEvent::InitWindow { .. } => {
+                    host.detach();
+                    result = match app.native_window() {
+                        Some(native) => host.attach(Arc::new(Window {
+                            native,
+                            app: app.clone(),
+                            redraw: AtomicBool::new(false),
+                        })),
+                        None => Err("InitWindow without a native surface".into()),
+                    };
+                }
+                MainEvent::GainedFocus => host.window_focus(true),
+                MainEvent::Pause | MainEvent::Stop => {
+                    resumed = false;
+                    host.focus_lost();
+                    host.due = None;
+                }
+                MainEvent::LostFocus => {
+                    host.focus_lost();
+                    host.refresh_feedback();
+                }
+                MainEvent::Resume { .. }
+                | MainEvent::WindowResized { .. }
+                | MainEvent::ConfigChanged { .. }
+                | MainEvent::ContentRectChanged { .. } => {
+                    if matches!(event, MainEvent::Resume { .. }) {
+                        resumed = true;
+                    }
+                    host.reset_input();
+                    if let Some((win, _)) = &host.active {
+                        win.request_redraw();
+                    }
+                }
+                MainEvent::RedrawNeeded { .. } if resumed => result = host.draw(),
+                MainEvent::InputAvailable => result = host.drain(&app, resumed),
+                _ => {}
+            }
+        });
+        result?;
+        if destroyed {
+            // NativeActivity.onDestroy waits for android_main to return.
+            return Ok(());
+        }
+        // Never dispatch from the Java UI thread. Re-resolve the target after
+        // each transition so a second Back cannot invoke an obsolete control.
+        let backs = host.ime.as_ref().map_or(0, xen_android_ime::Ime::take_back);
+        if resumed && host.active.is_some() {
+            for _ in 0..backs {
+                if let Some(action) = host.scene.key_target(Key::Back) {
+                    host.dispatch(Interaction::Command(Command::Activate(action)))?;
+                }
+            }
+            if host.app.take_window_command() == Some(crate::WindowCommand::Close)
+                && let Some(ime) = &host.ime
+            {
+                ime.finish().map_err(|e| e.to_string())?;
+            }
+        }
+        // A paused or detached surface is repainted by Resume / InitWindow.
+        if pending.swap(false, Ordering::Acquire)
+            && resumed
+            && let Some((window, _)) = &host.active
+        {
+            window.request_redraw();
+        }
+        if resumed && host.wait() == Some(Duration::ZERO) {
+            host.draw()?;
+        }
+    }
+}

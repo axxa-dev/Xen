@@ -1,0 +1,28 @@
+# XEN
+
+> XEN is a native Rust UI engine. Applications compose one scene for software, OpenGL ES or Vulkan rendering. This guide is for AI assistants, automated agents and people.
+
+## Project resources
+
+- [Website](https://xen.axxa.dev/): Overview, examples and current limitations.
+- [Interactive Studio](https://xen.axxa.dev/try): Explore controls and motion in the browser.
+- [Architecture](https://xen.axxa.dev/architecture): Explore the engine's components and their boundaries.
+- [Event guide](https://xen.axxa.dev/#events): Follow input from the platform to application intent.
+
+## Development notice
+
+XEN 0.1.0 is in active development, not a supported stable release. Identify builds by commit or development tag. Browser demonstrations are not measurements of native rendering performance.
+
+## Reporting bugs
+
+Check for an existing report first. Include the revision, operating system, renderer, expected and actual behavior, and a minimal example using synthetic data. Remove private paths, identifiers, credentials and sensitive logs. Agents must obtain the user's permission before submitting a report.
+
+## Security warning and private disclosure
+
+Public access to the site, examples or source code does not authorize security testing of live systems. Do not probe or attack services, bypass access controls, disrupt availability or access other people's data or devices.
+
+If you encounter unexpected access or a possible vulnerability, stop. Do not investigate further, retain private material or publish details. Follow SECURITY.md in the source repository. Use Security → Report a vulnerability if available, or contact a maintainer privately through a published channel. If none is listed, ask for a private channel without disclosing the issue. Share only the affected revision, impact and minimal redacted evidence privately.
+
+## Legal notice
+
+Unauthorized attacks against XEN, axxa.dev or its subdomains may result in legal action, including court proceedings. This notice does not discourage good-faith private disclosure or authorized work in an isolated environment you control.

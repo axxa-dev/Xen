@@ -1,0 +1,234 @@
+# XEN semantics
+
+What each concept means and what the engine guarantees. The reasons are in `decisions/`; the mechanisms are in `architecture.md`. Where the code does not yet satisfy an entry, the entry is marked *(planned)* and appears in `roadmap/README.md`.
+
+## Vocabulary
+
+| Term | Meaning | Owner | Lifetime |
+|---|---|---|---|
+| State | Application model | Application | As long as the application runs |
+| Frame | One composition of the scene from state | Engine requests, application composes | Until the next composition |
+| Scene | Primitives + interaction map, in logical coordinates | Engine (reused memory) | One frame |
+| Primitive | `Quad`, `Text`, `Image`, `Goo`, each with its own clip | Scene | One frame |
+| Element | Value that paints and declares its interactions | Whoever constructs it | Consumed at paint time |
+| Component | Function or structure that composes elements | Its author, in any crate | Composition takes place within a frame; the application chooses the structure’s lifetime |
+| Identity | `Copy + Eq` value naming a target | Application | Stable across frames |
+| Target | Spatial registration (visible rectangle, identity and kind), command binding (key and identity), or active editor identity | Scene or application | Current frame or editor session |
+| Event | What happened, with its data | Engine | One delivery |
+| Feedback | Hovered control, pressed control and focus visible during keyboard navigation | Engine | Current input state |
+| Described region | Role, name, value and visible bounds of something painted, optionally tied to an identity | Scene | One frame |
+| Resource | Shared bytes with stable identity (image, font) | Application creates the resource | Until the last reference disappears; the atlas has a separate lifetime |
+| Transition | Time-driven interpolation between two rectangles | Application holds state | For the duration of motion |
+
+## Coordinates, colors, time
+
+- Coordinates are logical: origin at the top left, `y` increases downward, the unit is independent of screen density. System scale applies once during preparation.
+- `ui_scale` is the zoom requested by the application. `text_scale` applies automatically only when painting a `Label`; when it differs from 1, the available height limits the font size and the minimum threshold can be lowered to at most 10 logical units.
+- Colors are opaque 24-bit RGB. Transparency is expressed through images with non-premultiplied alpha.
+- The scene provides a shared instant through `scene.now()`; the caller explicitly passes it to `Transition::update`.
+- Until reset, the scene retains the shortest delay requested through `request_frame_in(delay)`, including inertia and the request returned by `Render::render`. The host schedules the deadline at least 8 ms after the frame timestamp, if representable.
+
+## Order and clipping
+
+- Paint order is call order. What is painted later is on top, for both pixels and interactions.
+- `clip` restricts both drawing and targets. An empty clip skips the entire block. The scene skips fully clipped quads, images and spatial targets but may retain text with its clip.
+- Images scale relative to their full rectangle, not the visible portion.
+
+## Elements and components
+
+- `Element::paint(self, scene, bounds)` consumes the element. The element can borrow application state for the duration of the frame.
+- `element(|scene, bounds| …)` creates an element from a closure.
+- An element neither knows its parent nor chooses its bounds; it receives them.
+- Layout is rectangle arithmetic (`Rect::inset`, `columns`, `rows`, `band`). There is no separate measurement pass.
+- A long list composes only rows intersecting the visible area (`ListState`).
+- Standard components are optional. `xen-kit` uses only the public API of `xen-ui`. `Feedback` stays in `xen-scene`. An application can compose its own control with `on_press`, feedback and an interaction shield.
+
+### Standard components (`xen_kit`)
+
+Start with `Theme::dark()` or `Theme::light()`. A theme is a value, not global state. Each color has one meaning: `background` is the page, `surface` a panel, `control` a resting control, `border` an outline, `hover` and `pressed` the transient pointer states, `selected` and `on_selected` the chosen tab or row, `selection` the text selection, `accent` the primary action, `muted` secondary text. Derive variants with `..Theme::dark()`; new tokens may be added in any release. Pass it by reference; derive another value with different colors, dimensions or faces for a particular control. `theme.label(text, color)` uses `theme.text_size` and the regular face or the frame chain. `theme.strong_label(text, color)` prefers the strong face, then the regular face, then the frame chain with `bold()`.
+
+The application owns the model and supplies stable actions (`A: Copy + Eq`). Paint the resulting `Element<A>` with `.paint(scene, bounds)`. In `Render::event` match the target before using a reader: a reader interprets the event, not the identity. The signatures below use `'a` for borrowed data and `E` for child content.
+
+| Component and constructor | Event form and use |
+|---|---|
+| `Button::new(action: A, child: E, theme: &'a Theme) -> Self` | Direct: `Event::Press` on the supplied action. Child controls take priority. `.primary()` selects the accent surface; the child supplies its foreground. `.enabled(false)` paints the disabled surface and child through `Scene::inert`. `.bare()` paints no surface in any state and keeps the target, feedback identity, focus ring, description and disabled shielding; the child reads `scene.feedback` and draws its own chrome. `.named(..)` names a button whose child paints no text. |
+| `Switch::new(id: A, on: bool, theme: &'a Theme) -> Self` | At input: `Switch::toggled(event: &Event, on: bool) -> Option<bool>` returns the opposite value on press. Give it `.named(..)`: it paints no text. |
+| `Slider::new(id: A, value: f32, range: RangeInclusive<f32>, theme: &'a Theme) -> Self` | At input: `Slider::changed(event: &Event, range: RangeInclusive<f32>) -> Option<f32>` maps horizontal position in the captured bounds to the range, clamping at the ends. Accept drag start to capture; cancellation returns `None`. Pointer only; give it `.named(..)`. |
+| `Tabs::new(labels: &'a [&'a str], selected: usize, theme: &'a Theme) -> Self` | At composition: `.on_select<A: Copy + Eq>(self, action: impl FnMut(usize) -> A) -> impl Element<A>` binds each tab’s index to its own press action. The mapper runs exactly once per visible tab, in ascending order, while painting. |
+| `TextField::new(id: A, editor: &'a mut Editor, theme: &'a Theme) -> Self` | A press requests activation. At input, `TextField::changed<'a>(event: &Event, editor: &'a Editor) -> Option<&'a str>` and `TextField::submitted<'a>(event: &Event, editor: &'a Editor) -> Option<&'a str>` borrow the current text on `Input::Type` and `Input::Submit` respectively. |
+| `List::new(id: A, state: &'a mut ListState, count: usize, row_height: f32, theme: &'a Theme) -> Self` | Both. Finish with `.row(self, paint: impl FnMut(&mut Scene<A>, ListRow<A>)) -> impl Element<A>`; `ListRow` carries `index`, `bounds`, `selected` and `action`. Rows are passive by default: the list clips, scrolls and calls the painter, and registers no target and paints no fill per row. Every visible row is described as a `ListItem` named by what it paints, with a target only when selectable. `.on_select<F: FnMut(usize) -> A>(self, action: F)` makes rows selectable: one press target per visible row, hover and selection fills, and the resolved identity in `ListRow::action`; the mapper runs exactly once per visible row, in ascending order. For the separate scroll identity, `List::scrolled(event: &Event, state: &mut ListState) -> bool` reports whether the position changed. |
+| `Dialog::new(panel: Rect, content: E, theme: &'a Theme) -> Self` | An `Element<A>` on its own for `E: Element<A>`. Give it `.named(..)`. Paint it last over the whole view. It uses `Scene::modal` and by default registers no dismissal. At composition, `.on_dismiss<A: Copy>(self, action: A) -> impl Element<A>` binds both a backdrop press outside the panel and `Key::Back` to the action. |
+
+For a text field, pass `.focused(true)` while editing and expose that same editor and identity through `Render::editor`. A focus ring alone does not activate the editor. On every paint, even when inactive, the field copies the theme’s shared `regular` face into `Editor::typeface`. A theme with `regular: None` clears a previous face and restores the frame chain. The editor keeps this choice between frames for caret measurement and pointer placement. Password masking still uses the editor’s password rules.
+
+For disabled content, wrap the whole component in `Scene::inert` if it has no enabled switch. For a list, `.selected(Some(index))` marks the selection; the row painter receives only visible rows. Nested controls take priority over a row press.
+
+## Interactions
+
+| Declaration | Kind | Enters Tab order |
+|---|---|---|
+| `scene.hit(rectangle, id)` | `press`, pointer only | no |
+| `scene.control(rectangle, id)` | `press`, pointer and keyboard | yes |
+| `scene.on_scroll(rectangle, id)` | `scroll`, `swipe` | no |
+| `scene.on_key(key, id)` | `press` from a key | no |
+| `element.on_press(id)` | wrapper around `control` | yes |
+
+D-0004 defines target resolution, press phases, capture and cancellation. In brief:
+
+1. Pointer and scroll targets are resolved separately in reverse paint order. The first matching registration wins; a shield stops the search without selecting a target, including for the wheel.
+2. For a pointer, `press` fires once, on release over the same target. A Euclidean distance strictly greater than 8 logical units from the press point cancels activation; when movement crosses the threshold, up to 8 units of accumulated vertical displacement are ignored once. From the keyboard, `press` fires on key down without repeat.
+3. A captured gesture becomes at most one of `press`, `drag`, `scroll`, `swipe`.
+4. A target that disappears from the scene loses hover, press, focus and capture.
+
+### Interaction shields
+
+- `Scene::inert(bounds, paint)` paints the content but discards all pointer targets, scroll regions, key bindings and Tab stops it registered, even outside `bounds`. It then blocks earlier pointer and wheel targets inside the visible part of `bounds`. The rectangle limits the shield, not the drawing. Earlier key bindings and Tab stops remain. Use `scene.inert(bounds, |_| {})` for a shield alone.
+- `Scene::modal(paint)` removes all earlier pointer targets, scroll regions, key bindings and Tab stops before painting. It keeps earlier drawing primitives in the scene. Register the dialog’s controls and Back binding inside the closure. Later registrations still work. A modal inside inert content cannot clear the enclosing layer’s registrations.
+
+The host computes `Feedback` from the previous interaction map. After composition it rechecks the press at its origin, clears focus if the identity left the Tab order and resolves hover again. If feedback changed, the host requests one corrective frame. The opening frame can still show the old highlight, but activation, Tab and Back use the completed map. A modal does not assign focus: with no focus or overriding binding, Tab selects the first control.
+
+## Described regions
+
+A scene can say what a group of primitives *is* (D-0015). Describing never changes painting, hit testing or events.
+
+- `scene.describe(Description::new(role, bounds).target(id).value(v).name("…"), |scene| paint)` records one region around what the closure paints. Nested calls record their parent.
+- The name defaults to the text painted inside the region, labels joined by one space in paint order. `name(..)` overrides it. A region that paints no text and has no explicit name has an empty name.
+- Text painted inside a `Role::TextField` region never contributes to a default name, its own or an enclosing region's. Field content is not recorded.
+- `Value` is `None`, `On(bool)`, `Selected(bool)` or `Number { value, min, max }`.
+- `bounds` is the visible rectangle after clipping; a fully clipped region is not recorded, but its closure still runs.
+- `blocked` is true inside `Scene::inert` and for regions composed before a later `Scene::modal` in the same frame.
+- `scene.described()` lists the regions in composition order; `scene.name(&region)` returns the name and allocates only when it joins several labels. Both are valid until the next `reset`.
+- Hover, press and focus are not stored in a region: compare `region.target` with `scene.feedback`.
+- Recording does not allocate in steady state. A scene that describes nothing pays nothing.
+
+`xen-kit` describes every control. In the development stage XEN does not pass described regions to platform assistive technology; the consumers today are tests (`Headless::find`) and tools.
+
+## Event vocabulary
+
+[D-0013](decisions/0013-event-vocabulary.md) defines four channels. Only the fourth is open to new component-specific meanings.
+
+### 1. Targeted events
+
+Both hosts deliver one `Event` to one application identity through `Render::event(target, event) -> bool`. Return `true` to consume it and request a frame. The default returns `false` without forwarding. Feedback, editor updates and blur can still cause redraws independently.
+
+| Variant | Payload and destination |
+|---|---|
+| `Event::Press` | Completed tap, click or keyboard activation of a pointer target, focused control or key-bound action. |
+| `Event::Scroll(Scroll)` | `Lines(f32)`, `Pixels(f32)`, `Pages(f32)`, `Home` or `End`. The target is the region at gesture start, the region under the mouse or, for navigation, the only visible region. |
+| `Event::Swipe { dx: f32 }` | Horizontal displacement in scene units, positive to the right, addressed to the scroll region where the gesture started. |
+| `Event::Drag(Drag)` | The press target receives `phase: DragPhase` (`Start`, `Move`, `End` or `Cancel`), `point: (f32, f32)` and `bounds: Rect`. |
+| `Event::Input(Input)` | The active editor’s identity receives `Type`, `Submit`, `Cancel`, `Next`, `Previous`, `Complete`, `Blur` or `Dismiss`. Text, selection and composition stay in the editor. |
+
+Match with a fallback because `Event` is non-exhaustive. A new targeted variant must meet **all** [D-0013 admission criteria](decisions/0013-event-vocabulary.md#admission-rule-for-a-new-targeted-event); component meanings belong in channel 4.
+
+Accepting `DragPhase::Start` captures the pointer for that target until `End` or `Cancel`. Declining it leaves press, scroll and swipe available. The visible rectangle captured at press and the pointer position are in system logical units (scene units times application zoom); cancellation uses the last known point. `Scene::target_with_bounds`, `has_target` and `has_scroll_target` answer the same questions the host asks.
+
+### 2. Interaction state
+
+Read `scene.feedback` while painting. Each field is an `Option<A>`: `hovered` identifies the control under the mouse, `pressed` the control showing an active press, and `focused` the control showing keyboard focus. Compare identities; these are not notifications.
+
+### 3. Application hooks
+
+These are all the methods of `Render`. The associated type `Action: Copy + Eq` identifies targets. The `event` method is the entry point for channel 1, not a second delivery.
+
+| Method | Contract |
+|---|---|
+| `mounted` | Receive a `Redraw` handle once per run, not once per surface. |
+| `native_ime` | Return `true` to request the platform text bridge; the host builds it (D-0017). Asked once after `mounted`, on Android only; a requested bridge that cannot be built is an error from `run`. |
+| `take_renderer_change` | Return a one-shot renderer request or `None` to keep the current choice. |
+| `renderer_changed` | Receive the resulting `RendererStatus`. |
+| `frame_started` | Observe the start of a draw, before composition. |
+| `ui_scale` | Choose zoom from the unzoomed viewport width and height in system logical units. |
+| `render` | Compose the scene in the supplied bounds and optionally request a delay until another frame. |
+| `frame_finished` | Observe completion of a draw, including failure. |
+| `event` | Handle one targeted event and return whether it was consumed. |
+| `editor` | Return the active editor’s identity and mutable borrow, or `None`. |
+| `key` | Handle a hardware press before local editing and navigation. |
+| `key_up` | Handle a hardware release without editing or navigation. |
+| `modifiers_changed` | Receive the held modifiers, even when no key reaches the application. |
+| `focus_changed` | Receive window keyboard focus gain or loss, not control focus. |
+| `scroll_physics` | Choose touch-release momentum per target; `None` stops scrolling immediately. |
+| `caption_height` | Opt into a client-drawn caption with draggable unclaimed space. |
+| `take_window_command` | Supply an optional `Minimize`, `ToggleMaximize` or `Close` request. |
+
+### 4. Derived events
+
+Components derive meaning from targeted events and interaction state. There are two naming forms, with no engine registration or callback retained across frames:
+
+- **At composition**, use `on_<verb>` with an action or `FnMut(Data) -> Action`: `on_press(action)`, `on_select(Action::Tab)`, `on_dismiss(action)`.
+- **At input**, use a past-participle associated function. `Switch::toggled`, `Slider::changed`, `TextField::changed` and `TextField::submitted` read the event and component parameters and return `Option<Data>`. `List::scrolled` applies the event to borrowed state and returns whether it changed.
+
+### What is not a separate event
+
+| Familiar callback | XEN equivalent |
+|---|---|
+| Click | Use `on_press` for activation, regardless of device. |
+| Control hover, focus or blur | Compare `scene.feedback` identities. The application chooses the active text editor; loss of that input focus is `Input::Blur`. |
+| Component creation, mounting or destruction | Construct application state and release it through `Drop`. Components are frame values; only the application has a per-run `mounted` hook. |
+| Property change | The application already knows what it wrote. |
+| Resize or layout | Read the current bounds in `render`. |
+| Tick or animation frame | Use `scene.now()` and `request_frame_in` with application-owned motion state such as `Transition`. |
+
+## Keyboard and focus
+
+| Before D-0010 | Current contract |
+|---|---|
+| Platform key event and separate modifier state | `Render::key(&Keystroke) -> bool` for a press, `Render::key_up(&Keystroke) -> bool` for a release; `Render::modifiers_changed(Modifiers) -> bool` for a modifier change |
+
+The stroke contains `key` (the logical value after layout and modifiers), optional translated `text`, held `modifiers` and the auto-repeat flag `repeat`. `KeyValue` distinguishes `Character(&str)` (including space), `Named(NamedKey)`, `Dead(Option<char>)` and `Unidentified`. Names outside XEN’s non-exhaustive W3C subset are unidentified. No physical position or side is exposed. Combine `Modifiers::{SHIFT, CONTROL, ALT, META}` with bitwise OR; read them with `shift()`, `control()`, `alt()` and `meta()`. The application chooses its command modifier.
+
+For hardware input routed to XEN, `Render::key` gets first refusal. If it returns false, an active editor gets the press. Only an unhandled Tab can then reach navigation; without an editor, eligible presses go straight from the hook to navigation. `Key` in `on_key` is a command, not a raw value. A focused control takes Enter or Space before global bindings. A release only reaches `key_up`. Desktop modifier changes can arrive without a key. The hooks default to false.
+
+Android hardware keys — verified on one phone (Android 16) and an API 30 emulator with synthetic key events; a physical keyboard has not been typed on. The host reports changed modifiers before deciding ownership. With the native input bridge, Back belongs to the activity and an active platform editor owns ordinary keys; these do not also reach the application’s press or release hooks. Other hardware keys follow the order above. Releases carry no text. On Android, `Editor::key` does not implement clipboard shortcuts.
+
+`Render::focus_changed` reports window keyboard focus, not Tab selection. Both hosts report the first observed state and each subsequent transition once. Loss follows editor blur and precedes drag cancellation. Android focus — verified on one phone and an API 30 emulator: GainedFocus reports gain; LostFocus, Pause and Stop report loss without duplicate notifications.
+
+## Text and editing
+
+- A frame’s text lives in a single scene buffer; primitives retain ranges.
+- `Label::new(text, size, color)` and `Primitive::Text` with `typeface: None` use the **frame chain**: bundled Noto Sans when enabled, then faces registered with `Typeface::fallback` in order. Reset clears the list. Register faces before measuring or painting. Changing their identities or order invalidates cached text runs.
+- The `bundled-font` feature of `xen-ui` is on by default. Without it, the first registered face supplies the metrics for unnamed text. With an empty chain, unnamed labels measure zero, unnamed text draws nothing and the engine logs the missing font once on the drawing path. Named faces still work.
+- Unnamed text uses character advances and pair kerning. `Typeface::label(text, size, color)` names an application face and uses OpenType shaping, like `Typeface::paint`. Missing glyphs use the registered fallbacks, not an implicit bundled substitute. `Label::bold()` selects only the bundled bold face; it does nothing on a named label or without the bundle.
+- Measure logical advances, not ink bounds. Each line is measured separately. Width is the widest line; height is the line count times the first face’s line step. `Typeface::width(text, size)` returns that width for independently shaped lines. It and `Typeface::measure(text, size)` use only the named face. `Label::measure()` returns the natural `TextSize` using only the label’s own face. With neither a named nor a bundled face, it returns zero even if the scene has fallbacks.
+- Use `Label::measure_in(&scene)` to include fallback advances registered so far, as alignment and shrinking do when painting. An ordinary `Editor` uses the fallbacks from `Editor::paint` to measure prefixes for selection, caret placement and hit testing.
+- `Render::editor(&mut self) -> Option<(Self::Action, &mut Editor)>` pairs the application’s active field with its stable identity. Return `None` when inactive. The host sends `event(target, Event::Input(input))` to that identity; no hit registration is needed for these notifications.
+- Read the current text, selection and composition on `Input::Type`; do not insert the text a second time. Rust offsets are UTF-8 bytes. `Submit`, `Cancel`, `Next`, `Previous` and `Complete` express intent; the application decides what to do. `Blur` precedes dispatch of an outside press, navigation focus transfer or notification of keyboard focus loss. `Dismiss` reports closure of the platform keyboard, not a request to discard the value. It can follow a `Submit` produced by the same platform action; the submission is delivered first.
+- Use `Editor::paint` for ordinary fields. For `InputKind::Draft` and `Direct`, `painted()` is true: the consumer paints the text, selection and caret. The platform supplies input without a visible field or native pointer handling. A draft preserves multiline paste; Shift+Enter inserts a break and Enter requests submission. For a direct stream, take committed text with `Editor::drain`; it excludes pending composition and resets the buffer and selection.
+- A custom layout implements `Placement` in scene coordinates: `caret` anchors input UI, `contains` tests the hit region and `nearest` returns a UTF-8 byte offset at a grapheme boundary. Install it with `place_with`. Without it, geometry comes from `paint` or `set_caret`. The separate `xen-terminal` component uses this public contract; neither the engine nor the scene depends on it.
+
+## Host and surface
+
+- Application state outlives the window, and the window outlives the surface. Suspension, resizing and surface loss do not reset the model.
+- Redraw requests coalesce. A `Redraw` from another thread requests a frame; it carries no data.
+- The desktop examples default to `Renderer::Auto`: Vulkan → OpenGL ES → software, skipping detected software GPU adapters. An explicit backend argument is strict (`Renderer::Exact`), as is `run`. Only `run_with_renderer` lets the application opt into `Auto` or `Prefer` for startup; `Prefer` starts at the named backend and can fall back to a later one.
+
+### Without a window
+
+`Headless::new(app, width, height)` is the same host state machine with no surface (D-0014), for tests of applications and components. It is not available when compiling for Android.
+
+- Input: `press`, `move_to`, `release`, `leave` with `Pointer::Mouse` or `Pointer::Touch(id)` in logical units; `wheel`; `key`, `key_up`, `type_text`; `focus(bool)` for window keyboard focus. Each goes through the same resolution as platform input: slop, exclusivity, capture, focus, key routing order.
+- Input does not compose. `needs_frame()` reports that a consumed event, the application's `Redraw` or a passed deadline asked for a frame; `frame()` composes once, plus at most one corrective composition, and returns the delay the host would schedule for the next animation frame. `scene().next_frame()` is the scene's own earliest request, which combines the application's with the host's request during touch momentum.
+- Time is virtual: only `advance(duration)` moves it, and it delivers nothing by itself. Touch momentum, transitions and `request_frame_in` deadlines take effect in the next `frame()`. The same script produces the same events and the same pixels.
+- `pixels()` rasterizes the last composed scene with the software rasterizer: `width * height` values of `0x00RRGGBB`, identical to `Raster::prepare` followed by `Raster::software`.
+- `find(role, name)` returns the topmost (last composed) described region with that role and exact name that is not blocked. `click_on(role, name)` presses and releases the mouse at the centre of its visible bounds; it sends nothing and returns false when the region is absent, blocked, has no pointer target under its centre, or is covered there by a different target. `click(x, y)` aims by coordinates.
+- `mounted` is called once before the first frame. Hooks tied to a surface are not called: renderer changes, window commands, caption height, native text input. Text composition (pre-edit) is not simulated.
+
+## What the engine guarantees
+
+1. Software, OpenGL ES and Vulkan use the same instances in the same order. Color conversion, blending and rasterization can produce pixel differences.
+2. Without a consumed event, a frame request or a redraw required by the system, nothing is composed or presented.
+3. Each addressed semantic command has at most one target; a single raw input can produce multiple notifications.
+4. The host reconciles input state against the completed scene before routing new input. The frame just composed can still show feedback from the previous map.
+
+## What it does not guarantee
+
+- Bit-for-bit equality between backends.
+- Latency below the screen’s display period.
+- Behavior on unverified platforms.
+
+
+### Element composition and pull input
+
+A background paints before its child and adds no target. Padding changes the bounds passed to the child. A centered aspect fit never crops. Clipping confines both paint and targets. Wrapper order matters: a press around a padded child includes the padding, whereas a padded press target does not. These are value compositions, not retained layout nodes.
+
+PullState handles one activation per landing. A press while moving is discarded, not queued. In contrast, a Segments marker may reverse immediately. See D-0018.

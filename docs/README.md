@@ -1,0 +1,48 @@
+# XEN documentation
+
+Start with [the architecture](architecture.md) and [the semantics](semantics.md) for the engine contract.
+
+| Document | Answers | Changes when |
+|---|---|---|
+| `semantics.md` | What each concept means and what the engine guarantees | A contract changes |
+| `architecture.md` | How the engine works today, from event to pixel | A mechanism changes |
+| `decisions/` | Why each rule was chosen and when to review it | A decision is made or reviewed |
+| `roadmap/README.md` | What comes next, in what order, and which deviations from the contract remain | A stage closes or is added |
+| `website.md` | Static website, interactive Studio and architecture snapshot | Site content or its build changes |
+| `development.md` | Commands, probes and reproducible measurements | A tool or probe changes |
+| `changes.json` | What changed for consumers | Each visible change |
+| `user/migrations/` | API migration guides | A breaking contract changes |
+
+Workspace: `xen-scene` (`core/`) defines the scene and event vocabulary; `xen-ui` (root, library `xen`) hosts and renders it, using `xen-android-ime` (`android/ime/`) on Android. `xen-kit` (`kit/`, library `xen_kit`) provides the standard components and the optional `xen-terminal` component (`extensions/terminal/`, library `xen_terminal`) depend on the public engine API, not the other way around.
+
+## Source of truth
+
+1. Code and tests describe the actual state.
+2. `semantics.md` and `decisions/` describe intent. A difference from the code is either a defect or an entry marked *(planned)* with a stage in the roadmap.
+
+## Decisions
+
+| No. | Decision |
+|---|---|
+| D-0001 | Scene composed per frame |
+| D-0002 | Layers and agnosticism |
+| D-0003 | Identity is a value |
+| D-0004 | Single event path |
+| D-0005 | Components, custom events and binding |
+| D-0006 | No language of our own |
+| D-0007 | Performance contract |
+| D-0008 | Provenance, licenses and language |
+| D-0009 | Stability, versions and publishing conditions |
+| D-0010 | [Own key vocabulary, targeted text input, consumer-painted editors](decisions/0010-keys-input-identity-and-painted-editors.md) |
+| D-0011 | [Text: one face chain, one measuring rule, optional bundled font](decisions/0011-text-faces-and-measurement.md) |
+| D-0012 | [Interaction shields, the component kit and themes](decisions/0012-shields-component-kit-and-theme.md) |
+| D-0013 | [Event vocabulary: four channels, one naming rule](decisions/0013-event-vocabulary.md) |
+| D-0014 | [A public window-free host](decisions/0014-headless-host.md) |
+| D-0015 | [Described regions; accessibility limit for 0.2](decisions/0015-described-regions-and-accessibility.md) |
+| D-0016 | [Kit surface for 0.2 after review against a consumer](decisions/0016-kit-surface-after-consumer-review.md) |
+| D-0017 | [The platform text bridge is requested, not constructed](decisions/0017-platform-text-bridge-is-requested-not-constructed.md) |
+| D-0018 | [Goo is a primitive; slime is a component drawn with it](decisions/0018-goo-primitive-and-slime-components.md) |
+| D-0019 | [Development stage: the version stays 0.1.0](decisions/0019-development-stage-and-version.md) |
+| D-0020 | [Compose layout and paint as values](decisions/0020-composable-element-layers.md) |
+
+A new decision gets the next number. A superseded decision stays in the directory with the status “Superseded by D-NNNN”.

@@ -1,0 +1,164 @@
+use xen::{Align, Element, Label, Primitive, Raster, Rect, Scene, TextSize, Typeface};
+
+fn reset(scene: &mut Scene<()>, view: Rect) {
+    scene.reset(view);
+    #[cfg(not(feature = "bundled-font"))]
+    Typeface::new(ttf_noto_sans::REGULAR)
+        .unwrap()
+        .fallback(scene);
+}
+
+#[test]
+fn typeface_measures_the_widest_independently_shaped_line() {
+    let face = Typeface::new(ttf_noto_sans::REGULAR).unwrap();
+    assert!(face.width("AV", 28.) < face.width("A", 28.) + face.width("V", 28.));
+    let text = "AV\r\noffice\ni";
+    let widest = text.lines().map(|s| face.width(s, 28.)).fold(0., f32::max);
+    let block = face.measure(text, 28.);
+    assert_eq!(face.width(text, 28.), widest);
+    assert_eq!(block.width, widest);
+    assert_eq!(block.height, 3. * face.measure("i", 28.).height);
+    assert_eq!(face.label(text, 28., 0).bold().measure(), block);
+    assert_eq!(face.measure("", 28.), TextSize::default());
+}
+
+#[test]
+fn face_labels_align_each_shaped_line_and_preserve_the_face() {
+    let face = Typeface::new(ttf_noto_sans::BOLD).unwrap().ligatures(false);
+    let view = Rect::new(8., 4., 240., 96.);
+    let text = "AVATAR\nfi";
+    let step = face.measure("fi", 24.).height;
+    let mut scene = Scene::<()>::default();
+    for (align, fraction) in [(Align::Center, 0.5), (Align::End, 1.)] {
+        scene.reset(view);
+        face.label(text, 24., 0xffffff)
+            .bold()
+            .align(align)
+            .paint(&mut scene, view);
+        assert_eq!(scene.primitives.len(), 2);
+        for (i, line) in text.lines().enumerate() {
+            let Primitive::Text {
+                x,
+                y,
+                typeface: Some(_),
+                bold: false,
+                ligatures: false,
+                ref range,
+                ..
+            } = scene.primitives[i]
+            else {
+                panic!("expected a shaped line");
+            };
+            assert_eq!(&scene.text[range.clone()], line);
+            let expected = view.x + (view.w - face.width(line, 24.)) * fraction;
+            assert!((x - expected).abs() < 0.001);
+            assert!((y - (view.y + view.h * 0.5 + (i as f32 - 1.) * step)).abs() < 0.001);
+        }
+    }
+}
+
+#[test]
+fn fitting_uses_the_whole_block_and_not_the_visible_intersection() {
+    let label = Label::new("AV ȘȚ\nA", 24., 0xffffff)
+        .bold()
+        .align(Align::End);
+    let mut scene = Scene::<()>::default();
+    reset(&mut scene, Rect::new(0., 0., 160., 100.));
+    let width = label.measure_in(&scene).width * 0.75 + 1.;
+    let area = Rect::new(15., 8., width, 76.);
+    let clip = area.at(width - 13., 0., 13., area.h);
+    let mut raster = Raster::new();
+    let mut render = |text: Label<'_>, region: Rect| {
+        reset(&mut scene, Rect::new(0., 0., 160., 100.));
+        scene.clip(region, |s| text.paint(s, area));
+        raster.prepare(&scene, 2.);
+        let mut pixels = vec![0; 320 * 200];
+        raster.software(&mut pixels, 320, 200);
+        pixels
+    };
+    let reference = Label::new("AV ȘȚ\nA", 18., 0xffffff)
+        .bold()
+        .align(Align::End);
+    let fitted = label.shrink_to_fit(10.);
+    let cropped = render(fitted, clip);
+    assert!(cropped.contains(&0xffffff));
+    assert_eq!(cropped, render(reference, clip));
+    assert_eq!(render(fitted, area), render(reference, area));
+    assert_eq!(fitted.measure().width, label.measure().width);
+}
+
+#[test]
+fn fitting_respects_the_floor_without_enlarging_short_labels() {
+    let mut scene = Scene::<()>::default();
+    for (width, floor, expected) in [(12., 15., 15.), (200., 10., 20.), (12., 40., 20.)] {
+        let area = Rect::new(7., 8., width, 32.);
+        reset(&mut scene, area);
+        Label::new("Minimum", 20., 0xffffff)
+            .align(Align::Center)
+            .shrink_to_fit(floor)
+            .paint(&mut scene, area);
+        let [xen::Primitive::Text { size, x, clip, .. }] = scene.primitives.as_slice() else {
+            panic!("expected one line");
+        };
+        let extent = Label::new("Minimum", expected, 0).measure_in(&scene).width;
+        assert_eq!(*size, expected);
+        assert_eq!(*clip, area);
+        assert!((*x + extent / 2. - (area.x + width / 2.)).abs() < 0.001);
+    }
+}
+
+#[test]
+fn measured_label_alignment_agrees_with_painted_pixels() {
+    let mut scene = Scene::<()>::default();
+    let mut raster = Raster::new();
+    let view = Rect::new(0., 0., 240., 96.);
+    for scale in [1., 1.5, 2.] {
+        let w = (view.w * scale) as usize;
+        let h = (view.h * scale) as usize;
+        let mut pixels = vec![0; w * h];
+        let mut edges = Vec::new();
+        for align in [Align::Start, Align::Center, Align::End] {
+            reset(&mut scene, view);
+            let label = Label::new("AV Și", 24., 0xffffff).bold().align(align);
+            let measured = label.measure_in(&scene);
+            #[cfg(feature = "bundled-font")]
+            assert_eq!(measured, label.measure());
+            let area = view.inset(12., 8.);
+            label.paint(&mut scene, area);
+            raster.prepare(&scene, scale);
+            raster.software(&mut pixels, w as u32, h as u32);
+            let ink = || {
+                pixels
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, color)| **color != 0)
+                    .map(|(i, _)| (i % w) as f32 / scale)
+            };
+            let left = ink().reduce(f32::min).unwrap();
+            let right = ink().reduce(f32::max).unwrap();
+            assert!((right - left - measured.width).abs() < 4.);
+            assert!(left >= 12. && right < 228.);
+            edges.push((left, right));
+        }
+        assert!((edges[0].0 - 12.).abs() < 2.);
+        assert!((edges[1].0 + edges[1].1 - 240.).abs() < 4.);
+        assert!((edges[2].1 - 228.).abs() < 4.);
+    }
+}
+
+#[test]
+fn multiline_metrics_and_overflow_match_the_font_and_clip() {
+    let mut scene = Scene::<()>::default();
+    reset(&mut scene, Rect::new(0., 0., 85., 60.));
+    let line = Label::new("Afișare", 17., 0xffffff).measure_in(&scene);
+    let block = Label::new("Afișare\ni", 17., 0xffffff).measure_in(&scene);
+    assert_eq!(block.height, 2. * line.height);
+    assert_eq!(block.width, line.width);
+    Label::new("MMMMMMMM", 24., 0xffffff).paint(&mut scene, Rect::new(12., 10., 32., 36.));
+    let mut raster = Raster::new();
+    raster.prepare(&scene, 1.);
+    let mut pixels = [0; 85 * 60];
+    raster.software(&mut pixels, 85, 60);
+    assert!(pixels.contains(&0xffffff));
+    assert!(pixels.iter().enumerate().all(|(i,c)|*c==0 ||((12..44).contains(&(i%85))&&(10..46).contains(&(i/85)))));
+}

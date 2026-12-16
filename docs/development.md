@@ -1,0 +1,189 @@
+# Xen — verification
+
+In an adjacent Rust project: `xen = { package = "xen-ui", path = "../Xen" }`. To validate the windowless core separately, run `cargo nextest run -p xen-scene`. The interactive example uses `cargo run -p xen-kit --example motion -- vulkan` (or `software`, `gl`).
+
+## Delivery gate
+
+Run `sh tools/gate.sh` from the workspace root with `cargo-nextest` installed. The script stops on failure:
+
+1. Compare each crate's `LICENSE-APACHE` and `NOTICE` with the root files, then check formatting with `cargo fmt --all --check`.
+2. Test the default font configuration with `cargo nextest run --workspace` and the no-bundle configuration with `cargo nextest run -p xen-ui -p xen-kit --no-default-features`.
+3. Run doctests with `cargo test --doc --workspace` (the README example is the crate documentation of `xen-ui`) and build the documentation with `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace`. Every crate sets `#![warn(missing_docs)]`, so an undocumented public item fails this step and the next.
+4. Run Clippy on all targets for the same two package and feature selections, with warnings denied. If the Rust target `aarch64-linux-android` is installed, also lint the workspace for it; otherwise the script reports a skip.
+5. Build release examples with `cargo build --release --workspace --examples`.
+
+The script points `TMPDIR` at `target/tmp`, because the compiler's scratch files can exceed a quota on the system temporary directory.
+
+Optional switches can be combined; each covers software, GL and Vulkan. `--demo` launches `gallery <backend> --demo` through `bench/demo.sh`, on a private headless Weston with no X server: the application applies its own scripted events and renders every state on the real backend. `--probes` uses `bench/run.sh` (Xvfb, and Xwayland with `PULSE_ACCELERATED=1` for the GPU paths) to inject real input: `MOTION_PROBE`, `SCROLL_PROBE` and `DRAG_PROBE` against motion, then `KIT_PROBE` against gallery.
+
+If every probe times out with exit 124 and the log ends in `fatal: failed to create compositor backend`, start `Xvfb :99` by hand: a full or over-quota `/tmp` stops it from writing its lock file, and `TMPDIR` does not move that file. `--demo` is unaffected. Without deleting anything, give the command a private temporary directory: `bwrap --dev-bind / / --size 33554432 --tmpfs /tmp --die-with-parent sh tools/gate.sh --demo --probes` (the same prefix works for `python3 bench/compare.py`).
+
+On a machine that other work keeps busy, run a comparison in its own scheduling scope: `systemd-run --user --scope -p CPUWeight=10000 <command>`. The probe, the compositors and every client are inside the scope. This restores processor time, not caches or memory bandwidth: a budget met this way is met (a threshold met under load holds without it), but the figures are not a speed comparison with a quiet run, and memory-bound stages such as a full-window fill stay inflated.
+
+When sharing results, include the revision, display path, backend and host load.
+
+## Packaging check
+
+Each crate ships its own `README.md` and a copy of `LICENSE-APACHE` and `NOTICE`; the gate fails if a copy differs from the root file. At the workspace root, `xen-ui` explicitly includes its sources, examples, tests, Android Java classes, public project documents and the two README images under `docs/assets/`. Other documentation, benchmarks and tools stay out of the crate. Add any new required paths to the manifest's `include` list.
+
+    cargo package --list -p xen-ui --allow-dirty
+
+While the manifests carry `publish = false`, Cargo cannot resolve the workspace crates against each other when packaging. To rehearse a publication, copy exactly the listed files of all five crates into a scratch directory with the same layout, add `Cargo.lock`, remove the `publish` lines in the copy, check that `cargo metadata` reports the copy as the workspace root, and run there:
+
+    cargo package --workspace --allow-dirty
+    cargo nextest run --workspace
+
+The first command builds every crate from its archive against the archives of the others; the second proves that the published files alone compile and pass the tests.
+
+The minimum supported Rust version is declared in the manifests (`rust-version`). Check it with `cargo +<version> check --workspace --all-targets` when a dependency or a language feature changes. `cargo check --target x86_64-pc-windows-gnu -p xen-ui -p xen-kit` type-checks the Windows build without linking; it says nothing about behaviour on Windows.
+
+## Testing without a window
+
+`xen::Headless` (D-0014) runs an application through the real input resolution with a virtual clock and software pixels. Use it for application and component tests; keep the real-window probes for presentation, GPU backends and latency.
+
+```rust
+let mut ui = Headless::new(app, 320, 200);
+ui.frame();
+assert!(ui.click_on(Role::Button, "Save"));   // aims by role and name (D-0015)
+assert!(ui.needs_frame());                     // a consumed event asks for a frame
+ui.frame();
+ui.advance(Duration::from_millis(16));         // only this moves time
+let pixels = ui.pixels();                      // 0x00RRGGBB, row-major
+```
+
+Patterns that work: assert on the application's own state after input; assert on `scene().described()` for what a reader would be told; compare `pixels()` between two states rather than against stored images; run a script twice to prove it does not depend on wall time. `tests/headless.rs` and `kit/tests/headless.rs` are the reference uses. Not covered: text composition (pre-edit), the Android input bridge, GPU backends, damage, anything measured in real time.
+
+### Kit gallery
+
+Run `target/release/examples/gallery [software|gl|vulkan] [--demo]` after the gate build. With no backend argument the desktop examples try Vulkan, OpenGL ES and software in order. A backend argument is strict. Without `--demo` the gallery is interactive. The two automated checks share the nine entries in `kit/examples/gallery/pieces.txt`:
+
+- `APP_ONLY=1 sh bench/run.sh target/release/examples/gallery software --demo` runs the application under the private compositor, skips compiling and starting the external input probe and returns the application’s exit status under a timeout. The gallery resolves targets from the scene, scripts events through its own `Render::event` and checks model changes on a real backend. It does not inject desktop input or inspect pixels.
+- `KIT_PROBE=1 sh bench/run.sh target/release/examples/gallery software` runs the interactive gallery. The external probe injects synthetic pointer and keyboard input into the private display and reads pixels to check the visible result, including text ink after submission.
+
+To run without the engine’s bundled font:
+
+    cargo build --release -p xen-kit --example gallery --no-default-features
+    target/release/examples/gallery software --demo
+
+In this configuration the example supplies regular and strong Noto Sans faces through its own theme. This checks application-provided faces, not an empty font chain.
+
+### Linker measurements
+
+The project does not pin a linker. The user-level Cargo configuration on the measured toolchain uses clang with lld. Five warm relinks of the motion example (then `examples/motion`, now `kit/examples/motion`) per configuration on 2026-12-15 gave these ranges:
+
+| Profile | lld | mold |
+|---|---|---|
+| dev | 0.97–1.15 s | 0.95–1.30 s |
+| release | 0.61–0.72 s (one 1.55 s outlier) | 1.64–1.78 s (one 3.51 s outlier) |
+
+The dev ranges overlap and lld was faster in release. Keep lld as the recommendation for this toolchain.
+
+For measurements: `cargo run --release --example measure`. Report the instance count, size, profile and time; separate atlas warmup from repeated frames. To check drivers, explicitly run the consumer on each backend and check captures, input and resume from suspension. A cross-build does not prove presentation.
+
+## Input and component checks
+
+For a composer add `xen-terminal = { path = "../Xen/extensions/terminal" }` beside the engine dependency and import `xen_terminal`. Run `cargo nextest run -p xen-terminal` for component behavior. The dependency must point from component to engine. Check that `core/`, `src/` and `android/` contain no terminal-specific code.
+
+Use `kit/examples/motion/tracks.rs` for `Render::event` dispatch. Match `Event::Press`, `Scroll`, `Swipe`, `Drag` and `Input` as needed, with a fallback. Only accept `DragPhase::Start` for a gesture the target owns. For text, return `Some((id, &mut editor))` from `Render::editor` and check that `Event::Input(Input::Type)` reaches that ID with the new state already present. Check blur before an outside action and before window focus loss. The default event handler declines without forwarding.
+
+On desktop, check `key` before editor processing and navigation, `key_up` alone for release, and `modifiers_changed` even without a key. Use XEN’s [keyboard types](semantics.md#keyboard-and-focus), not windowing-library events. `src/host/tests.rs` exercises host dispatch in process; repeat with a physical keyboard in a real window. On Android verify native selection and long press on ordinary fields and scene-owned touch for `Draft` and `Direct`, including IME composition, multiline draft submission and draining committed direct input once. The unit test in `src/editor.rs` checks the routing predicate, not device behavior.
+
+Android hardware keys and focus transitions — verified by `bench/android/device.py` on one phone and an API 30 emulator. Still to check by hand: press, release and modifier hooks with a physical keyboard. With the native bridge, verify that Back stays with the activity and ordinary keys in an active field are not delivered twice. Check for one focus loss across LostFocus, Pause and Stop, then one gain on GainedFocus.
+
+## Linux comparison, Wayland clients
+
+The pulse entry point is `examples/pulse/main.rs`. The Freya and GPUI clients include its sibling `examples/pulse/corpus.rs` directly. Keep CARGO_COMMON active. From the root:
+
+    cargo build --release --example pulse
+    cargo build --release --locked --manifest-path bench/freya/Cargo.toml
+    cargo build --release --locked --manifest-path bench/gpui/Cargo.toml
+    python3 bench/compare.py
+
+Freya 0.6.0-alpha.5 uses winit beta.5 directly, without local adaptations. GPUI is the gpui-pre 0.3.16 snapshot, not the main branch. The probe requires Weston kiosk/pixman, Xvfb, cc, Xlib and Xtst. In each session the application receives no DISPLAY. Only the compositor’s virtual monitor and the external probe use X11. The check covers two colors at two positions, not just click delivery. CPU is client process time, excluding the compositor; RSS is a reading after the series, not the peak. Idle is measured for one second before warmup.
+
+When a wait times out, the probe shows the first incorrect pixel from the last attempt, the requested color and the observed color. `phase=startup step=0` precedes clicks; `warmup` and `sample` count separately from 1. Only after timeout, `target=window` indicates the inner compositor’s window at that coordinate, `root` the virtual monitor background, `other` another window. This is a subsequent observation, not automatic attribution of the cause to the GPU.
+
+Negative control on the private monitor: `PULSE_GRID=cells sh bench/run.sh env -u PULSE_GRID target/release/examples/pulse software` (no other modes active). The client fills the window uniformly while the probe expects a grid. The first color is correct, its neighbor is not. After the startup timeout the command must exit with 3, expected color 20c060, observed 203040, pixel 470,322, phase startup. No failed probe contributes to the medians.
+
+Separately, for headless Gamescope capture: sh bench/wayland.sh /path/new.png target/release/examples/pulse [software|gl|vulkan]. Check the PNG dimensions: the requested output size does not dictate the client window size. Use a 390×720 kiosk session for a narrow layout.
+
+For the composed scene run `PULSE_GRID=1 python3 bench/compare.py` after the same builds. Each client builds 20×20 rectangles of 49×36 logical pixels; each click swaps both colors. The probe measures two cells of the same color and an adjacent cell of the opposite color. Run with no other builds of your own active. An interrupted series does not contribute to the medians. Do not compare measurements directly with a physical monitor or different presentation settings.
+
+For all five paths use `PULSE_GRID=1 python3 bench/compare.py --all-backends`. It runs five rounds with a rotating starting point. Each client gets its own private compositor with the same configuration.
+
+## Editing, density and display cost
+
+With PULSE_TEXT=1, all three programs compose 36 lines at 13 px. Only row 17 and its background change. The probe also checks glyph coverage on a stable row and the changed row. PULSE_GRID=cells changes all 140×72 cells (7×10 px) of a dense grid without text. It checks every cell after warmup and after the last click. This is the cost of composition from public elements, not a comparison with a specialized canvas in each library.
+
+After the three release builds, run `PULSE_ACCELERATED=1 PULSE_SPREAD=1 python3 bench/compare.py --all-backends`. All clients use the same 36 rows from `examples/pulse/corpus.rs`. Only the backgrounds of the first and last rows change. The probe waits for both ends and checks the central background and the glyph footprint in the middle. Do not combine PULSE_SPREAD with PULSE_TEXT or PULSE_GRID. For Xen alone: `PULSE_ACCELERATED=1 PULSE_SPREAD=1 sh bench/run.sh target/release/examples/pulse` (add `gl` or `vulkan` for GPU). Measure stages separately with `PULSE_ACCELERATED=1 PULSE_SPREAD=1 python3 bench/stages.py` on a build with frame-metrics.
+
+For a substantial latency advantage we use a threshold of a 20% reduction in both p50 and p95 against each reference in the same scene and configuration. We report each scene and backend separately, including ties and losses. CPU, RSS, stage profiling and latency to the virtual monitor are distinct metrics.
+
+Add PULSE_ACCELERATED=1 to replace Xvfb with a private headless Weston + rootful Xwayland, and pixman with GL in the inner compositor. Do not assume the adapter is hardware: check it by profiling. Profiling commands use a different binary; rebuild without the option for the E2E comparison.
+
+    cargo build --release --example pulse --features frame-metrics
+    PULSE_ACCELERATED=1 PULSE_TEXT=1 python3 bench/stages.py
+    cargo build --release --example pulse
+    PULSE_ACCELERATED=1 PULSE_TEXT=1 python3 bench/compare.py --all-backends
+    PULSE_ACCELERATED=1 PULSE_GRID=1 python3 bench/compare.py --all-backends
+    PULSE_ACCELERATED=1 PULSE_GRID=cells python3 bench/compare.py --all-backends
+    cargo run --release --example text_frames
+
+## The same interactive scene on desktop and Android
+
+    cargo build -p xen-kit --release --example motion
+    MOTION_PROBE=1 sh bench/run.sh target/release/examples/motion software
+    MOTION_PROBE=1 sh bench/run.sh target/release/examples/motion gl
+    MOTION_PROBE=1 sh bench/run.sh target/release/examples/motion vulkan
+
+The probe tracks intermediate widths and animation endpoints, the wheel, Home and End, press -> drag -> release, selection after scrolling and idle CPU. Rows use the same primitives and clipping policy as labels and the two indicators. On Windows you can launch the same example with cargo run --release --example motion -- vulkan (or gl, software). For resizing test the Win32 window, not just the X11 frame of a compatibility layer.
+
+For gestures: after the same build, run `DRAG_PROBE=1 sh bench/run.sh target/release/examples/motion software`, and with `PULSE_ACCELERATED=1` for `gl` and `vulkan`. The probe drives a captured drag (start, move, clamping, pointer outside the target, end), cancellation by removing the target while the button is held and by keyboard focus loss, and a swipe in each direction; it asserts that none of them also produces a press or a scroll, then checks with a real click and a wheel event that those indicators work. It prints one result line per scenario and exits with a distinct code on the first mismatch.
+
+For bursts: after the same build, run `SCROLL_PROBE=1 PULSE_ACCELERATED=1 sh bench/run.sh target/release/examples/motion gl` and repeat for software and vulkan. From Home and End, the probe obtains the reference from 24 separately presented steps. It compares the row label and header selection after 44 commands (4 toward the limit, then +12, -8, +20 in the opposite direction), with and without a click in the same input batch. Time runs from sending the batch to the final pixel, not the latency of each impulse. CPU is the sum of client times over the 20 measured windows per variant, excluding the return to the end of the list.
+
+With the SDK, NDK, cargo-apk and Rust target installed: set ANDROID_HOME and ANDROID_NDK_HOME, then run sh bench/android/build.sh with x86_64-linux-android for the emulator or aarch64-linux-android for ARM64. The resulting APKs are separated by backend in bench/android/target/lab under the ABI. After installing the desired variant on a test emulator, python3 bench/android/lifecycle.py followed by the emulator serial checks touch, movement without activation, selection, Home, return, rotation and reactivation. The utility rejects physical phones, temporarily changes the emulator orientation and restores it. Do not install on a work device for this probe.
+
+At the end, the probe explicitly requests a new activity with NEW_TASK and CLEAR_TASK, without force-stop. It checks return from android_main for the previous activity, scene reinitialization, touch in the new activity and PID retention. Surface replacement on Home/return, unlike activity destruction, must preserve selection.
+
+On the Android 11 emulator (API 30), the probe uses `wm set-user-rotation`. For the two rapid presses it uses touch events from the emulator console in physical pixels: the `input` utility starts a Java process on each invocation and can take longer than the animation. Other taps and swipes continue to test `input`. From Android 12 it uses `wm user-rotation` and the `cmd input` service for rapid reversal. The position and continuity thresholds are the same. At the first valid image the probe fixes the color conversion for the entire run: RGB888, RGB565 by rounding or RGB565 by truncation and bit replication. It uses no per-channel tolerances. Vulkan requires the guest to expose an adapter, not just advertise the Vulkan feature.
+
+For visual review add --capture followed by a new directory. Captures are taken during the probe before the emulator returns to its original orientation. For reversal, the first capture is compressed in parallel with injection of the second touch. Do not add PNG conversion to the critical touch path. The format and distances between activations are the only data reported by the test adapter outside opt-in measurements.
+
+### Device probe
+
+Use a dedicated API 30+ emulator by default. From the repository root, with cargo-ndk, the Rust Android target, SDK platform 35, build-tools 35.0.0, JDK 11+, zip and Python 3 installed:
+
+    export ANDROID_HOME="$HOME/Android/Sdk"
+    export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+    sh bench/android/probe/build.sh x86_64 all
+    python3 bench/android/device.py --serial emulator-5584
+
+Replace the serial with the test emulator's serial. For an explicitly authorized ARM64 phone, put only its USB serial or fixed adb transport address in `target/tmp/phone.serial`, never its mDNS duplicate. Set `MODEL` to the authorized model (the exact `ro.product.model`), then run:
+
+    sh bench/android/probe/build.sh aarch64 all
+    python3 bench/android/device.py --physical --model "$MODEL" --serial @target/tmp/phone.serial
+
+For the plain NativeActivity lifecycle test, install cargo-apk and ImageMagick, build Motion Lab, then choose one backend per invocation:
+
+    export TMPDIR="$PWD/target/tmp" JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$PWD/target/tmp"
+    sh bench/android/build.sh aarch64-linux-android
+    python3 -B bench/android/lifecycle.py --physical --model "$MODEL" --serial @target/tmp/phone.serial --backend software
+
+For a managed emulator run, build `x86_64-linux-android` and use `--serial emulator-5584 --backend software` instead of the physical arguments. Positional emulator serials still use a preinstalled Motion Lab. The managed run checks the requested renderer, reversal timing and pixels, HOME, rotation and activity recreation. Its settings and verified frames are under `target/android-probe/<model-or-emulator>-api<level>/motion-lab/<backend>/<run>/`.
+
+Both drivers check device kind, ABI and the authorized model on hardware (also the transport for a USB serial). They can wake a sleeping screen but never unlock it, and stop on a blocking or unverifiable keyguard. Physical runs refuse existing test installations and check the test activity's `mCurrentFocus` before input and captures. The probe expands and collapses the shade without interacting with notifications. When global logging is suppressed, only the required per-tag properties (`RustStdoutStderr` and, for the probe, `XenProbe`) are temporarily enabled. Cleanup removes the phone APK, restores rotation, log tags and any IME change, then checks both packages are absent and compares the default and enabled keyboards and other settings against the originals. Keep the device connected and do not interact during a run.
+
+Use `--backend software`, `--backend gl` or `--backend vulkan` to select one variant. The probe defaults to all three; repeat the managed Motion Lab command once per backend. For a comparable matrix build every APK after the last source change and do not rebuild between runs. Both drivers print the evidence directory and record the installed APK's SHA-256 in `apk.sha256` next to `checks.txt` and `settings.txt`. The probe also writes scoped logcat, screenshots and dumpsys excerpts under `target/android-probe/<model-or-emulator>-api<level>/<backend>/<run>/`. Successful GPU launches can include an `adapter` record with the engine's debug-level adapter and driver description. `software_adapter` describes a GPU adapter, not the dedicated software renderer.
+
+An unavailable renderer fails L1 or Motion Lab startup without fallback, even if a different backend works. Expect a nonzero exit and the explicit renderer error; the probe reports the remaining checks as NOT-RUN. A missing window alone is not evidence that an adapter was unavailable.
+
+- L1 exact renderer and first pixels; L2 HOME/resume; L3 rotation and resize; L4 activity recreation.
+- F1 single focus loss; F2 single regain (HOME and shade); F3 blur, loss and drag-cancellation ordering.
+- K1 letter down/up; K2 named keys; K3 left/right modifiers and locks; K4 repeat; K5 consumed versus unhandled keys.
+- I1 Draft composition, commit, deletion and selection; I2 Direct bytes; I3 password flags and redaction; I4 field geometry, switching and blur; I5 keyboard versus routed Back; I6 stale connection.
+- G1 targeted tap; G2 swipe and fling settling; G3 captured drag; G4 second pointer.
+
+The probe checks the served field and input type, `mInputShown` and the activity's actual IME insets. On API 31+ it waits for IME animations to finish before proceeding. Keyboard Back must dismiss the active editor exactly once without reaching the activity; a later, routed Back must close it.
+
+Synthetic keys and gestures go through the Android dispatcher, never directly to XEN. On API 31+ the shell supplies modifier chords via `input keycombination`. Lock bits, precisely timed fling events and simultaneous contacts need a richer event stream: the probe uses in-app Instrumentation on older releases and runs its installed fixture via `app_process` as adb shell on API 34+. The latter uses a non-SDK input service method bound to the probe UID; it does not install a helper APK, change permissions or fall back to untargeted injection.

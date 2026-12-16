@@ -1,0 +1,83 @@
+{
+ "unreleased": {
+  "Added": [
+   "`Event`, `Drag` and `DragPhase` in `xen-scene`, re-exported by `xen`.",
+   "`Render::event(target, event) -> bool`: the single entry point both hosts call for targeted input.",
+   "`Element::on_press`; `on_click` remains an alias until 0.2.",
+   "`Scene::target_with_bounds`, `Scene::has_target`, `Scene::has_scroll_target`.",
+   "`Drag::bounds`: the target's visible rectangle captured on press.",
+   "`Scene::inert(bounds, paint)`: paint content, discard the interactions it registered and shield pointer targets and wheel regions beneath (D-0012).",
+   "`Scene::modal(paint)`: discard every target, wheel region, key binding and tab stop registered earlier in the frame, then paint (D-0012).",
+   "Package `xen-kit`: `Theme`, `Button`, `Switch`, `Slider`, `Tabs`, `TextField`, `List`, `Dialog`, built only on the public API (D-0012).",
+   "`Typeface::label`, `Typeface::measure`, `Label::measure_in`: labels with an application face and measurement that includes the frame's fallback faces (D-0011).",
+   "Cargo feature `bundled-font` (default). Without it the engine embeds no font and frame text uses the registered fallback faces (D-0011).",
+   "Android: `focus_changed(true)` on regained focus; hardware keys reach `key`, `key_up`, `modifiers_changed` and an editor without an input bridge. Run on a phone and an emulator.",
+   "`kit/examples/gallery` with `--demo`, and the real-input `KIT_PROBE`; `APP_ONLY=1` in `bench/run.sh`.",
+   "`xen::Headless` and `xen::Pointer`: the host state machine without a window, with a virtual clock, software pixels and lookup by role and name, for application and component tests (D-0014). Not available when compiling for Android.",
+   "Described regions: `Scene::describe`, `Scene::described`, `Scene::name`, `Description`, `Described`, `Role`, `Value` in `xen-scene`. A region's name defaults to the text painted inside it (D-0015).",
+   "`xen-kit`: every control describes its role, name and value; `.named(..)` on `Button`, `Switch`, `Slider`, `TextField`, `List`, `Dialog`.",
+   "`xen-kit`: `Button::bare()` keeps the target, feedback, focus ring, description and disabled shielding and paints no surface (D-0016).",
+   "`xen-kit`: `ListRow`; theme tokens `background`, `border`, `selected`, `on_selected`, `selection` (D-0016).",
+   "Rustdoc for every public item in all five crates; `#![warn(missing_docs)]` everywhere. The README is the crate documentation of `xen-ui` and its example is compiled as a doctest.",
+   "Manifests declare `license = \"Apache-2.0\"`, `rust-version = \"1.92\"`, descriptions and categories.",
+   "`Primitive::Goo` and `Scene::goo(color, soft, halo, shapes)`: rounded shapes merged into one body in one ink (Gaussian of the union coverage cut at a threshold), with an optional glow; rasterized once per frame into a coverage mask shared by software, OpenGL and Vulkan, free while unchanged (D-0018).",
+   "`xen-kit`: `Drip` (slime marker), `Segments` (labelled choice with the marker) and `PullSwitch` with `PullState` (two-way switch that swallows the free word), ported from the Peersus selector.",
+   "Element::padded, clipped, aspect_ratio, background and overlay, plus Rect::fit_aspect (D-0020)."
+  ],
+  "Changed": [
+   "BREAKING (D-0010): Render::event now defaults to false without forwarding. Replace Render::{activate, scroll, swipe, begin_drag, drag, cancel_drag, edited} with event(target, Event); editor returns Option<(Self::Action, &mut Editor)>. Event::Input(Input) replaces Edit: Changed becomes Type; Submit, Cancel, Next, Previous, Complete, Blur and Dismiss keep their names. Render::keystroke and key_released become key(&Keystroke) and key_up(&Keystroke); modifiers_changed takes Modifiers. Removed winit KeyEvent, LogicalKey, ModifiersState and NamedKey re-exports. xen-scene adds Keystroke (key, text, modifiers, repeat; new, text, modifiers, repeat builders), KeyValue::{Named, Character, Dead, Unidentified}, XEN NamedKey, xen_named_keys! and Modifiers (SHIFT, CONTROL, ALT, META; shift, control, alt, meta, is_empty). Render hooks and Ime are available everywhere, including native_ime; Ime is uninhabited off Android. InputKind::{TerminalDraft, TerminalDirect} become Draft and Direct. Added InputKind::painted, Placement::{caret, contains, nearest}, Editor::{place_with, placement, take_placement, set_caret, drain, release_pointer} and desktop Editor::key. Removed xen::terminal; add package xen-terminal (extensions/terminal) for xen_terminal::{TerminalInput, Grid, Key, Modes, Colors}.",
+   "A declined event no longer starts a frame by itself; activations used to redraw unconditionally.",
+   "A pointer sequence that delivered a scroll no longer produces a swipe or a press on release.",
+   "BREAKING: `Button` and `ButtonStyle` left `xen-scene`. `xen_kit::Button::new(id, child, &theme)` replaces them; `ButtonStyle` no longer exists (D-0012).",
+   "BREAKING: `Element::on_click` is removed; use `on_press` (D-0013).",
+   "`Typeface::width` returns the widest line, each line shaped separately, equal to what is painted (D-0011).",
+   "`Label` alignment and shrinking and `Editor` caret positions use fallback-face advances for glyphs the primary face lacks (D-0011).",
+   "Shielded areas (disabled controls, `inert`) also block wheel regions beneath them (D-0012).",
+   "Window focus gain and loss are each reported once per transition on every platform.",
+   "`examples/pulse` owns the benchmark corpus; `bench/` includes it from there.",
+   "`xen-kit` (breaking): the `List` row painter receives one `ListRow { index, bounds, selected, action }` instead of `(index, bounds)`.",
+   "`xen-kit` (breaking in behaviour): `List` rows are passive unless `on_select` is given; `List::new(..).row(..)` is now valid without `on_select` and registers no per-row target or fill.",
+   "`xen-kit`: `Tabs::on_select` and `List::on_select` take `FnMut(usize) -> A`, called exactly once per visible item in ascending order while painting.",
+   "`xen-kit` (breaking for exhaustive `Theme` literals): selected tabs and rows read `selected`/`on_selected`, text selection reads `selection`, dialog and field outlines read `border`. Built-in themes keep their appearance. Derive themes with `..Theme::dark()`; adding tokens is not considered a breaking change.",
+   "`xen-android-ime`: host-only operations (`Ime::finish`, `route_back`, `take_back`, `take`, `show`, `hide`, `Change`, `Geometry`, the JNI entry points) and `xen_scene::xen_named_keys!` are hidden from documentation and outside the stability promise.",
+   "Packaging: xen-ui publishes only sources, examples, tests, android/java, README, LICENSE-APACHE and NOTICE; xen-scene, xen-kit, xen-terminal and xen-android-ime each ship a README, LICENSE-APACHE and NOTICE. No API change.",
+   "Breaking (D-0017): `Render::native_ime(&self) -> bool` replaces `native_ime(Redraw) -> Option<Ime>`; the host builds the Android text bridge itself and `xen::Ime` is no longer public. `xen_android_ime::Ime::new` takes `&AndroidApp` and returns a `Result`; a requested bridge that cannot be built is an error from `run`.",
+   "Breaking (D-0018): `Slime` and `SlimeState` are removed from `xen-scene`; `Motion::Slime` is `Motion::Squeeze` and `Motion::Swallow` is `Motion::Stretch`. The motion lab moved to `xen-kit` (`cargo run -p xen-kit --example motion`).",
+   "Desktop gallery, motion and pulse examples select Vulkan, OpenGL ES then software automatically unless the caller provides an exact backend. Benchmarks explicitly select and verify the requested renderer."
+  ],
+  "Fixed": [
+   "Scroll target, momentum and drag capture are dropped when their target is absent from the newly composed scene; a captured drag receives exactly one cancellation.",
+   "Resize, surface detach, suspension and focus loss cancel the gesture completely on desktop and Android, including drag capture and editor selection dragging.",
+   "A change in the fallback font list invalidates cached text runs instead of leaving glyphs chosen from the old list.",
+   "The measured width of multiline `Typeface` text no longer differs from the painted width.",
+   "A label containing a glyph drawn from a fallback face is no longer centered or end-aligned with the wrong width.",
+   "Android: moving focus from one editor to another no longer closes the keyboard (the host defers hiding while a press is unresolved, and the Java field is replaced only after the new one has focus).",
+   "Android 12 and later: a cancelled keyboard animation is no longer reported as a dismissal.",
+   "Android: a password field also asks the keyboard for no suggestions.",
+   "`Drip`, `Segments` and `PullSwitch` no longer request frames while entirely outside the clip; a slime that is scrolled away mid-motion catches up from the clock when it returns.",
+   "PullSwitch ignores repeated input until the free word lands. Route its events through PullState::handle instead of Switch::toggled. Inward drags activate outside parent scroll regions."
+  ],
+  "Development": [
+   "`sh tools/gate.sh [--demo] [--probes]` is the delivery gate; tests run with cargo-nextest in both font configurations.",
+   "`tools/gate.sh` also runs doctests and a strict documentation build, and keeps compiler scratch files in `target/tmp`.",
+   "tools/gate.sh first checks that every crate's LICENSE-APACHE and NOTICE are identical to the root files; docs/development.md documents the packaging rehearsal, a private temporary directory for the probes and a scheduling scope for comparisons on a busy machine.",
+   "`bench/android/probe` (an application built only on the public API, with its own test keyboard) and `bench/android/device.py` run 22 lifecycle, focus, key, text and gesture checks per backend on an emulator or, with `--physical --model`, on a phone, restoring every setting they touch.",
+   "`bench/android/lifecycle.py` asserts an interrupted transition from the application's own state and runs on a phone as well.",
+   "`cargo run -p xen-kit --release --example slime_strips` renders window-free contact sheets of the slime components under `target/slime/`; `cargo run --release --example measure_goo` measures goo preparation and software raster as their own stage; the gallery has nine pieces."
+  ],
+  "Documentation": [
+   "Documented the engine contract in semantics.md, architecture.md, decisions D-0001 … D-0009 and the roadmap.",
+   "architecture.md and semantics.md rechecked claim by claim against the code.",
+   "Decisions D-0011 (text), D-0012 (shields, kit, theme), D-0013 (event vocabulary).",
+   "Root `README.md` with the model, crates, measured numbers and stated limits. Decisions D-0014 (headless host), D-0015 (described regions; platform accessibility declared a limit of 0.2), D-0016 (kit surface after review against a consumer).",
+   "xen-terminal is described as what it is: a terminal input component placed on a character grid, without a VT parser or transport (manifest description and README).",
+   "Android packaging requirements for the text bridge (architecture.md, user migration note 0002); README limits state what was run on a phone and on an emulator.",
+   "D-0017 (text bridge requested, not constructed) and D-0018 (goo primitive, slime components) with their NOTICE entry.",
+   "D-0019: XEN is in development at version 0.1.0; the version does not change in this stage, a development release is a `v0.1.0-dev.N` tag, there is no registry upload and no alias period. \"0.2\" in earlier entries means the first development release.",
+   "Public checkout: illustrated quick start, contribution and security guides, and separate project and upstream attributions in NOTICE.",
+   "Interactive Studio with ten standalone Rust examples, a component event guide, native motion frames and a Cargo-derived architecture map.",
+   "Solar-only illustration with independent motion; Studio is served directly at /try."
+  ]
+ },
+ "releases": []
+}
