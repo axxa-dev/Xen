@@ -8,7 +8,7 @@ use winit::event::PointerKind;
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
-    event::{ElementState, KeyEvent, WindowEvent},
+    event::{ButtonSource, ElementState, KeyEvent, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::ModifiersState,
     window::{Window, WindowAttributes, WindowId},
@@ -694,6 +694,18 @@ impl<T: Render> Host<T> {
         }
     }
 
+    /// A secondary press at `point` (scene units) goes to the target under it, unless a gesture holds the pointer.
+    /// Returns whether the application took it.
+    fn secondary(&mut self, point: (f32, f32)) -> bool {
+        if self.captured.is_some() || self.pointer_owner().is_some() {
+            return false;
+        }
+        let Some(target) = self.scene.target(point.0, point.1) else {
+            return false;
+        };
+        self.app.event(target, Event::Secondary { point })
+    }
+
     fn dispatch(&mut self, event: Interaction<T::Action>) -> Result<(), String> {
         self.dispatch_at(event, self.now().saturating_duration_since(self.origin))
     }
@@ -975,6 +987,17 @@ impl<T: Render> ApplicationHandler for Host<T> {
                     return;
                 };
                 self.dispatch(Interaction::Command(cmd))
+            }
+            WindowEvent::PointerButton {
+                position,
+                state: ElementState::Pressed,
+                button: ButtonSource::Mouse(MouseButton::Right),
+                ..
+            } => {
+                if !self.secondary((position.x as f32 / scale, position.y as f32 / scale)) {
+                    return;
+                }
+                self.draw()
             }
             WindowEvent::PointerButton {
                 position,

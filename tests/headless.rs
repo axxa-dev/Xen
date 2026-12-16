@@ -475,3 +475,18 @@ fn application_editor_and_navigation_share_one_key_path() {
     );
     assert_eq!(h.app().releases, 4);
 }
+
+#[test]
+fn a_secondary_press_reaches_the_target_under_it_and_nothing_else() {
+    let mut h = fixture();
+    // The probe declines a secondary press: the button is told, and it is not activated.
+    assert!(!h.secondary_click(10., 10.));
+    assert_eq!(
+        h.app().events,
+        [Seen::Event(BUTTON, Event::Secondary { point: (10., 10.) })]
+    );
+    h.app_mut().events.clear();
+    // Below the button there is no pointer target, only the scroll region: nobody hears it.
+    assert!(!h.secondary_click(10., 80.));
+    assert!(h.app().events.is_empty());
+}

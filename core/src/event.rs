@@ -17,6 +17,12 @@ pub enum Event {
     Drag(Drag),
     /// Text input addressed to the active editor's identity.
     Input(Input),
+    /// A secondary press (the right mouse button) on the target, at `point` in scene units: the gesture that opens a
+    /// context menu. It never activates, focuses or captures; a target that has no menu declines it.
+    Secondary {
+        /// Where the press landed, in logical scene pixels.
+        point: (f32, f32),
+    },
 }
 
 /// A state change or an intent for the application, not an editor command.

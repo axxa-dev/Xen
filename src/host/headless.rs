@@ -222,6 +222,16 @@ impl<T: Render> Headless<T> {
         self.release(Pointer::Mouse, x, y);
     }
 
+    /// Send a secondary (right) mouse press at a logical scene position: the gesture that opens a context menu.
+    /// Returns whether the target took it.
+    pub fn secondary_click(&mut self, x: f32, y: f32) -> bool {
+        let taken = self.host.secondary((x, y));
+        if taken {
+            self.host.request_redraw();
+        }
+        taken
+    }
+
     /// Find the topmost unblocked description with exactly this role and name.
     pub fn find(&self, role: Role, name: &str) -> Option<Described<T::Action>> {
         let scene = self.scene();
