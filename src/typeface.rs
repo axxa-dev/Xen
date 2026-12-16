@@ -50,6 +50,10 @@ impl Typeface {
     /// Every weight of one face shares its bytes; their glyphs stay apart in the cache.
     pub fn weight(mut self, weight: u16) -> Self {
         self.weight = weight.min(1000);
+        // A face may space its lines differently at each weight: text is measured with the step it is drawn with.
+        if let Some(face) = shaper(self.data.bytes(), self.weight) {
+            self.line_step = line_step(&face);
+        }
         self
     }
     /// Logical advance of the widest independently shaped line.
