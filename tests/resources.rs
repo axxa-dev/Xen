@@ -115,3 +115,29 @@ fn a_live_surface_is_read_in_place_and_refuses_pixels_it_cannot_show() {
     raster.software(&mut px, 4, 1);
     assert_eq!(px, [0x010000, 0x020000, 0x030000, 0x030000]);
 }
+#[test]
+fn a_veil_lets_what_is_under_it_show_through_and_an_opaque_one_does_not() {
+    let mut scene = Scene::<()>::default();
+    let view = Rect::new(0., 0., 3., 1.);
+    scene.reset(view);
+    scene.quad(view, 0., 0xffffff);
+    scene.veil(Rect::new(0., 0., 1., 1.), 0., 0, 0.5);
+    scene.veil(Rect::new(1., 0., 1., 1.), 0., 0xff0000, 1.);
+    // Nothing is drawn of a veil that covers nothing.
+    scene.veil(Rect::new(2., 0., 1., 1.), 0., 0, 0.);
+    assert_eq!(scene.primitives.len(), 3);
+    let mut raster = Raster::new();
+    raster.prepare(&scene, 1.);
+    let mut px = [0; 3];
+    raster.software(&mut px, 3, 1);
+    assert_eq!(px, [0x7f7f7f, 0xff0000, 0xffffff]);
+    // A rounded veil is only as strong at its edge as it covers the pixel there.
+    scene.reset(Rect::new(0., 0., 8., 8.));
+    scene.quad(Rect::new(0., 0., 8., 8.), 0., 0xffffff);
+    scene.veil(Rect::new(0., 0., 8., 8.), 4., 0, 0.5);
+    raster.prepare(&scene, 1.);
+    let mut px = [0; 64];
+    raster.software(&mut px, 8, 8);
+    assert_eq!(px[4 * 8 + 4], 0x7f7f7f);
+    assert_eq!(px[0], 0xffffff);
+}

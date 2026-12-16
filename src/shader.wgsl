@@ -9,6 +9,8 @@ struct Fragment {
     @location(1) @interpolate(flat) color: vec3f,
     @location(2) @interpolate(flat) radius: f32,
     @location(3) @interpolate(flat) mask: vec2u,
+    // One for an opaque instance; less lets what is under it show through.
+    @location(4) @interpolate(flat) opacity: f32,
 };
 
 @vertex
@@ -29,7 +31,7 @@ fn vs(
                        color / 12.92, color <= vec3f(0.04045));
     }
     let clip = pixel * viewport.xy + vec2f(-1.0, 1.0);
-    return Fragment(vec4f(clip, 0.0, 1.0), rect, color, radius, mask);
+    return Fragment(vec4f(clip, 0.0, 1.0), rect, color, radius, mask, 1.0 - f32(rgb >> 24u) / 255.0);
 }
 
 @fragment
@@ -72,5 +74,5 @@ fn fs(input: Fragment) -> @location(0) vec4f {
         let delta = max(input.rect.xy + r - p, p - (input.rect.zw - r));
         alpha = clamp(input.radius + 0.5 - length(max(delta, vec2f(0.0))), 0.0, 1.0);
     }
-    return vec4f(input.color, alpha);
+    return vec4f(input.color, alpha * input.opacity);
 }

@@ -142,6 +142,7 @@ fn describing_does_not_change_primitives_or_event_routes() {
                 radius,
                 color,
                 clip,
+                ..
             },
             Primitive::Text {
                 x,

@@ -266,7 +266,7 @@ impl Raster {
             && self
                 .instances
                 .iter()
-                .all(|i| i.radius == 0. && i.mask[1] == 0)
+                .all(|i| i.radius == 0. && i.mask[1] == 0 && i.color >> 24 == 0)
     }
 
     // Each device owns its last uploaded frame. A skipped frame, new buffer
@@ -317,6 +317,19 @@ impl Raster {
     }
 
     fn push(&mut self, rect: [f32; 4], clip: [f32; 4], color: u32, radius: f32, mask: [u32; 2]) {
+        self.push_veiled(rect, clip, color & 0x00ff_ffff, radius, mask);
+    }
+
+    // The byte above the colour is how much of what is under the instance stays
+    // visible, so zero is an opaque instance and an empty slot stays all zero.
+    fn push_veiled(
+        &mut self,
+        rect: [f32; 4],
+        clip: [f32; 4],
+        color: u32,
+        radius: f32,
+        mask: [u32; 2],
+    ) {
         let bounds = [
             rect[0].max(clip[0]).max(0.0),
             rect[1].max(clip[1]).max(0.0),
@@ -327,7 +340,7 @@ impl Raster {
             self.emit(Instance {
                 bounds,
                 rect,
-                color: color & 0x00ff_ffff,
+                color,
                 radius,
                 mask,
             });
@@ -460,18 +473,22 @@ impl Raster {
                     rect,
                     radius,
                     color,
+                    opacity,
                     clip,
                 } => {
                     let rect = edges(rect, scale);
                     let max_radius = (rect[2] - rect[0]).min(rect[3] - rect[1]) * 0.5;
                     let radius = (radius * scale).min(max_radius);
-                    self.push(
-                        rect,
-                        edges(clip, scale),
-                        color,
-                        if radius > 0.5 { radius } else { 0.0 },
-                        [0; 2],
-                    );
+                    let shown = (opacity.clamp(0., 1.) * 255.).round() as u32;
+                    if shown > 0 {
+                        self.push_veiled(
+                            rect,
+                            edges(clip, scale),
+                            (color & 0x00ff_ffff) | ((255 - shown) << 24),
+                            if radius > 0.5 { radius } else { 0.0 },
+                            [0; 2],
+                        );
+                    }
                 }
                 Primitive::Text {
                     x,
@@ -695,6 +712,7 @@ impl Raster {
             let [l, t, r, b] = item.bounds;
             item.mask[1] == 0
                 && item.radius == 0.0
+                && item.color >> 24 == 0
                 && l == 0.0
                 && t == 0.0
                 && r >= width as f32
@@ -763,20 +781,30 @@ impl Instance {
         let [x0, y0, x1, y1] = self.rect;
         let y = y as f32 + 0.5;
         let dy = (y0 + r - y).max(y - (y1 - r));
+        let color = self.color & 0x00ff_ffff;
+        // What a veiled instance lets through is taken off every pixel it covers.
+        let shown = (255 - (self.color >> 24)) as f32;
+        let fill = |span: &mut [u32]| {
+            if shown == 255. {
+                span.fill(color);
+            } else {
+                span.iter_mut()
+                    .for_each(|dst| blend(dst, color, shown as u8));
+            }
+        };
         if r == 0.0 || dy <= 0.0 {
-            row.fill(self.color);
-            return;
+            return fill(row);
         }
         // Only the two corner spans need coverage calculations.
         let right = left + row.len();
         let begin = ((x0 + r) as usize).clamp(left, right) - left;
         let end = ((x1 - r).ceil() as usize).clamp(left + begin, right) - left;
-        row[begin..end].fill(self.color);
+        fill(&mut row[begin..end]);
         for i in (0..begin).chain(end..row.len()) {
             let x = (left + i) as f32 + 0.5;
             let dx = (x0 + r - x).max(x - (x1 - r)).max(0.0);
-            let coverage = r + 0.5 - (dx * dx + dy * dy).sqrt();
-            blend(&mut row[i], self.color, (coverage * 255.0).round() as u8);
+            let coverage = (r + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0., 1.);
+            blend(&mut row[i], color, (coverage * shown).round() as u8);
         }
     }
 }

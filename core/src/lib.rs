@@ -95,8 +95,10 @@ pub enum Primitive {
         rect: Rect,
         /// Corner radius in logical pixels; zero gives square corners.
         radius: f32,
-        /// Opaque fill in `0xRRGGBB` format.
+        /// Fill in `0xRRGGBB` format.
         color: u32,
+        /// How much of what is under the fill it covers, from zero to one; one is opaque.
+        opacity: f32,
         /// Limit drawing to this scene rectangle without moving the corners.
         clip: Rect,
     },
@@ -389,13 +391,20 @@ impl<A: Copy> Scene<A> {
     /// Fill the visible part of `rect` with opaque `0xRRGGBB`. Clamp the logical
     /// corner radius between zero and half the shorter side.
     pub fn quad(&mut self, rect: Rect, radius: f32, color: u32) {
+        self.veil(rect, radius, color, 1.);
+    }
+
+    /// Like [`Self::quad`], letting what is under it show through: `opacity` runs from zero,
+    /// which draws nothing, to one, which is the opaque fill.
+    pub fn veil(&mut self, rect: Rect, radius: f32, color: u32, opacity: f32) {
         let clip = self.clip;
         let visible = clip.intersect(rect);
-        if visible.w > 0. && visible.h > 0. {
+        if visible.w > 0. && visible.h > 0. && opacity > 0. {
             self.primitives.push(Primitive::Quad {
                 rect,
                 radius: radius.max(0.).min(rect.w.min(rect.h) * 0.5),
                 color,
+                opacity: opacity.min(1.),
                 clip,
             })
         }

@@ -129,6 +129,7 @@ fn picture(s: &Scene<Action>) -> Vec<Draw> {
                 radius,
                 color,
                 clip,
+                ..
             } => Draw::Quad(rect, radius, color, clip),
             Primitive::Text {
                 x,

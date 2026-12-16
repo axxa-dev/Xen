@@ -184,6 +184,11 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 
 `Render::focus_changed` reports window keyboard focus, not Tab selection. Both hosts report the first observed state and each subsequent transition once. Loss follows editor blur and precedes drag cancellation. Android focus — verified on one phone and an API 30 emulator: GainedFocus reports gain; LostFocus, Pause and Stop report loss without duplicate notifications.
 
+## Veils
+
+- `Scene::veil(rect, radius, color, opacity)` is a quad that lets what is under it show through: a scrim over a page, a pressed or disabled look, a shadow. `opacity` runs from zero (nothing is drawn, and no primitive is kept) to one (the same as `Scene::quad`). Rounded corners are softened by the same opacity.
+- A frame made only of opaque, square quads is still drawn by the opaque pipeline; one veil in it uses the blending one for that frame.
+
 ## Live surfaces
 
 - A `Surface` shows pixels made elsewhere that change while it is on screen: the finished frame of another process, a video, a remote screen. `Surface::new(width, height, pixels)` takes packed premultiplied-alpha RGBA, top row first, from any owner that lends bytes (`AsRef<[u8]> + Send + Sync`, so a shared-memory mapping is shown without a copy); `replace` shows other pixels, of any size, under the same identity. Pixels the surface cannot show (no area, fewer than four bytes per pixel) are refused and it keeps what it had.
