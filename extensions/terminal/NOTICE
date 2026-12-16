@@ -64,3 +64,9 @@ Makepad (makepad/makepad), 15cf31c3a0f67f762acf7c382b8322554b6415d3, MIT: design
 Freya (marc2332/freya), main as read on 2026-12-15, MIT: design reference only for the on_<event> naming convention and for letting an element own its hit area. No upstream code or assets included. Xen has no retained element tree, keyed diff or event bubbling.
 Slint (slint-ui/slint), 53dee762, GPL-3.0-only OR Slint royalty-free OR commercial: design reference only for property direction (inputs versus emitted events), single-handler callbacks, declared states and viewport-driven models, described in docs/decisions/0006-no-own-language.md. No upstream code, assets or generated output included; Xen has no language, compiler or property graph.
 Rust/UI (rust-ui.com/docs/components, consulted 2026-12-16): design reference only for slots and aspect-constrained elements. No upstream code or assets included.
+
+
+Test material
+-------------
+
+Quicksand (The Quicksand Project Authors, https://github.com/andrew-paglinawan/QuicksandFamily), SIL Open Font License 1.1: tests/assets/Quicksand[wght].ttf, the published variable font file unchanged, read only by the weight-axis tests; its licence is tests/assets/Quicksand-OFL.txt. It is not part of the engine or of any built program.

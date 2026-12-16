@@ -105,6 +105,9 @@ pub enum Primitive {
         typeface: Option<Resource>,
         /// Enable standard ligatures and contextual alternates on the shaped path.
         ligatures: bool,
+        /// Position on the named face's weight axis (`wght`), or zero for the face's own default.
+        /// A face without that axis is drawn as it is.
+        weight: u16,
         /// UTF-8 byte range in [`Scene::text`], valid only for this frame.
         range: std::ops::Range<usize>,
         /// Opaque text color in `0xRRGGBB` format.
@@ -439,6 +442,7 @@ impl<A: Copy> Scene<A> {
             bold,
             typeface: None,
             ligatures: true,
+            weight: 0,
             color,
             range: start..self.text.len(),
             clip: self.clip,

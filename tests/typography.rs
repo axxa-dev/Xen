@@ -162,3 +162,53 @@ fn multiline_metrics_and_overflow_match_the_font_and_clip() {
     assert!(pixels.contains(&0xffffff));
     assert!(pixels.iter().enumerate().all(|(i,c)|*c==0 ||((12..44).contains(&(i%85))&&(10..46).contains(&(i/85)))));
 }
+
+/// A variable face: Quicksand, every weight from 300 to 700 on one axis (SIL OFL 1.1, `tests/assets/Quicksand-OFL.txt`).
+const VARIABLE: &[u8] = include_bytes!("assets/Quicksand[wght].ttf");
+
+/// How much of the view a white run of `face` covers once drawn, and the weight its primitive carries.
+fn drawn(face: &Typeface, text: &str) -> (u64, u16) {
+    let view = Rect::new(0., 0., 320., 48.);
+    let mut scene = Scene::<()>::default();
+    scene.reset(view);
+    face.label(text, 32., 0xffffff).paint(&mut scene, view);
+    let [Primitive::Text { weight, .. }] = scene.primitives.as_slice() else {
+        panic!("expected one shaped run");
+    };
+    let mut raster = Raster::new();
+    raster.prepare(&scene, 1.);
+    let mut pixels = vec![0; 320 * 48];
+    raster.software(&mut pixels, 320, 48);
+    (
+        pixels.iter().map(|pixel| u64::from(pixel & 0xff)).sum(),
+        *weight,
+    )
+}
+
+#[test]
+fn a_weight_moves_a_variable_face_along_its_axis_and_leaves_a_static_face_alone() {
+    let face = Typeface::new(VARIABLE).unwrap();
+    let (light, bold) = (face.clone().weight(300), face.clone().weight(700));
+    let text = "mmmmmmmm";
+    // Measured: heavier letters are wider.
+    assert!(bold.width(text, 32.) > light.width(text, 32.) + 1.);
+    assert_eq!(
+        face.clone().weight(700).weight(0).width(text, 32.),
+        face.width(text, 32.)
+    );
+    // Drawn: the weight travels with the run, and one cache keeps the two weights of the same bytes apart.
+    let (light_ink, light_weight) = drawn(&light, text);
+    let (bold_ink, bold_weight) = drawn(&bold, text);
+    assert_eq!((light_weight, bold_weight), (300, 700));
+    assert!(light_ink > 0 && bold_ink * 10 > light_ink * 13);
+    // A face with one weight has no axis to move along.
+    let fixed = Typeface::new(ttf_noto_sans::REGULAR).unwrap();
+    assert_eq!(
+        fixed.clone().weight(700).width(text, 32.),
+        fixed.width(text, 32.)
+    );
+    assert_eq!(
+        drawn(&fixed.clone().weight(700), text).0,
+        drawn(&fixed, text).0
+    );
+}

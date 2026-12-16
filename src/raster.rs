@@ -2,7 +2,7 @@ use crate::damage::{Damage, Regions};
 use crate::label::Simple;
 use crate::typeface::{self, Fallbacks, Outline};
 use crate::{Primitive, Rect, Scene};
-use ab_glyph::{Font as _, FontRef, GlyphId};
+use ab_glyph::{Font as _, FontRef, GlyphId, VariableFont as _};
 use bytemuck::{Pod, Zeroable};
 #[cfg(feature = "bundled-font")]
 use fontdue::Font;
@@ -38,7 +38,8 @@ struct Glyph {
 
 #[derive(Default)]
 pub(crate) struct Atlas {
-    glyphs: HashMap<(usize, u16, u32), Glyph>,
+    /// By face, weight on its axis (zero: the face's default), glyph and size.
+    glyphs: HashMap<(usize, u16, u16, u32), Glyph>,
     images: HashMap<usize, u32>,
     pixels: Vec<u8>,
     cursor: AtlasCursor,
@@ -65,7 +66,7 @@ fn append(pixels: &mut Vec<u8>, cursor: &mut AtlasCursor, data: &[u8]) -> u32 {
 impl Atlas {
     #[cfg(feature = "bundled-font")]
     fn glyph(&mut self, font: &Font, id: usize, index: u16, px: f32) -> Glyph {
-        let key = (id, index, px.to_bits());
+        let key = (id, 0, index, px.to_bits());
         *self.glyphs.entry(key).or_insert_with(|| {
             let (metrics, mask) = font.rasterize_indexed(index, px);
             Glyph {
@@ -81,8 +82,13 @@ impl Atlas {
     fn outline(&mut self, face: &Outline<'_>, index: u16, px: f32) -> Glyph {
         let font = face.raster();
         let factor = px / face.face.units_per_em() as f32;
-        let mut glyph =
-            self.shaped_glyph(font, face.data.id(), index, font.height_unscaled() * factor);
+        let mut glyph = self.shaped_glyph(
+            font,
+            face.data.id(),
+            0,
+            index,
+            font.height_unscaled() * factor,
+        );
         glyph.advance = face.advance(index, px);
         glyph
     }
@@ -95,10 +101,17 @@ impl Atlas {
 
     // User fonts may contain tens of thousands of complex icons. Borrow their
     // bytes and rasterize only glyphs that actually make it to the atlas.
-    fn shaped_glyph(&mut self, font: &FontRef<'_>, id: usize, index: u16, size: f32) -> Glyph {
+    fn shaped_glyph(
+        &mut self,
+        font: &FontRef<'_>,
+        id: usize,
+        weight: u16,
+        index: u16,
+        size: f32,
+    ) -> Glyph {
         *self
             .glyphs
-            .entry((id, index, size.to_bits()))
+            .entry((id, weight, index, size.to_bits()))
             .or_insert_with(|| {
                 let empty = Glyph {
                     offset: 0,
@@ -191,6 +204,7 @@ struct TextKey {
     bold: bool,
     face: usize,
     ligatures: bool,
+    weight: u16,
     color: u32,
     clip: [f32; 4],
 }
@@ -413,6 +427,7 @@ impl Raster {
                     bold,
                     ref typeface,
                     ligatures,
+                    weight,
                     ref range,
                     color,
                     clip,
@@ -428,6 +443,7 @@ impl Raster {
                     let key = TextKey {
                         face: typeface.as_ref().map_or(bold as usize, |f| f.id()),
                         ligatures,
+                        weight,
                         x: x * scale,
                         y: y * scale,
                         px,
@@ -449,13 +465,17 @@ impl Raster {
                     self.stats.labels_built += 1;
                     let start = self.used;
                     if let Some(face) = typeface {
-                        let (Ok(font), Some(shaper)) = (
+                        let (Ok(mut font), Some(shaper)) = (
                             FontRef::try_from_slice(face.bytes()),
-                            rustybuzz::Face::from_slice(face.bytes(), 0),
+                            typeface::shaper(face.bytes(), weight),
                         ) else {
                             label -= 1;
                             continue;
                         };
+                        if weight != 0 {
+                            // False for a face without the axis: it is drawn as it is.
+                            font.set_variation(typeface::WEIGHT_AXIS, f32::from(weight));
+                        }
                         let factor = px / font.units_per_em().unwrap_or(1000.);
                         let size = font.height_unscaled() * factor;
                         let step = typeface::line_step(&shaper) * px;
@@ -474,6 +494,7 @@ impl Raster {
                                             let mut glyph = self.atlas.shaped_glyph(
                                                 &font,
                                                 face.id(),
+                                                weight,
                                                 index,
                                                 size,
                                             );

@@ -84,7 +84,7 @@ fn redraw_does_not_keep_a_closed_loop_alive() {
 }
 
 /// A one-shot request returned by [`Render::take_window_command`].
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowCommand {
     /// Ask the desktop window manager to minimize the window.
     Minimize,

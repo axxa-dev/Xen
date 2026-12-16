@@ -186,7 +186,7 @@ impl<'a> Label<'a> {
         let mut pen = 0.;
         if let Some(face) = self.face {
             let font = fonts.face.get_or_init(|| {
-                rustybuzz::Face::from_slice(face.data.bytes(), 0).expect("validated OpenType face")
+                typeface::shaper(face.data.bytes(), face.weight).expect("validated OpenType face")
             });
             typeface::shape(
                 font,
@@ -272,6 +272,7 @@ impl<'a> Label<'a> {
             bold: self.bold,
             typeface: self.face.map(|face| face.data.clone()),
             ligatures: self.face.is_none_or(|face| face.ligatures),
+            weight: self.face.map_or(0, |face| face.weight),
             range: start..buffer.len(),
             color: self.color,
             clip,

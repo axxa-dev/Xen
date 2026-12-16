@@ -34,7 +34,7 @@ wgpu={version="31.0.1",default-features=false,features=["std","wgsl","gles","vul
 bytemuck={version="1",features=["derive"]}
 pollster="1.0.3"
 fontdue={version="0.9",optional=true}
-ab_glyph="0.2.33"
+ab_glyph={version="0.2.33",features=["variable-fonts"]}
 rustybuzz="0.20.1"
 unicode-segmentation.workspace=true
 log="0.4"

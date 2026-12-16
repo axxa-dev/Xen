@@ -8,6 +8,7 @@ use std::{cell::OnceCell, fmt, sync::Arc};
 pub struct Typeface {
     pub(crate) data: Resource,
     pub(crate) ligatures: bool,
+    pub(crate) weight: u16,
     pub(crate) line_step: f32,
 }
 impl fmt::Debug for Typeface {
@@ -15,6 +16,7 @@ impl fmt::Debug for Typeface {
         f.debug_struct("Typeface")
             .field("id", &self.data.id())
             .field("ligatures", &self.ligatures)
+            .field("weight", &self.weight)
             .finish()
     }
 }
@@ -28,6 +30,7 @@ impl Typeface {
         Ok(Self {
             data,
             ligatures: true,
+            weight: 0,
             line_step,
         })
     }
@@ -40,6 +43,13 @@ impl Typeface {
     /// `calt` features; `true` uses the shaper’s defaults.
     pub fn ligatures(mut self, enabled: bool) -> Self {
         self.ligatures = enabled;
+        self
+    }
+    /// Select a position on the face's weight axis (`wght`), from 1 to 1000: 400 is regular and 700 bold.
+    /// Zero returns to the face's own default, and a face without a weight axis is drawn as it is.
+    /// Every weight of one face shares its bytes; their glyphs stay apart in the cache.
+    pub fn weight(mut self, weight: u16) -> Self {
+        self.weight = weight.min(1000);
         self
     }
     /// Logical advance of the widest independently shaped line.
@@ -70,6 +80,17 @@ impl Typeface {
     }
 }
 
+/// The weight axis of a variable face.
+pub(crate) const WEIGHT_AXIS: &[u8; 4] = b"wght";
+/// The face as the shaper reads it, moved along its weight axis when a weight is asked for.
+pub(crate) fn shaper(bytes: &[u8], weight: u16) -> Option<Face<'_>> {
+    let mut face = Face::from_slice(bytes, 0)?;
+    if weight != 0 {
+        // `None` is a face without the axis: it stays as it is.
+        let _ = face.set_variation(ttf_parser::Tag::from_bytes(WEIGHT_AXIS), f32::from(weight));
+    }
+    Some(face)
+}
 pub(crate) fn line_step(face: &ttf_parser::Face<'_>) -> f32 {
     (face.ascender() as f32 - face.descender() as f32 + face.line_gap() as f32)
         / face.units_per_em() as f32

@@ -150,6 +150,7 @@ fn describing_does_not_change_primitives_or_event_routes() {
                 bold,
                 typeface: None,
                 ligatures,
+                weight: 0,
                 range,
                 color: ink,
                 clip: text_clip,
