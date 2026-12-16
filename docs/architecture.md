@@ -29,10 +29,11 @@ This document describes the mechanisms. See `semantics.md` for what each concept
 
 | Package | Owns | Does not touch |
 |---|---|---|
-| `xen-scene` (`core/`) | `Rect`, `Primitive`, `Scene`, `Element`, targets, shields, `Feedback`, `ListState`, `Transition`, `Motion`, `Resource`, `Picture`. Primitives are `Quad`, `Text`, `Image` and `Goo` (merged rounded shapes in one ink, D-0018); slime components live in `xen-kit`. `reset_at` takes an explicit instant; `default` and `reset` read the monotonic clock. | windows, GPU, files, external dependencies |
+| `xen-scene` (`core/`) | `Rect`, `Primitive`, `Scene`, `Element`, targets, shields, `Feedback`, `ListState`, `Transition`, `Motion`, `Resource`, `Picture`. Primitives are `Quad`, `Text`, `Image`, `Shape` (vector outlines covered in one ink) and `Goo` (merged rounded shapes in one ink, D-0018); slime components live in `xen-kit`. `reset_at` takes an explicit instant; `default` and `reset` read the monotonic clock. | windows, GPU, files, external dependencies |
 | `xen-ui` (root) | host, input translation, `Editor`, `Placement`, `Label`, `Typeface`, raster, backends, `Renderer`, `Redraw` | product modules or specific consumer layouts |
 | `xen-kit` (`kit/`, library `xen_kit`) | `Theme`, `Button`, `Switch`, `Slider`, `Tabs`, `TextField`, `List` and `Dialog`, built only on the public API of `xen-ui` | engine internals, product state |
 | `xen-terminal` (`extensions/terminal/`, library `xen_terminal`) | `TerminalInput`, `Grid`, `Key`, `Modes` and `Colors` | engine internals, VT parser, transport |
+| `xen-svg` (`extensions/svg/`, library `xen_svg`) | `shape(bytes)`: the painted outlines of an SVG file as one `Shape` | drawing, colours, text, pictures, any other file |
 | `xen-android-ime` (`android/ime`) | JNI bridge for the native editor, routing the Back command and finishing the activity | everything else |
 
 The kit depends on `xen-ui` as `xen` with default features disabled. The kit’s own default feature, `bundled-font`, forwards to `xen/bundled-font`. To omit the bundle, disable defaults on both direct dependencies and avoid enabling it through another dependency. The [standard components](semantics.md#standard-components-xen_kit) borrow an explicit theme and compose through ordinary scene operations.

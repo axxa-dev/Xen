@@ -3,6 +3,7 @@
 #![doc = include_str!("../README.md")]
 pub use xen_scene::*;
 mod typeface;
+mod vector;
 pub use typeface::Typeface;
 mod editor;
 pub use editor::{Editor, InputKind, Placement};

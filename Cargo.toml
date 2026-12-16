@@ -1,5 +1,5 @@
 [workspace]
-members=["core", "android/ime", "extensions/terminal", "kit"]
+members=["core", "android/ime", "extensions/terminal", "extensions/svg", "kit"]
 resolver="3"
 [workspace.package]
 license="Apache-2.0"
@@ -36,6 +36,7 @@ pollster="1.0.3"
 fontdue={version="0.9",optional=true}
 ab_glyph={version="0.2.33",features=["variable-fonts"]}
 rustybuzz="0.20.1"
+tiny-skia={version="0.12.0",default-features=false,features=["std","simd"]}
 unicode-segmentation.workspace=true
 log="0.4"
 ttf-noto-sans={workspace=true,optional=true}

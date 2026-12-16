@@ -54,6 +54,10 @@ impl Rect {
 }
 mod resource;
 pub use resource::{Picture, Resource};
+mod shape;
+pub use shape::{
+    Cap, Cover, Fill, Inked, Join, Outline, Part, Segment, Shape, ShapeBuilder, Stroke,
+};
 /// One draw operation in scene order, with logical geometry and its own clip.
 pub enum Primitive {
     /// Scale a picture to its full destination before applying the clip.
@@ -64,6 +68,17 @@ pub enum Primitive {
         clip: Rect,
         /// Shared source pixels retained for this draw.
         image: Picture,
+    },
+    /// Cover the pixels of a vector drawing in one ink, its box stretched to the destination.
+    Shape {
+        /// Destination of the drawing's whole box, including any hidden part.
+        rect: Rect,
+        /// Visible area in scene coordinates.
+        clip: Rect,
+        /// The shared drawing and its cache identity.
+        shape: Shape,
+        /// Opaque ink in `0xRRGGBB` format.
+        color: u32,
     },
     /// Fill a rectangle with a solid color and optionally rounded corners.
     Quad {

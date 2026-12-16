@@ -150,8 +150,8 @@ fn picture(s: &Scene<Action>) -> Vec<Draw> {
                 color,
                 clip,
             ),
-            Primitive::Image { .. } => {
-                panic!("a component may not bake the animation into an image")
+            Primitive::Image { .. } | Primitive::Shape { .. } => {
+                panic!("a component may not bake the animation into a picture or a shape")
             }
         })
         .collect()

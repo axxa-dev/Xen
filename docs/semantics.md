@@ -183,6 +183,14 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 
 `Render::focus_changed` reports window keyboard focus, not Tab selection. Both hosts report the first observed state and each subsequent transition once. Loss follows editor blur and precedes drag cancellation. Android focus — verified on one phone and an API 30 emulator: GainedFocus reports gain; LostFocus, Pause and Stop report loss without duplicate notifications.
 
+## Vector shapes
+
+- A `Shape` is outlines in a box of its own units (`Shape::builder(bounds)`), each filled or drawn as a line, with no colour: the ink is given where it is drawn (`Scene::shape(rect, &shape, color)`, or `shape.ink(color)` as an element). The box is stretched to the destination like a `Picture`; keep proportions with `Rect::fit_aspect`. What an outline places outside the box is cut off.
+- The engine covers the destination's own pixels at the scale of the frame, so a shape is as sharp at 2× as at 1×. The destination is placed on whole pixels. Coverage is made once per shape and pixel size and kept with the glyphs; a new size makes a new mask, so a shape that is resized every frame pays for each size. Shapes of one frame may overlap: each is its own ink, and coverage within one shape is a union.
+- A line's width is in the shape's units and scales with it. A width that is not above zero adds no part, and a shape with no part draws nothing and adds no primitive.
+- `Shape` values are identities: clones share the drawing and its cache. Build a shape once and keep it; building the same outlines again every frame makes a new identity and a new mask each time.
+- `xen-svg` reads an SVG file into one shape of one ink. Colours, opacity, gradients, text, pictures and filters are not kept, and reading opens no other file.
+
 ## Text and editing
 
 - A frame’s text lives in a single scene buffer; primitives retain ranges.

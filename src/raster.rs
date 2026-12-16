@@ -41,6 +41,8 @@ pub(crate) struct Atlas {
     /// By face, weight on its axis (zero: the face's default), glyph and size.
     glyphs: HashMap<(usize, u16, u16, u32), Glyph>,
     images: HashMap<usize, u32>,
+    /// Drawn vector shapes by identity and pixel size: byte offset of the coverage mask.
+    shapes: HashMap<(usize, u32, u32), Option<u32>>,
     pixels: Vec<u8>,
     cursor: AtlasCursor,
 }
@@ -402,6 +404,34 @@ impl Raster {
                         h as f32,
                         [offset, RGBA | w],
                     );
+                }
+                Primitive::Shape {
+                    rect,
+                    clip,
+                    ref shape,
+                    color,
+                } => {
+                    // Whole pixels: the mask is drawn once for this size and placed without resampling.
+                    let [x0, y0, x1, y1] = edges(rect, scale);
+                    let (x, y) = (x0.round(), y0.round());
+                    let (w, h) = ((x1 - x0).round() as u32, (y1 - y0).round() as u32);
+                    if !typeface::mask_fits(w, h) {
+                        continue;
+                    }
+                    let atlas = &mut self.atlas;
+                    let offset = *atlas.shapes.entry((shape.id(), w, h)).or_insert_with(|| {
+                        crate::vector::mask(shape, w, h)
+                            .map(|mask| append(&mut atlas.pixels, &mut atlas.cursor, &mask))
+                    });
+                    if let Some(offset) = offset {
+                        self.push(
+                            [x, y, x + w as f32, y + h as f32],
+                            edges(clip, scale),
+                            color,
+                            0.,
+                            [offset, w],
+                        );
+                    }
                 }
                 Primitive::Quad {
                     rect,
