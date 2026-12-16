@@ -191,6 +191,7 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 - Replacing the pixels changes the frame only where the surface is drawn: the same scene with the same pixels is not drawn again.
 - A GPU device that cannot hold a surface (wider or taller than its texture limit) leaves it out of the frame and keeps drawing the rest.
 - The application asks for the frame that shows new pixels (`Redraw::request`); a surface does not wake the window by itself.
+- `Scene::system_scale` is the system scale of the frame being composed (one outside a host). A destination of `w × h` scene units covers `w × h × system_scale × ui_scale` physical pixels: pixels made at that size are shown one to one.
 
 ## Vector shapes
 

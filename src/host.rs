@@ -164,6 +164,8 @@ struct Host<T: Render> {
     ime: Option<xen_android_ime::Ime>,
     #[cfg(not(target_os = "android"))]
     ime_area: Option<Rect>,
+    /// System scale of the frame being composed, for [`Scene::system_scale`].
+    dpi: f32,
     due: Option<Instant>,
     #[cfg(not(target_os = "android"))]
     error: std::rc::Rc<std::cell::RefCell<Option<String>>>,
@@ -193,6 +195,7 @@ impl<T: Render> Host<T> {
             ime: None,
             #[cfg(not(target_os = "android"))]
             ime_area: None,
+            dpi: 1.,
             pending_scroll: PendingScroll::None,
             due: None,
             #[cfg(not(target_os = "android"))]
@@ -403,6 +406,7 @@ impl<T: Render> Host<T> {
             1.
         };
         let scale = dpi * zoom;
+        self.dpi = dpi;
         let bounds = Rect::new(
             content.x / scale,
             content.y / scale,
@@ -419,6 +423,7 @@ impl<T: Render> Host<T> {
         let feedback = self.input.feedback(&self.scene);
         self.scene.reset_at(bounds, now);
         self.scene.ui_scale = zoom;
+        self.scene.system_scale = self.dpi;
         self.scene.feedback = feedback;
         self.input.kinetic.step(now, |target, dy| {
             self.app.event(target, Event::Scroll(Scroll::Pixels(dy)))

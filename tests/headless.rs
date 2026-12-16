@@ -385,6 +385,8 @@ fn software_pixels_use_the_last_composed_size_and_both_scales() {
     .with_scale(1.5);
     h.frame();
     assert_eq!(h.app().bounds, Rect::new(0., 0., 120., 60.));
+    // The application can size a live surface to the pixels it will cover.
+    assert_eq!((h.scene().system_scale, h.scene().ui_scale), (1.5, 2.));
     let mut raster = Raster::new();
     raster.prepare(h.scene(), 3.);
     let mut expected = vec![0; 360 * 180];

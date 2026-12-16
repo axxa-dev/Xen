@@ -153,6 +153,10 @@ pub struct Scene<A> {
     pub goo_shapes: Vec<(Rect, f32)>,
     /// Application zoom, before the system DPI transform.
     pub ui_scale: f32,
+    /// Physical pixels per system logical unit, as the host reports it for this frame; one
+    /// outside a host. A scene unit covers `system_scale * ui_scale` physical pixels, the
+    /// resolution at which a [`Surface`] is shown without scaling.
+    pub system_scale: f32,
     /// Text multiplier relative to the application zoom.
     /// Labels apply it during painting; raw primitives do not.
     pub text_scale: f32,
@@ -180,6 +184,7 @@ impl<A> Default for Scene<A> {
             text: String::new(),
             goo_shapes: vec![],
             ui_scale: 1.,
+            system_scale: 1.,
             text_scale: 1.,
             fallback_fonts: Vec::new(),
             feedback: Feedback::default(),
@@ -298,11 +303,12 @@ impl<A: Copy> Scene<A> {
     }
 
     /// Begin a frame with one timestamp shared by every element and transition.
-    /// Like [`Self::reset`], it clears the previous frame and restores both scales to one.
+    /// Like [`Self::reset`], it clears the previous frame and restores the scales to one.
     pub fn reset_at(&mut self, viewport: Rect, now: Instant) {
         self.now = now;
         self.next_frame = None;
         self.ui_scale = 1.;
+        self.system_scale = 1.;
         self.text_scale = 1.;
         self.fallback_fonts.clear();
         self.primitives.clear();
