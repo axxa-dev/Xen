@@ -79,18 +79,14 @@ fn requested_native_ime_returns_the_bridge_or_reports_the_cause() {
 
 #[test]
 fn window_focus_coalesces_lifecycle_loss_and_blurs_before_drag_cancel() {
-    let mut host = Host::new("", Renderer::Auto, Probe::default());
+    let mut host = Host::new(WindowOptions::default(), Probe::default());
     host.window_focus(true);
     host.window_focus(true);
     host.app.editor = Some(Editor::new(InputKind::Text, ""));
     host.captured = Some(Capture {
         owner: PointerKind::Mouse,
         target: 3,
-        drag: Drag {
-            phase: DragPhase::Start,
-            point: (0., 0.),
-            bounds: Rect::new(0., 0., 10., 10.),
-        },
+        drag: Drag::new(DragPhase::Start, (0., 0.), Rect::new(0., 0., 10., 10.)),
     });
     host.focus_lost();
     host.focus_lost();
@@ -134,8 +130,7 @@ fn control_press_does_not_hide_the_keyboard_between_editors() {
 
     let bounds = Rect::new(0., 0., 100., 50.);
     let mut host = Host::new(
-        "",
-        Renderer::Auto,
+        WindowOptions::default(),
         Fields(Some(Editor::new(InputKind::Direct, ""))),
     );
     let p = PointerKind::Mouse;
@@ -247,7 +242,7 @@ fn android_modifiers_fold_both_sides_and_ignore_locks() {
 
 #[test]
 fn android_keys_acknowledge_before_targeted_delivery() {
-    let mut host = Host::new("", Renderer::Auto, Probe::default());
+    let mut host = Host::new(WindowOptions::default(), Probe::default());
     host.app.editor = Some(Editor::new(InputKind::Text, ""));
     host.scene.on_key(Key::Space, 5);
     let mut utf8 = [0; 4];
@@ -276,7 +271,7 @@ fn android_keys_acknowledge_before_targeted_delivery() {
 
 #[test]
 fn android_only_consumed_keys_and_bound_navigation_are_handled() {
-    let mut host = Host::new("", Renderer::Auto, Probe::default());
+    let mut host = Host::new(WindowOptions::default(), Probe::default());
     let mut utf8 = [0; 4];
     let volume = android_keystroke(24, 0, 0, None, &mut utf8);
     let nav = command_key(volume.key, volume.modifiers);
@@ -292,4 +287,53 @@ fn android_only_consumed_keys_and_bound_navigation_are_handled() {
     let effect = host.route_key(&enter, true, nav).unwrap();
     assert_eq!(host.finish_key(effect), Some(Command::Activate(7)));
     assert!(host.route_key(&enter, false, nav).is_none());
+}
+
+#[test]
+fn every_android_contact_reaches_a_gesture_region_before_the_owner_filter() {
+    struct Plane(Vec<(GesturePhase, f32)>);
+    impl Render for Plane {
+        type Action = u8;
+        fn render(&mut self, s: &mut Scene<u8>, bounds: Rect) -> Option<Duration> {
+            s.on_gesture(bounds, 1);
+            None
+        }
+        fn event(&mut self, _: u8, event: Event) -> bool {
+            if let Event::Pinch { phase, scale, .. } = event {
+                self.0.push((phase, scale));
+            }
+            true
+        }
+    }
+    let mut host = Host::new(WindowOptions::default(), Plane(Vec::new()));
+    let view = Rect::new(0., 0., 200., 200.);
+    host.scene.reset(view);
+    host.app.render(&mut host.scene, view);
+    let first = PointerKind::Touch(winit::event::FingerId::from_raw(0));
+    // ACTION_DOWN names the one contact, and it goes on as the press that owns the pointer stream.
+    assert!(!host.touches(TouchPhase::Start, &[(0, (80., 100.))], None));
+    host.dispatch(Interaction::Press(first, (80., 100.)))
+        .unwrap();
+    assert_eq!(host.pointer_owner(), Some(first));
+    // ACTION_POINTER_DOWN names the second contact, which the owner filter alone would drop: the pair is a
+    // gesture, and the press of the first is over.
+    host.touches(TouchPhase::Start, &[(1, (120., 100.))], Some(first));
+    assert_eq!(host.pointer_owner(), None);
+    // ACTION_MOVE names every contact that is down, moved or not, and routes none of them as a pointer.
+    assert!(host.touches(
+        TouchPhase::Move,
+        &[(0, (80., 100.)), (1, (160., 100.))],
+        None
+    ));
+    // ACTION_POINTER_UP then ACTION_UP: the gesture ends with the first, and the last contact presses nothing.
+    assert!(host.touches(TouchPhase::End, &[(1, (160., 100.))], None));
+    assert!(host.touches(TouchPhase::End, &[(0, (80., 100.))], None));
+    assert_eq!(
+        host.app.0,
+        [
+            (GesturePhase::Start, 1.),
+            (GesturePhase::Update, 2.),
+            (GesturePhase::End, 2.)
+        ]
+    );
 }

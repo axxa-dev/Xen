@@ -1,7 +1,7 @@
 use super::{Host, Interaction, Manual, PendingScroll};
 use crate::{
-    Backend, Described, KeyValue, Keystroke, Rect, Redraw, Render, Renderer, Role, Scene, Scroll,
-    input::command_key,
+    Backend, Described, KeyValue, Keystroke, Pointer, Rect, Redraw, Render, Renderer, Role, Scene,
+    Scroll, TouchPhase, WindowOptions, WindowState, input::command_key,
 };
 use std::{
     sync::{
@@ -10,23 +10,14 @@ use std::{
     },
     time::Duration,
 };
-use winit::event::{FingerId, PointerKind};
+use winit::event::{FingerId, PointerKind, TabletToolKind};
 
-/// A pointer supplied to [`Headless`], available on non-Android targets only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pointer {
-    /// The primary mouse button and its cursor.
-    Mouse,
-    /// A touch contact. Keep its identifier stable until release or cancellation.
-    Touch(usize),
-}
-
-impl Pointer {
-    fn kind(self) -> PointerKind {
-        match self {
-            Self::Mouse => PointerKind::Mouse,
-            Self::Touch(id) => PointerKind::Touch(FingerId::from_raw(id)),
-        }
+fn kind(pointer: Pointer) -> PointerKind {
+    match pointer {
+        Pointer::Mouse => PointerKind::Mouse,
+        Pointer::Touch(id) => PointerKind::Touch(FingerId::from_raw(id)),
+        Pointer::Pen => PointerKind::TabletTool(TabletToolKind::Pen),
+        _ => PointerKind::Unknown,
     }
 }
 
@@ -48,7 +39,10 @@ impl<T: Render> Headless<T> {
     /// Mount the application once in a physical-pixel viewport at system scale 1.
     /// Call [`Self::frame`] before sending input to the initial scene.
     pub fn new(app: T, width: u32, height: u32) -> Self {
-        let mut host = Host::new("", Renderer::Exact(Backend::Software), app);
+        // A test's clipboard is its own: nothing it copies reaches the desktop, and nothing on the desktop reaches it.
+        crate::clipboard::in_memory();
+        let options = WindowOptions::default().renderer(Renderer::Exact(Backend::Software));
+        let mut host = Host::new(options, app);
         let requested = Arc::new(AtomicBool::new(true));
         host.manual = Some(Manual {
             now: host.origin,
@@ -97,6 +91,7 @@ impl<T: Render> Headless<T> {
         manual.requested.load(Ordering::Acquire)
             || self.host.pending_scroll != PendingScroll::None
             || self.host.due.is_some_and(|due| due <= manual.now)
+            || self.host.hold_due().is_some_and(|due| due <= manual.now)
     }
 
     /// Advance the virtual clock without delivering events or composing frames.
@@ -108,7 +103,10 @@ impl<T: Render> Headless<T> {
     /// Compose at the current virtual time, including at most one corrective frame
     /// for changed feedback. Return the delay to the next scheduled deadline.
     /// Immediate redraw requests remain observable through [`Self::needs_frame`].
+    /// A press that has rested for [`HOLD`](crate::HOLD) of virtual time becomes its
+    /// [`Event::Hold`](crate::Event::Hold) here, before the scene is composed.
     pub fn frame(&mut self) -> Option<Duration> {
+        self.host.poll_hold();
         let manual = self.host.manual.as_ref().unwrap();
         manual.requested.swap(false, Ordering::AcqRel);
         let now = self.host.now();
@@ -127,7 +125,11 @@ impl<T: Render> Headless<T> {
                 self.host.request_redraw();
             }
         }
-        self.host.due.map(|due| due.saturating_duration_since(now))
+        [self.host.due, self.host.hold_due()]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(|due| due.saturating_duration_since(now))
     }
 
     /// Rasterize the last completed scene on demand. The slice uses the row-major
@@ -159,28 +161,88 @@ impl<T: Render> Headless<T> {
 
     /// Begin a pointer gesture at a logical scene position.
     pub fn press(&mut self, pointer: Pointer, x: f32, y: f32) {
-        self.dispatch(Interaction::Press(pointer.kind(), (x, y)));
+        self.dispatch(Interaction::Press(kind(pointer), (x, y)));
     }
 
     /// Move the pointer, updating hover or the current gesture.
     pub fn move_to(&mut self, pointer: Pointer, x: f32, y: f32) {
-        self.dispatch(Interaction::Move(pointer.kind(), (x, y)));
+        self.dispatch(Interaction::Move(kind(pointer), (x, y)));
     }
 
     /// Release the pointer at a logical scene position.
     pub fn release(&mut self, pointer: Pointer, x: f32, y: f32) {
-        self.dispatch(Interaction::Release(pointer.kind(), (x, y)));
+        self.dispatch(Interaction::Release(kind(pointer), (x, y)));
     }
 
     /// Report a pointer leaving the view at its last known logical position.
     pub fn leave(&mut self, pointer: Pointer, x: f32, y: f32) {
-        self.dispatch(Interaction::Leave(pointer.kind(), Some((x, y))));
+        self.dispatch(Interaction::Leave(kind(pointer), Some((x, y))));
     }
 
-    /// Deliver a wheel step to the scroll target at the supplied position.
+    /// Turn the wheel over a logical position: a region registered with [`Scene::on_wheel`] is offered a
+    /// vertical [`Event::Wheel`](crate::Event::Wheel) for a line or pixel scroll, and what it declines (or any
+    /// other scroll) goes to the scroll region under the pointer.
     pub fn wheel(&mut self, x: f32, y: f32, delta: Scroll) {
         self.host.input.mouse = Some((x, y));
-        self.host.wheel(delta);
+        match delta {
+            Scroll::Lines(lines) => self.host.wheel((0., lines), false, Some(delta)),
+            Scroll::Pixels(pixels) => self.host.wheel((0., pixels), true, Some(delta)),
+            _ => self.host.wheel_scroll(delta),
+        };
+    }
+
+    /// Turn the wheel on both axes over a logical position, as a mouse (`precise` false, `delta` in notches) or
+    /// a touchpad (`precise` true, `delta` in logical pixels) does; positive is right and down. Returns whether
+    /// anything took it: a wheel region first, else the scroll region under the pointer with the vertical part.
+    pub fn wheel_by(&mut self, x: f32, y: f32, delta: (f32, f32), precise: bool) -> bool {
+        self.host.input.mouse = Some((x, y));
+        let scroll = (delta.1 != 0.).then_some(if precise {
+            Scroll::Pixels(delta.1)
+        } else {
+            Scroll::Lines(delta.1)
+        });
+        self.host.wheel(delta, precise, scroll)
+    }
+
+    /// Report one contact of a touch screen at a logical position. The application's
+    /// [`Render::touch`] and two-contact gestures see it first; a contact neither takes goes on as the press,
+    /// motion, release or departure of [`Pointer::Touch`]. Returns whether the contact was taken.
+    pub fn touch(&mut self, id: usize, phase: TouchPhase, x: f32, y: f32) -> bool {
+        let taken = self.host.touch(id, phase, (x, y));
+        if !taken {
+            let pointer = Pointer::Touch(id);
+            match phase {
+                TouchPhase::Start => self.press(pointer, x, y),
+                TouchPhase::Move => self.move_to(pointer, x, y),
+                TouchPhase::End => self.release(pointer, x, y),
+                TouchPhase::Cancel => self.leave(pointer, x, y),
+            }
+        }
+        taken
+    }
+
+    /// Hold files over a logical position, or take them away without dropping (`None`). Returns whether the
+    /// application would take a drop there.
+    pub fn files_hover(&mut self, at: Option<(f32, f32)>) -> bool {
+        self.host.files_hover(at)
+    }
+
+    /// Drop files at a logical position: the application is asked about the point as for a hover, and receives
+    /// the paths only if it accepts it. Returns whether it did.
+    pub fn drop_files(&mut self, paths: &[std::path::PathBuf], x: f32, y: f32) -> bool {
+        let taken = self.host.files_hover(Some((x, y)));
+        if taken {
+            self.host.files_drop(paths, (x, y));
+        } else {
+            self.host.files_hover(None);
+        }
+        taken
+    }
+
+    /// Tell the application its window changed, as a desktop does after a resize, a move or a change of focus.
+    /// The viewport itself changes only through [`Self::resize`].
+    pub fn window(&mut self, state: WindowState) {
+        self.host.report_window(state);
     }
 
     fn stroke(&mut self, stroke: Keystroke<'_>, pressed: bool) {

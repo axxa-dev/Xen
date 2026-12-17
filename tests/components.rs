@@ -55,6 +55,7 @@ fn slider_value(event: &Event) -> Option<f32> {
             phase,
             point,
             bounds,
+            ..
         }) if *phase != DragPhase::Cancel && bounds.w > 0. => {
             Some(((point.0 - bounds.x) / bounds.w).clamp(0., 1.))
         }
@@ -97,13 +98,7 @@ fn a_component_derives_its_value_at_input_time_without_state() {
     // What the host captures on press and then carries in every drag phase.
     let (target, bounds) = scene.target_with_bounds(30., 55.).unwrap();
     assert_eq!(target, Action::Volume);
-    let drag = |phase, point| {
-        Event::Drag(Drag {
-            phase,
-            point,
-            bounds,
-        })
-    };
+    let drag = |phase, point| Event::Drag(Drag::new(phase, point, bounds));
 
     assert_eq!(
         slider_value(&drag(DragPhase::Start, (30., 55.))),

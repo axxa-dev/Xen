@@ -110,6 +110,18 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 
 Pause and Stop cancel the gesture and halt frames, not the host. TerminateWindow releases surface resources before returning control to the system; InitWindow rebuilds the surface from the same model. Destroy ends the loop and allows android_main to return. A new activity in the same process gets a new host. The product is responsible for persistent state, not the renderer.
 
+## Senses and the window
+
+`core/src/sense.rs` holds the registrations that are not presses or scrolls: wheel, hover, hold and gesture regions, cursor regions, window-drag regions and the resize border (D-0022, D-0021). Each is a list in paint order beside the hit list; `inert` and `modal` truncate them with the others, and lookups walk them in reverse behind the same blockers. `Scene::has_senses()` is false for a frame that registered none, and both hosts skip every lookup then, so a scene that uses none pays one branch per event.
+
+`src/host/sense.rs` is the state the hosts share: the hovered target, the armed hold with its deadline and origin, the two-contact gesture with its start distance and angle, and the contacts an application took through `Render::touch`. `dispatch_at` wraps the existing pointer route: a press arms a hold when a hold region is under it, movement beyond the slop disarms it, and `about_to_wait` (desktop), the Android poll and `Headless::frame` fire it when its deadline has passed. After each composition `reconcile_senses` drops a hover or gesture whose target no longer has a region, with `Leave` or `Cancel`, and re-enters the region under a resting pointer. Loss of the pointer or of window focus sends `Leave`, `Cancel` for a running gesture and `TouchPhase::Cancel` for every contact down.
+
+The wheel is offered to `wheel_target` first; a declined or unregistered wheel takes the unchanged scroll path. On Android every pointer of a motion event goes to `Render::touch` before the ownership filter, so a taken contact never reaches gesture recognition.
+
+`src/window.rs` is data only: `WindowOptions`, `WindowState`, `Monitor`, the enums and `file_uri_path`. `Host::open` builds the winit attributes from the options; `sync_window` compares the live window with the last `WindowState` after each event and calls `Render::window_changed` on a difference. A press on a `window_drag` region or on the resize border is answered with the platform's interactive move or resize before the pointer route sees it. File drops follow winit's data-transfer sequence: the host asks `files_hovered` for each position, accepts or rejects the drag accordingly, and after a drop fetches the URI list and delivers the local paths.
+
+`src/clipboard.rs` keeps one store per thread: unopened, the system clipboard, or memory. A process-wide provider, when one was supplied, is used instead of the system clipboard by every thread that is not in memory.
+
 ## Transitions
 
 Transition retains a destination and the current source. The first position, resizing without animation and zero duration take effect immediately. When the target changes during motion, the old position is sampled first at the same instant. The clock comes from the caller. At the destination the exact rectangle is returned without a frame request.

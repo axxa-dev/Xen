@@ -171,6 +171,37 @@ impl<T: Render> Host<T> {
         })
     }
 
+    /// Every contact of the event is a touch before the one pointer of `motion` is input: the application or a
+    /// two-contact gesture may take it. Returns whether the contact `motion` follows was taken.
+    fn contacts(&mut self, event: &MotionEvent<'_>, scale: f32) -> bool {
+        use crate::TouchPhase;
+        use MotionAction as M;
+        let phase = match event.action() {
+            M::Down | M::PointerDown => TouchPhase::Start,
+            M::Up | M::PointerUp => TouchPhase::End,
+            M::Move => TouchPhase::Move,
+            M::Cancel => TouchPhase::Cancel,
+            _ => return false,
+        };
+        let owner = self.pointer_owner();
+        // A mouse is not a contact; a finger, a pen and an injected contact are.
+        let contact = |p: &winit::platform::android::activity::input::Pointer<'_>| match pointer(
+            p.tool_type(),
+            p.pointer_id(),
+        ) {
+            PointerKind::Touch(id) => Some((id.into_raw(), (p.x() / scale, p.y() / scale))),
+            _ => None,
+        };
+        let changed = matches!(phase, TouchPhase::Start | TouchPhase::End)
+            .then(|| event.pointers().nth(event.pointer_index()))
+            .flatten();
+        let all: Vec<_> = match &changed {
+            Some(p) => contact(p).into_iter().collect(),
+            None => event.pointers().filter_map(|p| contact(&p)).collect(),
+        };
+        self.touches(phase, &all, owner)
+    }
+
     fn hardware_key(
         &mut self,
         app: &AndroidApp,
@@ -253,6 +284,9 @@ impl<T: Render> Host<T> {
                             }
                             return InputStatus::Unhandled;
                         }
+                        if self.contacts(m, scale) {
+                            pending = None;
+                        }
                     }
                     InputEvent::KeyEvent(k) => {
                         pending_key = self.hardware_key(app, k);
@@ -285,7 +319,8 @@ impl<T: Render> Host<T> {
         }
         // The native looper takes signed, integral milliseconds. Round up to
         // avoid spinning through the last fraction, and don't wrap to -1.
-        let ns = self.due?.saturating_duration_since(self.now()).as_nanos();
+        let due = [self.due, self.hold_due()].into_iter().flatten().min()?;
+        let ns = due.saturating_duration_since(self.now()).as_nanos();
         Some(Duration::from_millis(
             ns.div_ceil(1_000_000).min(i32::MAX as u128) as u64,
         ))
@@ -380,6 +415,13 @@ pub(super) fn run<T: Render>(mut host: Host<T>, app: AndroidApp) -> Result<(), S
         // A paused or detached surface is repainted by Resume / InitWindow.
         if pending.swap(false, Ordering::Acquire)
             && resumed
+            && let Some((window, _)) = &host.active
+        {
+            window.request_redraw();
+        }
+        // A press that rested long enough becomes a hold here, between events.
+        if resumed
+            && host.poll_hold()
             && let Some((window, _)) = &host.active
         {
             window.request_redraw();

@@ -21,11 +21,11 @@ fn default_hooks_decline_input_and_do_not_claim_drag_capture() {
         Event::Press,
         Event::Scroll(Scroll::Pixels(2.5)),
         Event::Swipe { dx: -90. },
-        Event::Drag(Drag {
-            phase: DragPhase::Start,
-            point: (10., 15.),
-            bounds: Rect::new(0., 0., 120., 60.),
-        }),
+        Event::Drag(Drag::new(
+            DragPhase::Start,
+            (10., 15.),
+            Rect::new(0., 0., 120., 60.),
+        )),
         Event::Input(Input::Submit),
     ] {
         assert!(!app.event(1, event));

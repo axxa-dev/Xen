@@ -18,11 +18,22 @@ struct Recorder {
     frames: usize,
 }
 
+/// A drag without the time the host's own clock gave it: these tests compare what was routed, not when.
+fn untimed(event: Event) -> Event {
+    match event {
+        Event::Drag(mut drag) => {
+            drag.time = Duration::ZERO;
+            Event::Drag(drag)
+        }
+        other => other,
+    }
+}
+
 impl Render for Recorder {
     type Action = u8;
 
     fn event(&mut self, target: u8, event: Event) -> bool {
-        self.events.push((target, event));
+        self.events.push((target, untimed(event)));
         if let Event::Input(Input::Type) = event {
             let editor = self.editor.as_ref().unwrap();
             self.keys.push(KeyStep::Type(editor.text().to_owned()));
@@ -58,7 +69,7 @@ impl Render for Recorder {
 }
 
 fn fixture() -> Host<Recorder> {
-    let mut host = Host::new("", Renderer::Auto, Recorder::default());
+    let mut host = Host::new(WindowOptions::default(), Recorder::default());
     let view = Rect::new(0., 0., 200., 100.);
     host.scene.reset(view);
     host.scene.ui_scale = 2.;
@@ -69,11 +80,7 @@ fn fixture() -> Host<Recorder> {
 fn drag(phase: DragPhase, point: Point) -> (u8, Event) {
     (
         1,
-        Event::Drag(Drag {
-            phase,
-            point,
-            bounds: Rect::new(20., 10., 60., 40.),
-        }),
+        Event::Drag(Drag::new(phase, point, Rect::new(20., 10., 60., 40.))),
     )
 }
 
@@ -189,6 +196,8 @@ mod keyboard {
                 .text("´ ")
                 .modifiers(Modifiers::SHIFT | Modifiers::META)
                 .repeat(true)
+                // The physical key is named beside what the layout made of it.
+                .code(crate::KeyCode::Space)
         );
         assert_eq!(modifiers(ModifiersState::ALT), Modifiers::ALT);
         assert_eq!(modifiers(ModifiersState::CONTROL), Modifiers::CONTROL);
@@ -347,7 +356,7 @@ fn reset_ends_editor_selection_and_releases_the_pointer() {
 
 #[test]
 fn editor_selection_keeps_its_owner_when_an_underlying_scroll_region_disappears() {
-    let mut host = Host::new("", Renderer::Auto, Recorder::default());
+    let mut host = Host::new(WindowOptions::default(), Recorder::default());
     let view = Rect::new(0., 0., 100., 50.);
     let mut editor = Editor::new(InputKind::Text, "");
     editor.bounds = view;
@@ -466,7 +475,7 @@ fn a_modal_drops_stale_focus_and_requests_one_corrective_frame() {
         }
     }
 
-    let mut host = Host::new("", Renderer::Auto, App::default());
+    let mut host = Host::new(WindowOptions::default(), App::default());
     let view = Rect::new(0., 0., 200., 100.);
     let compose = |host: &mut Host<App>| host.compose_scene(view, 1., Instant::now());
     let send = |host: &mut Host<App>, key| {
@@ -517,29 +526,30 @@ fn event_only_application_receives_each_gesture_with_its_original_target() {
         }
 
         fn event(&mut self, target: u8, event: Event) -> bool {
-            self.0.push((target, event));
+            self.0.push((target, untimed(event)));
             target == 1 || !matches!(event, Event::Drag(_))
         }
     }
 
-    let mut host = Host::new("", Renderer::Auto, App::default());
+    let mut host = Host::new(WindowOptions::default(), App::default());
     let view = Rect::new(0., 0., 200., 100.);
     host.scene.reset(view);
     host.scene.ui_scale = 2.;
     host.app.render(&mut host.scene, view);
     let mouse = PointerKind::Mouse;
     let button = (70., 15.);
-    host.dispatch(Interaction::Press(mouse, button)).unwrap();
+    host.dispatch_at(Interaction::Press(mouse, button), Duration::ZERO)
+        .unwrap();
     // The drag offer is not an activation. Rejecting it permits one press on release.
     assert_eq!(
         host.app.0,
         [(
             3,
-            Event::Drag(Drag {
-                phase: DragPhase::Start,
-                point: (140., 30.),
-                bounds: Rect::new(120., 20., 80., 40.),
-            })
+            Event::Drag(Drag::new(
+                DragPhase::Start,
+                (140., 30.),
+                Rect::new(120., 20., 80., 40.)
+            ))
         )]
     );
     host.app.0.clear();

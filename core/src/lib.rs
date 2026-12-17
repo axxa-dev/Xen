@@ -16,9 +16,14 @@ pub use transition::Transition;
 mod layout;
 pub use layout::{Key, ListState, Scroll};
 mod event;
-pub use event::{Drag, DragPhase, Event, Input};
+pub use event::{
+    Drag, DragPhase, Event, GesturePhase, HOLD, HoverPhase, Input, Pointer, Touch, TouchPhase,
+};
+mod sense;
+pub use sense::Cursor;
+use sense::Sense;
 mod keyboard;
-pub use keyboard::{KeyValue, Keystroke, Modifiers, NamedKey};
+pub use keyboard::{KeyCode, KeyValue, Keystroke, Modifiers, NamedKey};
 /// An axis-aligned rectangle in logical pixels unless a caller specifies other units.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -33,7 +38,7 @@ pub struct Rect {
 }
 impl Rect {
     /// Store the top-left corner and extents as given, without clipping or normalizing.
-    pub fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
         Self { x, y, w, h }
     }
     /// Return the overlap, with zero extent on each axis where the rectangles do not overlap.
@@ -173,7 +178,9 @@ pub struct Scene<A> {
     scrolls: Vec<(Rect, Option<A>)>,
     keys: Vec<(Key, A)>,
     // A modal inside inert content must not clear its parent's registrations.
-    inert_base: Option<(usize, usize, usize)>,
+    inert_base: Option<(usize, usize, usize, usize)>,
+    senses: Vec<(Rect, usize, Sense<A>)>,
+    window_border: f32,
     described: Vec<Described<A>>,
     described_parent: Option<usize>,
     described_names: String,
@@ -197,6 +204,8 @@ impl<A> Default for Scene<A> {
             scrolls: vec![],
             keys: vec![],
             inert_base: None,
+            senses: vec![],
+            window_border: 0.,
             described: vec![],
             described_parent: None,
             described_names: String::new(),
@@ -320,6 +329,8 @@ impl<A: Copy> Scene<A> {
         self.described_parent = None;
         self.described_names.clear();
         self.field_contents.clear();
+        self.senses.clear();
+        self.window_border = 0.;
         self.clear_interactions();
         self.text.clear();
         self.goo_shapes.clear();
@@ -343,7 +354,8 @@ impl<A: Copy> Scene<A> {
     }
 
     fn clear_interactions(&mut self) {
-        let (hits, scrolls, keys) = self.inert_base.unwrap_or_default();
+        let (hits, scrolls, keys, senses) = self.inert_base.unwrap_or_default();
+        self.clear_senses(senses, hits);
         self.hits.truncate(hits);
         self.scrolls.truncate(scrolls);
         self.keys.truncate(keys);
@@ -353,7 +365,12 @@ impl<A: Copy> Scene<A> {
     /// pointer and scroll targets inside `bounds`. Only the shield is clipped to it.
     pub fn inert(&mut self, bounds: Rect, paint: impl FnOnce(&mut Self)) {
         let outer = self.inert_base;
-        self.inert_base = Some((self.hits.len(), self.scrolls.len(), self.keys.len()));
+        self.inert_base = Some((
+            self.hits.len(),
+            self.scrolls.len(),
+            self.keys.len(),
+            self.senses.len(),
+        ));
         paint(self);
         self.clear_interactions();
         self.inert_base = outer;

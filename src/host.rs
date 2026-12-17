@@ -8,7 +8,7 @@ use winit::event::PointerKind;
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
-    event::{ButtonSource, ElementState, KeyEvent, MouseButton, WindowEvent},
+    event::{ButtonSource, ElementState, KeyEvent, MouseButton, PointerSource, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::ModifiersState,
     window::{Window, WindowAttributes, WindowId},
@@ -20,6 +20,7 @@ mod android;
 mod android_tests;
 #[cfg(not(target_os = "android"))]
 pub(super) mod headless;
+mod sense;
 #[cfg(test)]
 mod tests;
 #[cfg(target_os = "android")]
@@ -97,6 +98,21 @@ fn keystroke(event: &KeyEvent, modifiers: Modifiers) -> Keystroke<'_> {
         .modifiers(modifiers)
         .repeat(event.repeat);
     stroke.text = event.text.as_deref();
+    stroke.code = match event.physical_key {
+        winit::keyboard::PhysicalKey::Code(code) => {
+            macro_rules! translate {
+                ($($name:ident,)*) => {
+                    #[expect(deprecated, reason = "Hyper, Super and Turbo are distinct legacy UI Events codes")]
+                    match code {
+                        $(winit::keyboard::KeyCode::$name => Some(KeyCode::$name),)*
+                        _ => None,
+                    }
+                };
+            }
+            xen_scene::xen_key_codes!(translate)
+        }
+        winit::keyboard::PhysicalKey::Unidentified(_) => None,
+    };
     stroke
 }
 
@@ -149,9 +165,24 @@ struct Host<T: Render> {
     #[cfg(not(target_os = "android"))]
     manual: Option<Manual>,
     #[cfg(not(target_os = "android"))]
-    title: String,
+    options: WindowOptions,
     #[cfg(not(target_os = "android"))]
     caption_press: Option<(Instant, Point)>,
+    /// The pointer shape last given to the window.
+    #[cfg(not(target_os = "android"))]
+    cursor: Cursor,
+    /// Whether the platform reported the window fully covered.
+    #[cfg(not(target_os = "android"))]
+    occluded: bool,
+    /// Files held over the window, from their arrival to their drop or departure.
+    #[cfg(not(target_os = "android"))]
+    files: Option<FileDrag>,
+    /// Whether the application accepted the last point files were held over.
+    #[cfg(not(target_os = "android"))]
+    files_wanted: bool,
+    /// What the application was last told about the window.
+    window: Option<WindowState>,
+    senses: sense::Senses<T::Action>,
     plan: renderer::Plan,
     active: Option<(Win, Surface)>,
     focused: Option<bool>,
@@ -171,9 +202,11 @@ struct Host<T: Render> {
     error: std::rc::Rc<std::cell::RefCell<Option<String>>>,
 }
 impl<T: Render> Host<T> {
-    fn new(title: &str, preference: Renderer, app: T) -> Self {
+    fn new(options: WindowOptions, app: T) -> Self {
+        let preference = options.renderer;
+        // Android has one surface the system sizes, and takes the Activity label from the manifest.
         #[cfg(target_os = "android")]
-        let _ = title; // The system obtains the Activity label from the manifest.
+        drop(options);
         let scene = Scene::default();
         Self {
             app,
@@ -181,9 +214,19 @@ impl<T: Render> Host<T> {
             #[cfg(not(target_os = "android"))]
             manual: None,
             #[cfg(not(target_os = "android"))]
-            title: title.into(),
+            options,
             #[cfg(not(target_os = "android"))]
             caption_press: None,
+            #[cfg(not(target_os = "android"))]
+            cursor: Cursor::Default,
+            #[cfg(not(target_os = "android"))]
+            occluded: false,
+            #[cfg(not(target_os = "android"))]
+            files: None,
+            #[cfg(not(target_os = "android"))]
+            files_wanted: false,
+            window: None,
+            senses: Default::default(),
             plan: renderer::Plan::new(preference),
             active: None,
             focused: None,
@@ -205,17 +248,70 @@ impl<T: Render> Host<T> {
 
     #[cfg(not(target_os = "android"))]
     fn open(&mut self, el: &dyn ActiveEventLoop) -> Result<(), String> {
-        let win: Win = Arc::from(
-            el.create_window(
-                WindowAttributes::default()
-                    .with_title(&self.title)
-                    .with_decorations(self.app.caption_height().is_none())
-                    .with_surface_size(LogicalSize::new(980., 720.))
-                    .with_min_surface_size(LogicalSize::new(340., 560.)),
+        use winit::{dpi::PhysicalPosition, monitor::MonitorHandle};
+        let options = &self.options;
+        let mut attributes = WindowAttributes::default()
+            .with_title(&options.title)
+            .with_decorations(
+                options
+                    .decorations
+                    .unwrap_or_else(|| self.app.caption_height().is_none()),
             )
-            .map_err(|e| e.to_string())?,
-        );
-        self.attach(win)
+            .with_surface_size(LogicalSize::new(options.size.0, options.size.1))
+            .with_resizable(options.resizable)
+            .with_maximized(options.maximized)
+            .with_active(options.kind == WindowKind::Normal)
+            .with_window_level(window_level(options.level));
+        if let Some((width, height)) = options.min_size {
+            attributes = attributes.with_min_surface_size(LogicalSize::new(width, height));
+        }
+        if let Some((width, height)) = options.max_size {
+            attributes = attributes.with_max_surface_size(LogicalSize::new(width, height));
+        }
+        let position = options.position.or_else(|| {
+            let place = options.place.as_ref()?;
+            let monitor: MonitorHandle = el
+                .primary_monitor()
+                .or_else(|| el.available_monitors().next())?;
+            let size = monitor.current_video_mode()?.size();
+            place(Monitor {
+                position: monitor.position().map(|p| (p.x, p.y)),
+                size: (size.width, size.height),
+                scale: monitor.scale_factor() as f32,
+            })
+        });
+        if let Some((x, y)) = position {
+            attributes = attributes.with_position(PhysicalPosition::new(x, y));
+        }
+        #[cfg(all(unix, not(target_vendor = "apple")))]
+        {
+            use winit::platform::{
+                wayland::{ActiveEventLoopExtWayland, WindowAttributesWayland},
+                x11::{WindowAttributesX11, WindowType},
+            };
+            if el.is_wayland() {
+                if let Some(id) = &options.app_id {
+                    attributes = attributes.with_platform_attributes(Box::new(
+                        WindowAttributesWayland::default().with_name(id, id),
+                    ));
+                }
+            } else {
+                let mut x11 = WindowAttributesX11::default();
+                if let Some(id) = &options.app_id {
+                    x11 = x11.with_name(id, id);
+                }
+                if options.kind == WindowKind::Popup {
+                    x11 = x11
+                        .with_override_redirect(true)
+                        .with_x11_window_type(vec![WindowType::Notification]);
+                }
+                attributes = attributes.with_platform_attributes(Box::new(x11));
+            }
+        }
+        let win: Win = Arc::from(el.create_window(attributes).map_err(|e| e.to_string())?);
+        self.attach(win)?;
+        self.sync_window();
+        Ok(())
     }
 
     fn attach(&mut self, win: Win) -> Result<(), String> {
@@ -335,6 +431,7 @@ impl<T: Render> Host<T> {
 
     fn reset_input(&mut self) {
         let redraw = self.cancel_capture() || self.pending_scroll != PendingScroll::None;
+        let redraw = self.cancel_senses() || redraw;
         if let Some((_, editor)) = self.app.editor() {
             editor.release_pointer();
         }
@@ -357,6 +454,15 @@ impl<T: Render> Host<T> {
         }
     }
 
+    /// Tells the application what its window became, once per change.
+    fn report_window(&mut self, state: WindowState) {
+        if self.window != Some(state) {
+            self.window = Some(state);
+            if self.app.window_changed(&state) {
+                self.request_redraw();
+            }
+        }
+    }
     fn reconcile_targets(&mut self) -> bool {
         self.input.reconcile(&self.scene);
         self.captured
@@ -388,6 +494,15 @@ impl<T: Render> Host<T> {
         let content = Rect::new(0., 0., w as f32, h as f32);
         #[cfg(target_os = "android")]
         let content = win.content(content);
+        // Android has no window events of its own: the surface the frame is composed for is the window.
+        #[cfg(target_os = "android")]
+        {
+            let mut state = WindowState::new((content.w / dpi, content.h / dpi), dpi);
+            state.maximized = true;
+            state.fullscreen = true;
+            state.focused = self.focused.unwrap_or(false);
+            self.report_window(state);
+        }
         let now = self.now();
         let mut clock = timing::Frame::start(now);
         let (scale, corrective) = self.compose_content(content, dpi, now);
@@ -436,6 +551,7 @@ impl<T: Render> Host<T> {
             self.scene.request_frame_in(delay);
         }
         let cancelled = self.reconcile_targets();
+        let cancelled = self.reconcile_senses() || cancelled;
         if self.input.kinetic.flying() {
             self.scene.request_frame_in(Duration::from_millis(8));
         }
@@ -597,20 +713,41 @@ impl<T: Render> Host<T> {
     }
 
     #[cfg(not(target_os = "android"))]
-    fn wheel(&mut self, delta: Scroll) -> bool {
+    fn wheel(&mut self, delta: (f32, f32), precise: bool, scroll: Option<Scroll>) -> bool {
+        self.sync_targets();
+        // A region that asked for the wheel is offered it first, on both axes; what it declines scrolls.
+        if let Some(point) = self.input.mouse
+            && let Some(target) = self.scene.wheel_target(point.0, point.1)
+            && self.app.event(
+                target,
+                Event::Wheel {
+                    point,
+                    delta,
+                    precise,
+                    modifiers: self.input.modifiers,
+                },
+            )
+        {
+            self.input.cancel_press();
+            self.refresh_feedback();
+            self.pending_scroll = PendingScroll::Wheel;
+            return true;
+        }
+        scroll.is_some_and(|scroll| self.wheel_scroll(scroll))
+    }
+    #[cfg(not(target_os = "android"))]
+    fn wheel_scroll(&mut self, delta: Scroll) -> bool {
         self.sync_targets();
         let Some(target) = self.input.hovered(&self.scene) else {
             return false;
         };
         self.input.cancel_press();
         self.refresh_feedback();
-        // Clamp each step in order; opposite deltas do not cancel at a boundary.
         if self.app.event(target, Event::Scroll(delta)) {
             self.pending_scroll = PendingScroll::Wheel;
         }
         true
     }
-
     #[cfg(not(target_os = "android"))]
     fn keyboard_input(&mut self, event: &KeyEvent) -> Option<Command<T::Action>> {
         let stroke = keystroke(event, self.input.modifiers);
@@ -711,6 +848,40 @@ impl<T: Render> Host<T> {
         self.dispatch_at(event, self.now().saturating_duration_since(self.origin))
     }
     fn dispatch_at(&mut self, event: Interaction<T::Action>, at: Duration) -> Result<(), String> {
+        // A hold belongs to one press: travel past the slop, the release or the departure of that pointer ends it
+        // before the event is routed, and only a press that nothing captured arms the next one.
+        let owner = self.pointer_owner();
+        let pressed = match &event {
+            Interaction::Press(kind, pos) if owner.is_none() => Some((*kind, *pos)),
+            Interaction::Press(..) => None,
+            Interaction::Move(kind, pos) => {
+                self.hold_moved(*kind, *pos);
+                None
+            }
+            Interaction::Release(kind, _) | Interaction::Leave(kind, _) => {
+                if owner == Some(*kind) {
+                    self.disarm_hold();
+                }
+                None
+            }
+            Interaction::Command(_) => {
+                self.disarm_hold();
+                None
+            }
+        };
+        let result = self.route_at(event, at);
+        if let Some((kind, pos)) = pressed
+            && self.captured.is_none()
+            && self.input.owner() == Some(kind)
+        {
+            self.arm_hold(kind, pos);
+        }
+        if self.hover(self.input.mouse, true) {
+            self.request_redraw();
+        }
+        result
+    }
+    fn route_at(&mut self, event: Interaction<T::Action>, at: Duration) -> Result<(), String> {
         if let Some(owner) = self.pointer_owner() {
             match event {
                 Interaction::Press(..) => return Ok(()),
@@ -730,6 +901,7 @@ impl<T: Render> Host<T> {
             let z = self.scene.ui_scale;
             let released = matches!(event, Interaction::Release(..));
             capture.drag.point = (pos.0 * z, pos.1 * z);
+            capture.drag.time = at;
             capture.drag.phase = if released {
                 DragPhase::End
             } else {
@@ -775,6 +947,8 @@ impl<T: Render> Host<T> {
                     let z = self.scene.ui_scale;
                     let drag = Drag {
                         phase: DragPhase::Start,
+                        pointer: sense::pointer(kind),
+                        time: at,
                         point: (pos.0 * z, pos.1 * z),
                         bounds: Rect::new(bounds.x * z, bounds.y * z, bounds.w * z, bounds.h * z),
                     };
@@ -813,6 +987,7 @@ impl<T: Render> Host<T> {
                 if let (Some(capture), Some((x, y))) = (&mut self.captured, pos) {
                     let z = self.scene.ui_scale;
                     capture.drag.point = (x * z, y * z);
+                    capture.drag.time = at;
                 }
                 self.input.kinetic = Default::default();
                 if self.cancel_capture() {
@@ -877,6 +1052,501 @@ impl<T: Render> Host<T> {
     }
 }
 
+/// Files held over the window: the transfer the platform names them by, where they are, and the read a drop began.
+#[cfg(not(target_os = "android"))]
+struct FileDrag {
+    id: winit::data_transfer::DataTransferId,
+    point: Point,
+    fetch: Option<winit::event_loop::AsyncRequestSerial>,
+}
+
+#[cfg(not(target_os = "android"))]
+fn window_level(level: WindowLevel) -> winit::window::WindowLevel {
+    match level {
+        WindowLevel::Normal => winit::window::WindowLevel::Normal,
+        WindowLevel::AlwaysOnTop => winit::window::WindowLevel::AlwaysOnTop,
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn resize_direction(edge: ResizeEdge) -> winit::window::ResizeDirection {
+    use winit::window::ResizeDirection as To;
+    match edge {
+        ResizeEdge::North => To::North,
+        ResizeEdge::South => To::South,
+        ResizeEdge::East => To::East,
+        ResizeEdge::West => To::West,
+        ResizeEdge::NorthEast => To::NorthEast,
+        ResizeEdge::NorthWest => To::NorthWest,
+        ResizeEdge::SouthEast => To::SouthEast,
+        ResizeEdge::SouthWest => To::SouthWest,
+    }
+}
+
+/// The cursor that says which way an edge of the window moves.
+#[cfg(not(target_os = "android"))]
+fn edge_cursor(edge: ResizeEdge) -> Cursor {
+    match edge {
+        ResizeEdge::North | ResizeEdge::South => Cursor::ResizeVertical,
+        ResizeEdge::East | ResizeEdge::West => Cursor::ResizeHorizontal,
+        ResizeEdge::NorthWest | ResizeEdge::SouthEast => Cursor::ResizeFalling,
+        ResizeEdge::NorthEast | ResizeEdge::SouthWest => Cursor::ResizeRising,
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn cursor_icon(cursor: Cursor) -> winit::cursor::CursorIcon {
+    use winit::cursor::CursorIcon as To;
+    match cursor {
+        Cursor::Pointer => To::Pointer,
+        Cursor::Text => To::Text,
+        Cursor::Grab => To::Grab,
+        Cursor::Grabbing => To::Grabbing,
+        Cursor::Move => To::Move,
+        Cursor::NotAllowed => To::NotAllowed,
+        Cursor::Crosshair => To::Crosshair,
+        Cursor::Wait => To::Wait,
+        Cursor::Progress => To::Progress,
+        Cursor::Help => To::Help,
+        Cursor::ResizeHorizontal => To::EwResize,
+        Cursor::ResizeVertical => To::NsResize,
+        Cursor::ResizeFalling => To::NwseResize,
+        Cursor::ResizeRising => To::NeswResize,
+        // `Default`, and a shape a later scene names that this host does not know yet.
+        _ => To::Default,
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+impl<T: Render> Host<T> {
+    /// The edge of an undecorated window a point is on, when the window can be resized from there: the border the
+    /// scene asked for, or five units around a caption the application paints.
+    fn resize_edge(&self, (x, y): Point) -> Option<ResizeEdge> {
+        let border = match self.scene.window_border() {
+            asked if asked > 0. => asked,
+            _ if self.app.caption_height().is_some() => 5.,
+            _ => return None,
+        };
+        let state = self
+            .window
+            .filter(|state| self.options.resizable && !state.maximized && !state.fullscreen)?;
+        let zoom = self.scene.ui_scale;
+        let edge = |v: f32, extent: f32| {
+            if v < border {
+                -1
+            } else if v >= extent / zoom - border {
+                1
+            } else {
+                0
+            }
+        };
+        Some(match (edge(x, state.size.0), edge(y, state.size.1)) {
+            (-1, -1) => ResizeEdge::NorthWest,
+            (1, -1) => ResizeEdge::NorthEast,
+            (-1, 1) => ResizeEdge::SouthWest,
+            (1, 1) => ResizeEdge::SouthEast,
+            (-1, 0) => ResizeEdge::West,
+            (1, 0) => ResizeEdge::East,
+            (0, -1) => ResizeEdge::North,
+            (0, 1) => ResizeEdge::South,
+            _ => return None,
+        })
+    }
+
+    /// Whether a press belonged to the window's frame rather than to the scene: an edge resizes, a caption moves,
+    /// and a second press in the same place maximises or restores.
+    fn frame_press(&mut self, pos: Point) -> bool {
+        let Some(win) = self.active.as_ref().map(|(win, _)| win.clone()) else {
+            return false;
+        };
+        if let Some(edge) = self.resize_edge(pos) {
+            let _ = win.drag_resize_window(resize_direction(edge));
+            return true;
+        }
+        let (x, y) = pos;
+        let caption = self
+            .app
+            .caption_height()
+            .is_some_and(|height| y < height && self.scene.target(x, y).is_none());
+        if !caption && !self.scene.window_drag_at(x, y) {
+            self.caption_press = None;
+            return false;
+        }
+        let now = self.now();
+        if self.caption_press.take().is_some_and(|(t, (a, b))| {
+            now.saturating_duration_since(t) < Duration::from_millis(400)
+                && (x - a).hypot(y - b) < 5.
+        }) {
+            if self.options.resizable {
+                win.set_maximized(!win.is_maximized());
+            }
+        } else {
+            self.caption_press = Some((now, pos));
+            let _ = win.drag_window();
+        }
+        true
+    }
+
+    /// Gives the window the pointer shape the scene asks for under the mouse.
+    fn sync_cursor(&mut self) {
+        let cursor = self.input.mouse.map_or(Cursor::Default, |(x, y)| {
+            self.resize_edge((x, y))
+                .map(edge_cursor)
+                .or_else(|| self.scene.cursor_at(x, y))
+                .unwrap_or_default()
+        });
+        if cursor != self.cursor
+            && let Some((win, _)) = &self.active
+        {
+            self.cursor = cursor;
+            win.set_cursor(cursor_icon(cursor).into());
+        }
+    }
+
+    /// Reads the window's state from the platform and tells the application when it changed. Some of these
+    /// questions are a round trip to the display server, so this follows the events that can change the answer
+    /// rather than every frame.
+    fn sync_window(&mut self) {
+        let Some((win, _)) = &self.active else { return };
+        let scale = win.scale_factor() as f32;
+        let size = win.surface_size();
+        let state = WindowState {
+            size: (size.width as f32 / scale, size.height as f32 / scale),
+            position: win.outer_position().ok().map(|p| (p.x, p.y)),
+            scale,
+            maximized: win.is_maximized(),
+            minimized: win.is_minimized().unwrap_or(false),
+            fullscreen: win.fullscreen().is_some(),
+            focused: self.focused.unwrap_or(false),
+            visible: !self.occluded && win.is_visible().unwrap_or(true),
+        };
+        self.report_window(state);
+    }
+
+    fn command(&mut self, el: &dyn ActiveEventLoop, command: WindowCommand) {
+        use winit::{dpi::PhysicalPosition, monitor::Fullscreen, window::UserAttentionType};
+        let Some((win, _)) = &self.active else { return };
+        match command {
+            WindowCommand::Minimize => win.set_minimized(true),
+            WindowCommand::ToggleMaximize => win.set_maximized(!win.is_maximized()),
+            WindowCommand::Close => el.exit(),
+            WindowCommand::Maximize(maximized) => win.set_maximized(maximized),
+            WindowCommand::Fullscreen(fullscreen) => {
+                win.set_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)));
+            }
+            WindowCommand::Visible(visible) => win.set_visible(visible),
+            WindowCommand::Focus => win.focus_window(),
+            WindowCommand::Attention => {
+                win.request_user_attention(Some(UserAttentionType::Informational));
+            }
+            WindowCommand::Size(width, height) => {
+                let _ = win.request_surface_size(LogicalSize::new(width, height).into());
+            }
+            WindowCommand::Position(x, y) => {
+                win.set_outer_position(PhysicalPosition::new(x, y).into());
+            }
+            WindowCommand::Level(level) => win.set_window_level(window_level(level)),
+            WindowCommand::Drag => {
+                let _ = win.drag_window();
+            }
+            WindowCommand::Resize(edge) => {
+                let _ = win.drag_resize_window(resize_direction(edge));
+            }
+        }
+        win.request_redraw();
+    }
+
+    /// Asks the application whether files held at a point would be taken there, or tells it they left (`None`).
+    fn files_hover(&mut self, at: Option<Point>) -> bool {
+        let answer = self.app.files_hovered(at.map(FileHover::new));
+        let wanted = at.is_some() && answer;
+        // An accepted point is drawn, and so is the frame in which acceptance ends.
+        if answer || self.files_wanted {
+            self.request_redraw();
+        }
+        self.files_wanted = wanted;
+        wanted
+    }
+
+    /// Ends a hover the application accepted with the paths that were dropped; a drop that named no local file is
+    /// files that left.
+    fn files_drop(&mut self, paths: &[std::path::PathBuf], point: Point) {
+        if paths.is_empty() {
+            self.files_hover(None);
+            return;
+        }
+        self.files_wanted = false;
+        self.app.files_dropped(paths, point);
+        self.request_redraw();
+    }
+
+    fn files_at(&mut self, el: &dyn ActiveEventLoop, point: Point) {
+        use winit::event_loop::DndAction;
+        let Some(files) = &mut self.files else { return };
+        files.point = point;
+        let id = files.id;
+        let actions: &[DndAction] = if self.files_hover(Some(point)) {
+            &[DndAction::Copy]
+        } else {
+            &[]
+        };
+        let _ = el.set_valid_dnd_actions(id, actions);
+    }
+
+    /// Files dragged over the window. The platform names them only after the drop, by a read that answers later:
+    /// until then the application is asked about the point alone, and a drop it did not accept is never read.
+    fn file_event(&mut self, el: &dyn ActiveEventLoop, event: WindowEvent, scale: f32) {
+        use winit::data_transfer::TypeHint;
+        let at = |p: winit::dpi::PhysicalPosition<f64>| (p.x as f32 / scale, p.y as f32 / scale);
+        let ours = |files: &Option<FileDrag>, id| {
+            files
+                .as_ref()
+                .is_some_and(|files| files.id == id && files.fetch.is_none())
+        };
+        match event {
+            WindowEvent::DragEntered { id, position } => {
+                if self.files.take().is_some() {
+                    self.files_hover(None);
+                }
+                if !el
+                    .data_transfer(id)
+                    .is_ok_and(|data| data.has_type(&TypeHint::UriList))
+                {
+                    let _ = el.set_valid_dnd_actions(id, &[]);
+                    return;
+                }
+                self.files = Some(FileDrag {
+                    id,
+                    point: (0., 0.),
+                    fetch: None,
+                });
+                if let Some(position) = position {
+                    self.files_at(el, at(position));
+                }
+            }
+            WindowEvent::DragPosition { id, position, .. } if ours(&self.files, id) => {
+                self.files_at(el, at(position));
+            }
+            WindowEvent::DragDropped { id, .. } if ours(&self.files, id) => {
+                let fetch = self
+                    .files_wanted
+                    .then(|| el.fetch_data_transfer(id, &TypeHint::UriList).ok())
+                    .flatten();
+                match (&mut self.files, fetch) {
+                    (Some(files), Some(serial)) => files.fetch = Some(serial),
+                    _ => {
+                        self.files = None;
+                        self.files_hover(None);
+                    }
+                }
+            }
+            WindowEvent::DragLeft { id } if ours(&self.files, id) => {
+                self.files = None;
+                self.files_hover(None);
+            }
+            WindowEvent::DataTransferReceived { id, serial, value }
+                if self
+                    .files
+                    .as_ref()
+                    .is_some_and(|files| files.id == id && files.fetch == Some(serial)) =>
+            {
+                let uris = match value.try_as_uris() {
+                    // The rest of the list is still arriving; the platform sends this event again.
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return,
+                    answer => answer.unwrap_or_default(),
+                };
+                let point = self.files.take().map_or((0., 0.), |files| files.point);
+                let paths: Vec<_> = uris.iter().filter_map(|uri| file_uri_path(uri)).collect();
+                self.files_drop(&paths, point);
+            }
+            _ => {}
+        }
+    }
+
+    fn window_input(&mut self, el: &dyn ActiveEventLoop, event: WindowEvent) -> Result<(), String> {
+        let Some(w) = self.active.as_ref().map(|(w, _)| w.clone()) else {
+            return Ok(());
+        };
+        let scale = w.scale_factor() as f32 * self.scene.ui_scale;
+        let at = |p: winit::dpi::PhysicalPosition<f64>| (p.x as f32 / scale, p.y as f32 / scale);
+        // Every contact is a touch before it is a pointer: the application or a two-contact gesture may take it,
+        // and then it presses, scrolls and drags nothing.
+        let taken = match &event {
+            WindowEvent::PointerButton {
+                position,
+                state,
+                button: ButtonSource::Touch { finger_id, .. },
+                ..
+            } => {
+                let phase = if state.is_pressed() {
+                    TouchPhase::Start
+                } else {
+                    TouchPhase::End
+                };
+                self.touch(finger_id.into_raw(), phase, at(*position))
+            }
+            WindowEvent::PointerMoved {
+                position,
+                source: PointerSource::Touch { finger_id, .. },
+                ..
+            } => self.touch(finger_id.into_raw(), TouchPhase::Move, at(*position)),
+            // A contact that leaves while it is still down was taken away by the platform.
+            WindowEvent::PointerLeft {
+                kind: PointerKind::Touch(finger),
+                position,
+                ..
+            } => {
+                let id = finger.into_raw();
+                self.touch_place(id).is_some_and(|last| {
+                    self.touch(id, TouchPhase::Cancel, position.map_or(last, at))
+                })
+            }
+            _ => false,
+        };
+        if taken {
+            return Ok(());
+        }
+        match event {
+            WindowEvent::CloseRequested => {
+                el.exit();
+                Ok(())
+            }
+            WindowEvent::RedrawRequested => self.draw(),
+            WindowEvent::SurfaceResized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                w.request_redraw();
+                self.reset_input();
+                self.sync_window();
+                Ok(())
+            }
+            WindowEvent::Moved(_) => {
+                self.sync_window();
+                Ok(())
+            }
+            WindowEvent::Occluded(occluded) => {
+                self.occluded = occluded;
+                self.sync_window();
+                Ok(())
+            }
+            WindowEvent::Focused(focused) => {
+                self.focus(focused);
+                self.sync_window();
+                Ok(())
+            }
+            // Desktop cancellation keeps the last point delivered to the drag target.
+            WindowEvent::PointerLeft { kind, .. } => self.dispatch(Interaction::Leave(kind, None)),
+            WindowEvent::PointerEntered {
+                kind: PointerKind::Mouse,
+                position,
+                ..
+            } => self.dispatch(Interaction::Move(PointerKind::Mouse, at(position))),
+            WindowEvent::PointerMoved {
+                position,
+                primary: true,
+                source,
+                ..
+            } => self.dispatch(Interaction::Move(source.into(), at(position))),
+            WindowEvent::MouseWheel { delta, .. } => {
+                use winit::event::MouseScrollDelta as Delta;
+                // The sign of a scroll: positive asks for what is further right and further down.
+                let (travel, precise) = match delta {
+                    Delta::LineDelta(x, y) => ((-x, -y), false),
+                    Delta::PixelDelta(p) => ((-p.x as f32 / scale, -p.y as f32 / scale), true),
+                    _ => return Ok(()),
+                };
+                self.wheel(travel, precise, wheel(delta, scale));
+                Ok(())
+            }
+            WindowEvent::PinchGesture { delta, phase, .. } => {
+                if self.pad_gesture(false, gesture_phase(phase), delta as f32) {
+                    w.request_redraw();
+                }
+                Ok(())
+            }
+            // The platform counts degrees anticlockwise; a scene turns clockwise, in radians.
+            WindowEvent::RotationGesture { delta, phase, .. } => {
+                if self.pad_gesture(true, gesture_phase(phase), -delta.to_radians()) {
+                    w.request_redraw();
+                }
+                Ok(())
+            }
+            WindowEvent::ModifiersChanged(mods) => {
+                self.input.modifiers = modifiers(mods.state());
+                if self.app.modifiers_changed(self.input.modifiers) {
+                    w.request_redraw();
+                }
+                Ok(())
+            }
+            WindowEvent::Ime(event) => {
+                let Some((target, editor)) = self.app.editor() else {
+                    return Ok(());
+                };
+                editor.ime(event);
+                self.app.event(target, Event::Input(Input::Type));
+                self.draw()
+            }
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } => match self.keyboard_input(&event) {
+                Some(cmd) => self.dispatch(Interaction::Command(cmd)),
+                None => Ok(()),
+            },
+            WindowEvent::PointerButton {
+                position,
+                state: ElementState::Pressed,
+                button: ButtonSource::Mouse(MouseButton::Right),
+                ..
+            } => {
+                if self.secondary(at(position)) {
+                    self.draw()
+                } else {
+                    Ok(())
+                }
+            }
+            WindowEvent::PointerButton {
+                position,
+                state,
+                primary: true,
+                button,
+                ..
+            } => {
+                let Some(kind) = primary_pointer(button) else {
+                    return Ok(());
+                };
+                let pos = at(position);
+                if state == ElementState::Pressed {
+                    if self.frame_press(pos) {
+                        return Ok(());
+                    }
+                    self.dispatch(Interaction::Press(kind, pos))
+                } else {
+                    self.dispatch(Interaction::Release(kind, pos))
+                }
+            }
+            event @ (WindowEvent::DragEntered { .. }
+            | WindowEvent::DragPosition { .. }
+            | WindowEvent::DragDropped { .. }
+            | WindowEvent::DragLeft { .. }
+            | WindowEvent::DataTransferReceived { .. }) => {
+                self.file_event(el, event, scale);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn gesture_phase(phase: winit::event::TouchPhase) -> GesturePhase {
+    match phase {
+        winit::event::TouchPhase::Started => GesturePhase::Start,
+        winit::event::TouchPhase::Moved => GesturePhase::Update,
+        winit::event::TouchPhase::Ended => GesturePhase::End,
+        winit::event::TouchPhase::Cancelled => GesturePhase::Cancel,
+    }
+}
+
 #[cfg(not(target_os = "android"))]
 impl<T: Render> ApplicationHandler for Host<T> {
     fn can_create_surfaces(&mut self, el: &dyn ActiveEventLoop) {
@@ -895,7 +1565,6 @@ impl<T: Render> ApplicationHandler for Host<T> {
             window.request_redraw();
         }
     }
-
     fn about_to_wait(&mut self, el: &dyn ActiveEventLoop) {
         // Only flush wheel input queued in this dispatch. Drag and animation
         // frames still follow the window's redraw notifications.
@@ -906,174 +1575,49 @@ impl<T: Render> ApplicationHandler for Host<T> {
             el.exit();
             return;
         }
-        if let Some(t) = self.due
-            && let Some((w, _)) = &self.active
+        // A press that rested long enough becomes a hold here, where no input is waiting to contradict it.
+        if self.poll_hold()
+            && let Err(e) = self.draw()
         {
-            if t > self.now() {
-                el.set_control_flow(ControlFlow::WaitUntil(t));
-                return;
-            }
-            self.due = None;
-            w.request_redraw()
-        }
-        el.set_control_flow(ControlFlow::Wait)
-    }
-    fn window_event(&mut self, el: &dyn ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        let Some((w, _)) = &self.active else { return };
-        if w.id() != id {
+            self.error.replace(Some(e));
+            el.exit();
             return;
         }
-        let scale = w.scale_factor() as f32 * self.scene.ui_scale;
-        let result = match event {
-            WindowEvent::CloseRequested => return el.exit(),
-            WindowEvent::RedrawRequested => self.draw(),
-            WindowEvent::SurfaceResized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                w.request_redraw();
-                self.reset_input();
-                return;
-            }
-            WindowEvent::Focused(focused) => {
-                self.focus(focused);
-                return;
-            }
-            // Desktop cancellation keeps the last point delivered to the drag target.
-            WindowEvent::PointerLeft { kind, .. } => self.dispatch(Interaction::Leave(kind, None)),
-            WindowEvent::PointerEntered {
-                kind: PointerKind::Mouse,
-                position,
-                ..
-            } => self.dispatch(Interaction::Move(
-                PointerKind::Mouse,
-                (position.x as f32 / scale, position.y as f32 / scale),
-            )),
-            WindowEvent::PointerMoved {
-                position,
-                primary: true,
-                source,
-                ..
-            } => {
-                let pos = (position.x as f32 / scale, position.y as f32 / scale);
-                self.dispatch(Interaction::Move(source.into(), pos))
-            }
-            WindowEvent::MouseWheel { delta, .. } => {
-                let Some(delta) = wheel(delta, scale) else {
-                    return;
-                };
-                if !self.wheel(delta) {
-                    return;
-                }
-                return;
-            }
-            WindowEvent::ModifiersChanged(mods) => {
-                self.input.modifiers = modifiers(mods.state());
-                if self.app.modifiers_changed(self.input.modifiers) {
-                    w.request_redraw();
-                }
-                return;
-            }
-            WindowEvent::Ime(event) => {
-                let Some((target, editor)) = self.app.editor() else {
-                    return;
-                };
-                editor.ime(event);
-                self.app.event(target, Event::Input(Input::Type));
-                self.draw()
-            }
-            WindowEvent::KeyboardInput {
-                event,
-                is_synthetic: false,
-                ..
-            } => {
-                let Some(cmd) = self.keyboard_input(&event) else {
-                    return;
-                };
-                self.dispatch(Interaction::Command(cmd))
-            }
-            WindowEvent::PointerButton {
-                position,
-                state: ElementState::Pressed,
-                button: ButtonSource::Mouse(MouseButton::Right),
-                ..
-            } => {
-                if !self.secondary((position.x as f32 / scale, position.y as f32 / scale)) {
-                    return;
-                }
-                self.draw()
-            }
-            WindowEvent::PointerButton {
-                position,
-                state,
-                primary: true,
-                button,
-                ..
-            } => {
-                let Some(kind) = primary_pointer(button) else {
-                    return;
-                };
-                let pos = (position.x as f32 / scale, position.y as f32 / scale);
-                if state == ElementState::Pressed
-                    && let Some(height) = self.app.caption_height()
-                {
-                    use winit::window::ResizeDirection::*;
-                    let size = w.surface_size();
-                    let (x, y) = pos;
-                    let edge = |v: f32, n: u32| {
-                        if v < 5. {
-                            -1
-                        } else if v >= n as f32 / scale - 5. {
-                            1
-                        } else {
-                            0
-                        }
-                    };
-                    let direction = match (edge(x, size.width), edge(y, size.height)) {
-                        (-1, -1) => Some(NorthWest),
-                        (1, -1) => Some(NorthEast),
-                        (-1, 1) => Some(SouthWest),
-                        (1, 1) => Some(SouthEast),
-                        (-1, 0) => Some(West),
-                        (1, 0) => Some(East),
-                        (0, -1) => Some(North),
-                        (0, 1) => Some(South),
-                        _ => None,
-                    };
-                    if let Some(dir) = direction
-                        && !w.is_maximized()
-                    {
-                        let _ = w.drag_resize_window(dir);
-                        return;
-                    }
-                    if y < height && self.scene.target(x, y).is_none() {
-                        let now = self.now();
-                        if self.caption_press.take().is_some_and(|(t, (a, b))| {
-                            now.saturating_duration_since(t) < Duration::from_millis(400)
-                                && (x - a).hypot(y - b) < 5.
-                        }) {
-                            w.set_maximized(!w.is_maximized());
-                        } else {
-                            self.caption_press = Some((now, pos));
-                            let _ = w.drag_window();
-                        }
-                        return;
-                    }
-                    self.caption_press = None;
-                }
-                self.dispatch(if state == ElementState::Pressed {
-                    Interaction::Press(kind, pos)
-                } else {
-                    Interaction::Release(kind, pos)
-                })
-            }
-            _ => return,
-        };
-        if let Some(command) = self.app.take_window_command()
+        if self.due.is_some_and(|due| due <= self.now())
+            && let Some((w, _)) = &self.active
+        {
+            self.due = None;
+            w.request_redraw();
+        }
+        let next = [self.due, self.hold_due()].into_iter().flatten().min();
+        el.set_control_flow(match next {
+            Some(at) if self.active.is_some() => ControlFlow::WaitUntil(at),
+            _ => ControlFlow::Wait,
+        });
+    }
+    fn window_event(&mut self, el: &dyn ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.active.as_ref().is_none_or(|(w, _)| w.id() != id) {
+            return;
+        }
+        let result = self.window_input(el, event);
+        self.sync_cursor();
+        // A frame may ask for several things of its window; an application that never stops asking is not let
+        // to hold the loop.
+        let mut commanded = false;
+        for _ in 0..8 {
+            let Some(command) = self.app.take_window_command() else {
+                break;
+            };
+            self.command(el, command);
+            commanded = true;
+        }
+        if let Some(title) = self.app.take_window_title()
             && let Some((win, _)) = &self.active
         {
-            match command {
-                WindowCommand::Minimize => win.set_minimized(true),
-                WindowCommand::ToggleMaximize => win.set_maximized(!win.is_maximized()),
-                WindowCommand::Close => el.exit(),
-            }
+            win.set_title(&title);
+        }
+        if commanded {
+            self.sync_window();
         }
         if let Err(e) = result {
             self.error.replace(Some(e));
@@ -1108,9 +1652,24 @@ pub fn run_with_renderer<T: Render + 'static>(
     app: T,
     #[cfg(target_os = "android")] android: AndroidApp,
 ) -> Result<(), String> {
+    run_with_options(
+        WindowOptions::new(title).renderer(preference),
+        app,
+        #[cfg(target_os = "android")]
+        android,
+    )
+}
+/// Start one event loop with a window opened as `options` say: its size and limits, where it stands, whether the
+/// system frames it, and the renderer preference. [`run`] and [`run_with_renderer`] are this with the default
+/// window. An unrecovered host or renderer error ends the run with `Err`.
+pub fn run_with_options<T: Render + 'static>(
+    options: WindowOptions,
+    app: T,
+    #[cfg(target_os = "android")] android: AndroidApp,
+) -> Result<(), String> {
     #[cfg(not(target_os = "android"))]
     let el = EventLoop::builder().build().map_err(|e| e.to_string())?;
-    let host = Host::new(title, preference, app);
+    let host = Host::new(options, app);
     #[cfg(target_os = "android")]
     {
         android::run(host, android)

@@ -102,6 +102,54 @@ pub enum KeyValue<'a> {
     Unidentified,
 }
 
+// The enum and platform translation share this one vocabulary, as the named keys do.
+/// Pass the scene’s physical-key vocabulary to the host’s translation macro.
+/// Applications match [`KeyCode`] rather than invoking this macro.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! xen_key_codes {
+    ($define:ident) => {
+        $define! {
+            Backquote, Backslash, BracketLeft, BracketRight, Comma, Digit0, Digit1, Digit2,
+            Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, Equal, IntlBackslash,
+            IntlRo, IntlYen, KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK,
+            KeyL, KeyM, KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY,
+            KeyZ, Minus, Period, Quote, Semicolon, Slash, AltLeft, AltRight, Backspace,
+            CapsLock, ContextMenu, ControlLeft, ControlRight, Enter, MetaLeft, MetaRight,
+            ShiftLeft, ShiftRight, Space, Tab, Convert, KanaMode, Lang1, Lang2, Lang3, Lang4,
+            Lang5, NonConvert, Delete, End, Help, Home, Insert, PageDown, PageUp, ArrowDown,
+            ArrowLeft, ArrowRight, ArrowUp, NumLock, Numpad0, Numpad1, Numpad2, Numpad3,
+            Numpad4, Numpad5, Numpad6, Numpad7, Numpad8, Numpad9, NumpadAdd, NumpadBackspace,
+            NumpadClear, NumpadClearEntry, NumpadComma, NumpadDecimal, NumpadDivide,
+            NumpadEnter, NumpadEqual, NumpadHash, NumpadMemoryAdd, NumpadMemoryClear,
+            NumpadMemoryRecall, NumpadMemoryStore, NumpadMemorySubtract, NumpadMultiply,
+            NumpadParenLeft, NumpadParenRight, NumpadStar, NumpadSubtract, Escape, Fn, FnLock,
+            PrintScreen, ScrollLock, Pause, BrowserBack, BrowserFavorites, BrowserForward,
+            BrowserHome, BrowserRefresh, BrowserSearch, BrowserStop, Eject, LaunchApp1,
+            LaunchApp2, LaunchMail, MediaPlayPause, MediaSelect, MediaStop, MediaTrackNext,
+            MediaTrackPrevious, Power, Sleep, AudioVolumeDown, AudioVolumeMute, AudioVolumeUp,
+            WakeUp, Hyper, Super, Turbo, Abort, Resume, Suspend, Again, Copy, Cut, Find, Open,
+            Paste, Props, Select, Undo, Hiragana, Katakana, F1, F2, F3, F4, F5, F6, F7, F8, F9,
+            F10, F11, F12, F13, F14, F15, F16, F17, F18, F19, F20, F21, F22, F23, F24,
+        }
+    };
+}
+
+macro_rules! define_key_codes {
+    ($($name:ident,)*) => {
+        /// A physical key: its position on the keyboard, whatever the layout prints on it. The names are those of the
+        /// UI Events `code` values, so `KeyQ` is the key left of `KeyW` on every layout (it types `a` on AZERTY).
+        /// Bind shortcuts that mean a position (movement keys, a chord a person records) to this, and shortcuts that
+        /// mean a letter to [`Keystroke::key`].
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[non_exhaustive]
+        pub enum KeyCode {
+            $(#[doc = concat!("Physical `", stringify!($name), "` key, independent of the layout.")] $name,)*
+        }
+    };
+}
+xen_key_codes!(define_key_codes);
+
 /// A key press or release. The receiving hook distinguishes the two.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -114,6 +162,9 @@ pub struct Keystroke<'a> {
     pub modifiers: Modifiers,
     /// Whether this is an auto-repeat.
     pub repeat: bool,
+    /// The physical key, where the platform names one: `None` for text an input method or a test injects, and for
+    /// a key the platform cannot place.
+    pub code: Option<KeyCode>,
 }
 
 impl<'a> Keystroke<'a> {
@@ -124,7 +175,14 @@ impl<'a> Keystroke<'a> {
             text: None,
             modifiers: Modifiers(0),
             repeat: false,
+            code: None,
         }
+    }
+
+    /// Attach the physical key without changing the logical key or the text.
+    pub const fn code(mut self, code: KeyCode) -> Self {
+        self.code = Some(code);
+        self
     }
 
     /// Attach the translated insertion text without changing the logical key.

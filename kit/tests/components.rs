@@ -66,14 +66,7 @@ fn slider_uses_the_captured_clip_across_relayout_and_outside_release() {
     s.reset(view);
     Slider::new(id, 0., range.clone(), &Theme::dark()).paint(&mut s, view);
     let read = |phase, point| {
-        Slider::changed(
-            &Event::Drag(Drag {
-                phase,
-                point,
-                bounds,
-            }),
-            range.clone(),
-        )
+        Slider::changed(&Event::Drag(Drag::new(phase, point, bounds)), range.clone())
     };
     assert_eq!(read(DragPhase::Start, (50., 20.)), Some(-4.));
     assert_eq!(read(DragPhase::Move, (190., 120.)), Some(10.));

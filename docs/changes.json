@@ -31,7 +31,18 @@
    "`Surface` and `Primitive::Surface`: a picture whose pixels are replaced while it is shown (the frame of another process, a video, a remote screen). Premultiplied RGBA read where its owner keeps it, one identity across frames, nothing in the atlas; software reads the pixels in place and OpenGL and Vulkan keep one texture per surface, written only when the pixels change. `cargo run --example surface [software|gl|vulkan]` shows one.",
    "`Scene::system_scale`: the system scale of the frame being composed, so the application can ask for pixels at the size a `Surface` will cover.",
    "`Scene::veil(rect, radius, color, opacity)`: a quad that lets what is under it show through, for scrims and shadows. `Primitive::Quad` has an `opacity` field (one for `Scene::quad`); code that builds or fully matches that variant names it.",
-   "`Typeface::clamp(text, size, width, lines)`: text wrapped as `Typeface::wrap` wraps it and cut after `lines` lines, the last line kept ending in an ellipsis that still stands in the column."
+   "`Typeface::clamp(text, size, width, lines)`: text wrapped as `Typeface::wrap` wraps it and cut after `lines` lines, the last line kept ending in an ellipsis that still stands in the column.",
+   "`run_with_options(WindowOptions, app)`: title, application id, size and limits, position or a `place` function of the `Monitor`, resizable, decorations, `WindowLevel`, `WindowKind::{Normal, Popup}`, maximised, renderer (D-0021).",
+   "`WindowCommand::{Maximize, Fullscreen, Visible, Focus, Attention, Size, Position, Level, Drag, Resize}`; the host takes up to eight commands after each event. `Render::take_window_title`.",
+   "`Render::window_changed(&WindowState)`: size, position, scale and the maximised, minimised, full-screen, focused and visible state, reported when the window opens and on every change.",
+   "`Scene::window_drag`, `Scene::window_resize`, `Scene::cursor` with `Cursor`: a painted caption, a resize border and pointer shapes as registered regions.",
+   "`Scene::on_wheel`, `on_hover`, `on_hold`, `on_gesture` and `Event::{Wheel, Hover, Hold, Pinch, Rotate}` with `HoverPhase`, `GesturePhase` and `HOLD` (D-0022).",
+   "`Drag::pointer` (`Pointer::{Mouse, Touch, Pen}`), `Drag::time` and `Drag::new`; `Keystroke::code` with `KeyCode`, the physical key.",
+   "`Render::touch(&Touch)`: every touch contact before gesture recognition; accepting `TouchPhase::Start` takes the contact.",
+   "`Render::files_hovered` and `Render::files_dropped`; `FileHover`; `file_uri_path`, which reads one `file:` URI entry strictly.",
+   "`xen::clipboard::{read, write}` for applications, and `clipboard::provide` with `clipboard::Provider` for a platform whose clipboard the engine cannot reach.",
+   "`Headless::{wheel_by, touch, files_hover, drop_files, window}`.",
+   "`Editor::reveal`: paint a password readable while set; the keyboard hint and the refusal to cut or copy are unchanged."
   ],
   "Changed": [
    "BREAKING (D-0010): Render::event now defaults to false without forwarding. Replace Render::{activate, scroll, swipe, begin_drag, drag, cancel_drag, edited} with event(target, Event); editor returns Option<(Self::Action, &mut Editor)>. Event::Input(Input) replaces Edit: Changed becomes Type; Submit, Cancel, Next, Previous, Complete, Blur and Dismiss keep their names. Render::keystroke and key_released become key(&Keystroke) and key_up(&Keystroke); modifiers_changed takes Modifiers. Removed winit KeyEvent, LogicalKey, ModifiersState and NamedKey re-exports. xen-scene adds Keystroke (key, text, modifiers, repeat; new, text, modifiers, repeat builders), KeyValue::{Named, Character, Dead, Unidentified}, XEN NamedKey, xen_named_keys! and Modifiers (SHIFT, CONTROL, ALT, META; shift, control, alt, meta, is_empty). Render hooks and Ime are available everywhere, including native_ime; Ime is uninhabited off Android. InputKind::{TerminalDraft, TerminalDirect} become Draft and Direct. Added InputKind::painted, Placement::{caret, contains, nearest}, Editor::{place_with, placement, take_placement, set_caret, drain, release_pointer} and desktop Editor::key. Removed xen::terminal; add package xen-terminal (extensions/terminal) for xen_terminal::{TerminalInput, Grid, Key, Modes, Colors}.",
@@ -52,7 +63,9 @@
    "Packaging: xen-ui publishes only sources, examples, tests, android/java, README, LICENSE-APACHE and NOTICE; xen-scene, xen-kit, xen-terminal and xen-android-ime each ship a README, LICENSE-APACHE and NOTICE. No API change.",
    "Breaking (D-0017): `Render::native_ime(&self) -> bool` replaces `native_ime(Redraw) -> Option<Ime>`; the host builds the Android text bridge itself and `xen::Ime` is no longer public. `xen_android_ime::Ime::new` takes `&AndroidApp` and returns a `Result`; a requested bridge that cannot be built is an error from `run`.",
    "Breaking (D-0018): `Slime` and `SlimeState` are removed from `xen-scene`; `Motion::Slime` is `Motion::Squeeze` and `Motion::Swallow` is `Motion::Stretch`. The motion lab moved to `xen-kit` (`cargo run -p xen-kit --example motion`).",
-   "Desktop gallery, motion and pulse examples select Vulkan, OpenGL ES then software automatically unless the caller provides an exact backend. Benchmarks explicitly select and verify the requested renderer."
+   "Desktop gallery, motion and pulse examples select Vulkan, OpenGL ES then software automatically unless the caller provides an exact backend. Benchmarks explicitly select and verify the requested renderer.",
+   "`Rect::new` is a `const fn`.",
+   "`Pointer` moved from the headless host to `xen-scene` and gained `Pen`; `xen::Pointer` still names it."
   ],
   "Fixed": [
    "Scroll target, momentum and drag capture are dropped when their target is absent from the newly composed scene; a captured drag receives exactly one cancellation.",

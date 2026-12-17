@@ -20,11 +20,11 @@ fn center(r: Rect) -> (f32, f32) {
 }
 
 fn drag(phase: DragPhase, (x, y): (f32, f32), b: Rect, zoom: f32) -> Event {
-    Event::Drag(Drag {
+    Event::Drag(Drag::new(
         phase,
-        point: (x * zoom, y * zoom),
-        bounds: Rect::new(b.x * zoom, b.y * zoom, b.w * zoom, b.h * zoom),
-    })
+        (x * zoom, y * zoom),
+        Rect::new(b.x * zoom, b.y * zoom, b.w * zoom, b.h * zoom),
+    ))
 }
 
 fn press(

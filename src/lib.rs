@@ -9,6 +9,7 @@ mod editor;
 pub use editor::{Editor, InputKind, Placement};
 #[cfg(any(test, target_os = "android"))]
 mod android_cpu;
+pub mod clipboard;
 mod damage;
 mod gpu;
 mod host;
@@ -22,12 +23,17 @@ mod renderer;
 #[cfg(test)]
 mod testfont;
 mod timing;
+mod window;
 #[cfg(not(target_os = "android"))]
-pub use host::headless::{Headless, Pointer};
-pub use host::{run, run_with_renderer};
+pub use host::headless::Headless;
+pub use host::{run, run_with_options, run_with_renderer};
 pub use raster::{PrepareStats, Raster};
 pub use renderer::{Renderer, RendererFailure, RendererStatus};
 use std::time::Duration;
+pub use window::{
+    FileHover, Monitor, ResizeEdge, WindowKind, WindowLevel, WindowOptions, WindowState,
+    file_uri_path,
+};
 /// The Android activity handle required by the Android entry points.
 #[cfg(target_os = "android")]
 pub use winit::platform::android::activity::AndroidApp;
@@ -84,8 +90,10 @@ fn redraw_does_not_keep_a_closed_loop_alive() {
     assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected));
 }
 
-/// A one-shot request returned by [`Render::take_window_command`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A one-shot request returned by [`Render::take_window_command`]. Android has one full-screen surface and
+/// honours only [`Close`](Self::Close); a headless host has no window and drops them all.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum WindowCommand {
     /// Ask the desktop window manager to minimize the window.
     Minimize,
@@ -94,6 +102,28 @@ pub enum WindowCommand {
     /// Exit the desktop loop or ask the Android activity to finish through its input bridge.
     /// Without [the bridge](Render::native_ime), only the system can close an Android window.
     Close,
+    /// Maximise the window, or restore it.
+    Maximize(bool),
+    /// Cover the whole screen without a frame, or return to a window.
+    Fullscreen(bool),
+    /// Show the window or hide it without closing it. A hidden window draws nothing and receives no input.
+    Visible(bool),
+    /// Bring the window to the front and give it the keyboard. Wayland lets a window ask only with an activation
+    /// token it does not have here, so it does nothing there.
+    Focus,
+    /// Ask for the person's attention (a flashing task bar entry, a bouncing icon) without taking the keyboard.
+    Attention,
+    /// Give the content this size, in system logical units. The window manager may refuse or adjust it.
+    Size(f32, f32),
+    /// Put the outer top-left corner here, in the desktop's physical pixels. Wayland ignores it.
+    Position(i32, i32),
+    /// Change where the window stands among the others.
+    Level(WindowLevel),
+    /// Let the pointer that is pressed right now move the window: answer a press with it to make any gesture a
+    /// caption. Without a pressed pointer the platform refuses.
+    Drag,
+    /// Let the pointer that is pressed right now resize the window from this edge.
+    Resize(ResizeEdge),
 }
 
 /// Application state and hooks for one host run. The same application outlives surface
@@ -163,6 +193,34 @@ pub trait Render {
     /// The window gained or lost the keyboard; a loss is reported once,
     /// before an active drag is cancelled. Return true to redraw.
     fn focus_changed(&mut self, _focused: bool) -> bool {
+        false
+    }
+    /// The window's size, position, scale, or its maximised, minimised, full-screen, focused or visible state
+    /// changed; also called once when the window opens. Return true to redraw.
+    fn window_changed(&mut self, _state: &WindowState) -> bool {
+        false
+    }
+    /// A new title for the window, taken after each event like [`take_window_command`](Self::take_window_command).
+    fn take_window_title(&mut self) -> Option<String> {
+        None
+    }
+    /// One contact of a touch screen, before any gesture is recognised from it. The answer to
+    /// [`TouchPhase::Start`] decides the contact: `true` takes it for its whole life, so that it never presses,
+    /// drags, scrolls or joins a pinch, and requests a frame; `false` leaves it to the usual routing. Later phases
+    /// of every contact are still reported here, and their answer only requests a frame.
+    fn touch(&mut self, _touch: &Touch) -> bool {
+        false
+    }
+    /// Files are held over the window at `hover.point`, or left it without being dropped (`None`). Return `true`
+    /// for a point where a drop would be taken: the platform then shows that the drop is accepted, a frame is
+    /// requested, and a release delivers [`files_dropped`](Self::files_dropped). The default refuses every drop.
+    /// For `None` the answer only requests a frame.
+    fn files_hovered(&mut self, _hover: Option<FileHover>) -> bool {
+        false
+    }
+    /// Files were dropped at `point` (logical scene pixels) after [`files_hovered`](Self::files_hovered) accepted
+    /// that point. `paths` are local paths; entries that are not local files were left out. Return true to redraw.
+    fn files_dropped(&mut self, _paths: &[std::path::PathBuf], _point: (f32, f32)) -> bool {
         false
     }
     /// Request the platform text input bridge. The default is `false`.

@@ -61,6 +61,10 @@ pub struct Editor {
     composing: Option<Range<usize>>,
     /// Input behavior and keyboard hint for this field.
     pub kind: InputKind,
+    /// Paint a [`Password`](InputKind::Password) readable instead of masked, for as long as this is set: a secret
+    /// shown while it is typed, or behind a "show" control. Only the picture changes. The field stays a password
+    /// for the keyboard and for cut and copy, which still refuse it. Other kinds ignore it.
+    pub reveal: bool,
     generation: u64,
     #[cfg(target_os = "android")]
     owner: u64,
@@ -69,7 +73,7 @@ pub struct Editor {
     placement: Option<Box<dyn Placement>>,
     size: f32,
     /// Face used for text and pointer measurement, or `None` for the frame chain.
-    /// Passwords always use the frame chain for masking.
+    /// A masked password always uses the frame chain.
     pub typeface: Option<crate::Typeface>,
     // Pointer placement and IME geometry also run between frames.
     fallback_fonts: Vec<crate::Resource>,
@@ -77,8 +81,6 @@ pub struct Editor {
     fill: u32,
     scroll: f32,
     pub(crate) dragging: bool,
-    #[cfg(not(target_os = "android"))]
-    clipboard: Option<arboard::Clipboard>,
 }
 fn generation() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -120,8 +122,7 @@ impl Editor {
             fill: 0,
             scroll: 0.,
             dragging: false,
-            #[cfg(not(target_os = "android"))]
-            clipboard: None,
+            reveal: false,
         }
     }
     /// Borrow the current buffer, including any pending composition and unmasked password text.
@@ -260,8 +261,11 @@ impl Editor {
         )
         .map_err(|e| e.to_string())
     }
+    fn masked(&self) -> bool {
+        self.kind == InputKind::Password && !self.reveal
+    }
     fn display(&self) -> std::borrow::Cow<'_, str> {
-        if self.kind == InputKind::Password {
+        if self.masked() {
             "•".repeat(self.text.chars().count()).into()
         } else {
             self.text.as_str().into()
@@ -269,7 +273,7 @@ impl Editor {
     }
     fn label<'a>(&'a self, text: &'a str) -> Label<'a> {
         if let Some(face) = &self.typeface
-            && self.kind != InputKind::Password
+            && !self.masked()
         {
             return face.label(text, self.size, self.ink);
         }
@@ -277,7 +281,7 @@ impl Editor {
     }
     fn width(&self, i: usize) -> f32 {
         let prefix = &self.text[..i];
-        if self.kind == InputKind::Password {
+        if self.masked() {
             return prefix.chars().count() as f32
                 * self.label("•").measure_with(&self.fallback_fonts).width;
         }
@@ -359,7 +363,7 @@ impl Editor {
                 s.quad(segment(self.range()), 1., highlight);
             }
             if let Some(face) = &self.typeface
-                && self.kind != InputKind::Password
+                && !self.masked()
             {
                 face.paint(
                     s,
@@ -503,17 +507,13 @@ impl Editor {
                 "a" => self.select(0, self.text.len()),
                 #[cfg(not(target_os = "android"))]
                 "c" | "x" | "v" => {
-                    if self.clipboard.is_none() {
-                        self.clipboard = arboard::Clipboard::new().ok();
-                    }
                     let range = self.range();
-                    let cb = self.clipboard.as_mut()?;
                     if c.eq_ignore_ascii_case("v") {
-                        let value = cb.get_text().ok()?;
+                        let value = crate::clipboard::read()?;
                         self.paste(&value);
                     } else if self.kind != InputKind::Password
                         && !range.is_empty()
-                        && cb.set_text(&self.text[range]).is_ok()
+                        && crate::clipboard::write(&self.text[range])
                         && c.eq_ignore_ascii_case("x")
                     {
                         self.insert("");
@@ -537,6 +537,36 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_revealed_password_is_painted_readable_and_still_refuses_copy() {
+        let mut editor = Editor::new(InputKind::Password, "s3cret");
+        let mut scene = Scene::<()>::default();
+        let view = Rect::new(0., 0., 200., 40.);
+        let mut painted = |editor: &mut Editor| {
+            scene.reset(view);
+            editor.paint(&mut scene, view, 16., 0xffffff, 0, 0xff0000);
+            scene.text.clone()
+        };
+        let masked = painted(&mut editor);
+        assert!(!masked.contains("s3cret") && masked.contains("••••••"));
+        editor.reveal = true;
+        let shown = painted(&mut editor);
+        assert!(shown.contains("s3cret") && !shown.contains('•'));
+        // Revealing changes the picture only: select all, then copy and cut leave the clipboard and the text alone.
+        crate::clipboard::in_memory();
+        editor.select(0, 6);
+        for key in ["c", "x"] {
+            editor.key(
+                &crate::Keystroke::new(crate::KeyValue::Character(key))
+                    .modifiers(crate::Modifiers::CONTROL),
+            );
+        }
+        assert_eq!(crate::clipboard::read(), None);
+        assert_eq!(editor.text(), "s3cret");
+        // Hidden again as soon as the flag is cleared.
+        editor.reveal = false;
+        assert!(!painted(&mut editor).contains("s3cret"));
+    }
     #[test]
     fn caret_and_hit_testing_follow_the_last_painted_font_chain() {
         let mut editor = Editor::new(InputKind::Text, "\u{e000}\u{e000}");

@@ -73,6 +73,13 @@ For disabled content, wrap the whole component in `Scene::inert` if it has no en
 | `scene.on_scroll(rectangle, id)` | `scroll`, `swipe` | no |
 | `scene.on_key(key, id)` | `press` from a key | no |
 | `element.on_press(id)` | wrapper around `control` | yes |
+| `scene.on_wheel(rectangle, id)` | `wheel`, offered before any scroll region | no |
+| `scene.on_hover(rectangle, id)` | `hover` with position, mouse and pen | no |
+| `scene.on_hold(rectangle, id)` | `hold` after `HOLD` (500 ms) at rest | no |
+| `scene.on_gesture(rectangle, id)` | `pinch`, `rotate` from two contacts or a touchpad | no |
+| `scene.cursor(rectangle, Cursor)` | pointer shape; no event | no |
+| `scene.window_drag(rectangle)` | moves the window; double press toggles maximise; no event | no |
+| `scene.window_resize(border)` | outer border of an undecorated window resizes it; no event | no |
 
 D-0004 defines target resolution, press phases, capture and cancellation. In brief:
 
@@ -119,6 +126,12 @@ Both hosts deliver one `Event` to one application identity through `Render::even
 | `Event::Swipe { dx: f32 }` | Horizontal displacement in scene units, positive to the right, addressed to the scroll region where the gesture started. |
 | `Event::Drag(Drag)` | The press target receives `phase: DragPhase` (`Start`, `Move`, `End` or `Cancel`), `point: (f32, f32)` and `bounds: Rect`. |
 | `Event::Input(Input)` | The active editor’s identity receives `Type`, `Submit`, `Cancel`, `Next`, `Previous`, `Complete`, `Blur` or `Dismiss`. Text, selection and composition stay in the editor. |
+| `Event::Wheel { point, delta, precise, modifiers }` | The topmost `on_wheel` region under the pointer, before any scroll region. `delta` is positive right and down: logical pixels when `precise`, notches otherwise. Declining it lets the scroll region scroll as if nothing had registered. |
+| `Event::Hover { phase, point }` | An `on_hover` region: `Enter`, `Move`, `Leave`. Every `Enter` gets exactly one `Leave`, also when the region disappears or the pointer leaves the window. Mouse and pen only. |
+| `Event::Hold { point }` | An `on_hold` region under a press that rested for `HOLD`. Accepting it ends the press: no `Press`, drag, swipe or scroll follows from that contact. |
+| `Event::Pinch { phase, scale, center }`, `Event::Rotate { phase, radians, center }` | The `on_gesture` region under the midpoint where two contacts started, or under the pointer for a touchpad gesture. `Start` is neutral; each `Start` ends in `End` or `Cancel`. Neither contact presses, drags or scrolls meanwhile. |
+
+`Drag` also carries `pointer: Pointer` (`Mouse`, `Touch(id)` or `Pen`, the same from `Start` to the end) and `time: Duration` on the host's input clock; differences within one drag give its speed. `Drag::new(phase, point, bounds)` builds one for a test. The four region events were admitted by [D-0022](decisions/0022-pointer-senses-and-raw-touch.md).
 
 Match with a fallback because `Event` is non-exhaustive. A new targeted variant must meet **all** [D-0013 admission criteria](decisions/0013-event-vocabulary.md#admission-rule-for-a-new-targeted-event); component meanings belong in channel 4.
 
@@ -150,7 +163,12 @@ These are all the methods of `Render`. The associated type `Action: Copy + Eq` i
 | `focus_changed` | Receive window keyboard focus gain or loss, not control focus. |
 | `scroll_physics` | Choose touch-release momentum per target; `None` stops scrolling immediately. |
 | `caption_height` | Opt into a client-drawn caption with draggable unclaimed space. |
-| `take_window_command` | Supply an optional `Minimize`, `ToggleMaximize` or `Close` request. |
+| `take_window_command` | Supply a one-shot `WindowCommand`: `Minimize`, `ToggleMaximize`, `Close`, `Maximize(bool)`, `Fullscreen(bool)`, `Visible(bool)`, `Focus`, `Attention`, `Size`, `Position`, `Level`, `Drag` or `Resize(edge)`. Up to eight are taken after each event. |
+| `take_window_title` | Supply a new window title, taken after each event. |
+| `window_changed` | Receive the `WindowState` once when the window opens and whenever size, position, scale, or the maximised, minimised, full-screen, focused or visible state changes. Return true to redraw. |
+| `touch` | Receive every touch contact before gesture recognition. `true` for `TouchPhase::Start` takes the contact for its whole life; later phases are reported regardless, and each `Start` gets exactly one `End` or `Cancel`. |
+| `files_hovered` | Asked for each point files are held over (`None` when they leave). `true` accepts a drop at that point. The default refuses. |
+| `files_dropped` | Receive local paths released over an accepted point. Entries that are not local files were left out. |
 
 ### 4. Derived events
 
@@ -164,7 +182,7 @@ Components derive meaning from targeted events and interaction state. There are 
 | Familiar callback | XEN equivalent |
 |---|---|
 | Click | Use `on_press` for activation, regardless of device. |
-| Control hover, focus or blur | Compare `scene.feedback` identities. The application chooses the active text editor; loss of that input focus is `Input::Blur`. |
+| Control hover, focus or blur | Compare `scene.feedback` identities; content that needs the pointer position registers `on_hover`. The application chooses the active text editor; loss of that input focus is `Input::Blur`. |
 | Component creation, mounting or destruction | Construct application state and release it through `Drop`. Components are frame values; only the application has a per-run `mounted` hook. |
 | Property change | The application already knows what it wrote. |
 | Resize or layout | Read the current bounds in `render`. |
@@ -221,6 +239,7 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 - Read the current text, selection and composition on `Input::Type`; do not insert the text a second time. Rust offsets are UTF-8 bytes. `Submit`, `Cancel`, `Next`, `Previous` and `Complete` express intent; the application decides what to do. `Blur` precedes dispatch of an outside press, navigation focus transfer or notification of keyboard focus loss. `Dismiss` reports closure of the platform keyboard, not a request to discard the value. It can follow a `Submit` produced by the same platform action; the submission is delivered first.
 - Use `Editor::paint` for ordinary fields. For `InputKind::Draft` and `Direct`, `painted()` is true: the consumer paints the text, selection and caret. The platform supplies input without a visible field or native pointer handling. A draft preserves multiline paste; Shift+Enter inserts a break and Enter requests submission. For a direct stream, take committed text with `Editor::drain`; it excludes pending composition and resets the buffer and selection.
 - A custom layout implements `Placement` in scene coordinates: `caret` anchors input UI, `contains` tests the hit region and `nearest` returns a UTF-8 byte offset at a grapheme boundary. Install it with `place_with`. Without it, geometry comes from `paint` or `set_caret`. The separate `xen-terminal` component uses this public contract; neither the engine nor the scene depends on it.
+- `Editor::reveal` paints an `InputKind::Password` readable while it is set and masked again when cleared. Only the picture changes: the keyboard is still told it is a password, and cut and copy still refuse it. Painted text is in the scene like any other text, so set it only while the person asked to see the secret.
 
 ## Host and surface
 
@@ -228,16 +247,27 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 - Redraw requests coalesce. A `Redraw` from another thread requests a frame; it carries no data.
 - The desktop examples default to `Renderer::Auto`: Vulkan → OpenGL ES → software, skipping detected software GPU adapters. An explicit backend argument is strict (`Renderer::Exact`), as is `run`. Only `run_with_renderer` lets the application opt into `Auto` or `Prefer` for startup; `Prefer` starts at the named backend and can fall back to a later one.
 
+### The window
+
+[D-0021](decisions/0021-window-options-and-host-capabilities.md). `run_with_options(WindowOptions, app)` describes the window once: `title`, `app_id`, `size`, `min_size`, `max_size`, `position`, `place` (a function from the `Monitor` to a position), `resizable`, `decorations`, `level` (`WindowLevel`), `kind` (`WindowKind::Normal` or `Popup`), `maximized`, `renderer`. `WindowOptions::default()` is the window `run` opens.
+
+- Sizes are system logical units; positions are the desktop's physical pixels. Wayland neither reports nor accepts a position, and `WindowCommand::Focus` does nothing there.
+- `WindowKind::Popup` takes no keyboard focus when it opens. On X11 it is unmanaged (override-redirect, type notification) and stands where it was put; elsewhere the platform places it.
+- Android honours `WindowCommand::Close` and the renderer and ignores the rest; it has no file drop, no cursor and no window regions.
+- A window composed over a clear background is not offered: no presenter composites per-pixel alpha yet.
+- `xen::clipboard::read()` and `write()` are the path the editors use. A `Headless` host keeps its thread on a clipboard in memory. `clipboard::provide(Some(provider))` supplies one where the engine cannot reach the system's (Android); until then both report that nothing happened.
+- Dropped files arrive as paths decoded by `file_uri_path` from one already-split `file:` URI. It does not trim: another host, another scheme, a broken escape, an embedded NUL, surrounding text or any raw control character gives `None`. An escaped control character (`%0A`) is part of the name.
+
 ### Without a window
 
 `Headless::new(app, width, height)` is the same host state machine with no surface (D-0014), for tests of applications and components. It is not available when compiling for Android.
 
-- Input: `press`, `move_to`, `release`, `leave` with `Pointer::Mouse` or `Pointer::Touch(id)` in logical units; `wheel`; `key`, `key_up`, `type_text`; `focus(bool)` for window keyboard focus. Each goes through the same resolution as platform input: slop, exclusivity, capture, focus, key routing order.
+- Input: `press`, `move_to`, `release`, `leave` with `Pointer::Mouse` or `Pointer::Touch(id)` in logical units; `wheel`, `wheel_by(x, y, (dx, dy), precise)`; `touch(id, phase, x, y)` for raw contacts; `files_hover(point)` and `drop_files(paths, x, y)`; `key`, `key_up`, `type_text`; `focus(bool)` for window keyboard focus. Each goes through the same resolution as platform input: slop, exclusivity, capture, focus, key routing order.
 - Input does not compose. `needs_frame()` reports that a consumed event, the application's `Redraw` or a passed deadline asked for a frame; `frame()` composes once, plus at most one corrective composition, and returns the delay the host would schedule for the next animation frame. `scene().next_frame()` is the scene's own earliest request, which combines the application's with the host's request during touch momentum.
-- Time is virtual: only `advance(duration)` moves it, and it delivers nothing by itself. Touch momentum, transitions and `request_frame_in` deadlines take effect in the next `frame()`. The same script produces the same events and the same pixels.
+- Time is virtual: only `advance(duration)` moves it, and it delivers nothing by itself. A hold fires in the `frame()` after `HOLD` has been advanced past. Touch momentum, transitions and `request_frame_in` deadlines take effect in the next `frame()`. The same script produces the same events and the same pixels.
 - `pixels()` rasterizes the last composed scene with the software rasterizer: `width * height` values of `0x00RRGGBB`, identical to `Raster::prepare` followed by `Raster::software`.
 - `find(role, name)` returns the topmost (last composed) described region with that role and exact name that is not blocked. `click_on(role, name)` presses and releases the mouse at the centre of its visible bounds; it sends nothing and returns false when the region is absent, blocked, has no pointer target under its centre, or is covered there by a different target. `click(x, y)` aims by coordinates.
-- `mounted` is called once before the first frame. Hooks tied to a surface are not called: renderer changes, window commands, caption height, native text input. Text composition (pre-edit) is not simulated.
+- `mounted` is called once before the first frame. Hooks tied to a surface are not called: renderer changes, window commands, window title, caption height, native text input. `window(state)` reports a `WindowState` to `Render::window_changed` as a platform window would; the cursor and the window regions are registered and can be queried on `scene()` but move nothing. Text composition (pre-edit) is not simulated.
 
 ## What the engine guarantees
 

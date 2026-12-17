@@ -1,4 +1,5 @@
-use crate::{Rect, Scroll};
+use crate::{Modifiers, Rect, Scroll};
+use std::time::Duration;
 
 /// Input delivered to one application-defined target.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,6 +24,134 @@ pub enum Event {
         /// Where the press landed, in logical scene pixels.
         point: (f32, f32),
     },
+    /// The wheel or a two-finger touchpad scroll over a region registered with `Scene::on_wheel`, offered before
+    /// any scroll region: a target that declines it (returns `false`) leaves the gesture to the scroll region under
+    /// the pointer, exactly as if it had not registered.
+    Wheel {
+        /// Pointer position in logical scene pixels.
+        point: (f32, f32),
+        /// Travel on each axis, positive to the right and down (the direction content is asked to advance, the sign
+        /// of [`Scroll::Pixels`]). Logical scene pixels when `precise`, wheel notches otherwise.
+        delta: (f32, f32),
+        /// Whether `delta` is a pixel distance from a touchpad or a high-resolution wheel, not a count of notches.
+        precise: bool,
+        /// Modifiers held while the wheel turned.
+        modifiers: Modifiers,
+    },
+    /// A mouse or pen moved over, within or off a region registered with `Scene::on_hover`. Every `Enter` is
+    /// followed by exactly one `Leave`, also when the region disappears or the pointer leaves the window.
+    Hover {
+        /// Whether the pointer arrived, moved or left.
+        phase: HoverPhase,
+        /// Pointer position in logical scene pixels; the last known position on `Leave`.
+        point: (f32, f32),
+    },
+    /// A press held still for [`HOLD`] on a region registered with `Scene::on_hold`: the long press that opens a
+    /// menu or starts a selection. A hold the target accepts ends the press: no [`Event::Press`], swipe or scroll
+    /// follows from that contact.
+    Hold {
+        /// Where the press rests, in logical scene pixels.
+        point: (f32, f32),
+    },
+    /// Two contacts moved apart or together over a region registered with `Scene::on_gesture`, or the platform
+    /// reported a touchpad pinch there.
+    Pinch {
+        /// Whether the gesture began, changed or ended.
+        phase: GesturePhase,
+        /// Distance between the contacts relative to the start of the gesture: `1.` at `Start`, `2.` when twice
+        /// as far apart.
+        scale: f32,
+        /// Midpoint of the contacts (the pointer for a touchpad) in logical scene pixels.
+        center: (f32, f32),
+    },
+    /// Two contacts turned about their midpoint over a region registered with `Scene::on_gesture`, or the platform
+    /// reported a touchpad rotation there. Sent alongside [`Event::Pinch`] for the same two contacts.
+    Rotate {
+        /// Whether the gesture began, changed or ended.
+        phase: GesturePhase,
+        /// Angle turned since the start of the gesture, positive clockwise on screen.
+        radians: f32,
+        /// Midpoint of the contacts (the pointer for a touchpad) in logical scene pixels.
+        center: (f32, f32),
+    },
+}
+
+/// How long a press rests before it becomes an [`Event::Hold`].
+pub const HOLD: Duration = Duration::from_millis(500);
+
+/// The device behind a pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Pointer {
+    /// A mouse or touchpad cursor.
+    Mouse,
+    /// A finger, with the identity the platform gives the contact for as long as it stays down.
+    Touch(usize),
+    /// A stylus or another tablet tool.
+    Pen,
+}
+
+/// Where a hover stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoverPhase {
+    /// The pointer came over the region.
+    Enter,
+    /// The pointer moved within the region.
+    Move,
+    /// The pointer left the region, the region disappeared or the pointer left the window.
+    Leave,
+}
+
+/// Where a two-contact gesture stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GesturePhase {
+    /// The gesture began; values are neutral (`scale` 1, `radians` 0).
+    Start,
+    /// The contacts moved.
+    Update,
+    /// A contact lifted and the last values stand.
+    End,
+    /// The gesture was taken away (focus loss, the region disappeared); undo what it previewed.
+    Cancel,
+}
+
+/// One contact of a touch screen, as the platform reports it, before any gesture is recognised.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Touch {
+    /// Identity of the contact, stable from `Start` to `End` or `Cancel` and reused afterwards.
+    pub id: usize,
+    /// Whether the contact landed, moved, lifted or was taken away.
+    pub phase: TouchPhase,
+    /// Position in logical scene pixels.
+    pub point: (f32, f32),
+    /// Time since the host started.
+    pub time: Duration,
+}
+
+impl Touch {
+    /// A contact as a host or a test reports it.
+    pub const fn new(id: usize, phase: TouchPhase, point: (f32, f32), time: Duration) -> Self {
+        Self {
+            id,
+            phase,
+            point,
+            time,
+        }
+    }
+}
+
+/// Where one contact stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchPhase {
+    /// The contact landed.
+    Start,
+    /// The contact moved.
+    Move,
+    /// The contact lifted.
+    End,
+    /// The platform took the contact away (a system gesture, a palm, focus loss).
+    Cancel,
 }
 
 /// A state change or an intent for the application, not an editor command.
@@ -57,6 +186,25 @@ pub struct Drag {
     /// The target's visible, clipped rectangle in the same units as `point`.
     /// It is captured at press and does not change with layout or zoom.
     pub bounds: Rect,
+    /// The device that owns the gesture, the same from `Start` to its end.
+    pub pointer: Pointer,
+    /// Time of this update on the host's input clock: differences within one drag give its speed. A cancellation
+    /// that no input caused (focus loss, the target disappearing) keeps the time of the last update.
+    pub time: Duration,
+}
+
+impl Drag {
+    /// A mouse drag at time zero: what a test of a drag handler starts from. Set [`pointer`](Self::pointer) and
+    /// [`time`](Self::time) where the handler reads them.
+    pub const fn new(phase: DragPhase, point: (f32, f32), bounds: Rect) -> Self {
+        Self {
+            phase,
+            point,
+            bounds,
+            pointer: Pointer::Mouse,
+            time: Duration::ZERO,
+        }
+    }
 }
 
 /// A drag begins with an offer. Accepted gestures can move and finish by release or cancellation.
