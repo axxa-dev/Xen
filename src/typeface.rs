@@ -181,9 +181,10 @@ impl Typeface {
     }
 
     /// `text` wrapped as [`Self::wrap`] wraps it and cut after `lines` lines, at least one. Where text is left over, the
-    /// last line kept ends in an ellipsis and loses letters from its end until both stand in `width`; a column no letter
-    /// fits in beside the ellipsis keeps the ellipsis alone. Text that stands in `lines` lines is given back as `wrap`
-    /// gives it.
+    /// last line kept goes on with the word the wrap carried below it, ends in an ellipsis and loses letters from its
+    /// end until both stand in `width`: the ellipsis stands at the edge of the column, not after the last whole word.
+    /// A line its own paragraph ends is not continued. A column no letter fits in beside the ellipsis keeps the
+    /// ellipsis alone. Text that stands in `lines` lines is given back as `wrap` gives it.
     pub fn clamp<'t>(&self, text: &'t str, size: f32, width: f32, lines: usize) -> Cow<'t, str> {
         const CUT: char = '\u{2026}';
         let wrapped = self.wrap(text, size, width);
@@ -192,6 +193,7 @@ impl Typeface {
         };
         let mut kept = wrapped[..end].to_owned();
         let last = kept.rfind('\n').map_or(0, |at| at + 1);
+        kept.push_str(carried(text, &wrapped[..end]));
         loop {
             kept.truncate(last + kept[last..].trim_end().len());
             kept.push(CUT);
@@ -236,6 +238,27 @@ pub(crate) struct Design {
 impl Design {
     pub(crate) fn id(&self) -> usize {
         self.id
+    }
+}
+
+/// What a cut line may still show of the text the wrap moved below it: the separating space and the next word, or the
+/// rest of a word the wrap broke. Nothing where the source itself ends the line. `kept` is the wrapped text before the
+/// break; the wrap only ever turns a space into a line break or adds one inside a word, so the two are walked together.
+fn carried<'t>(text: &'t str, kept: &str) -> &'t str {
+    let mut at = 0;
+    for shown in kept.chars() {
+        let Some(source) = text[at..].chars().next() else {
+            return "";
+        };
+        if shown == source || (shown == '\n' && source == ' ') {
+            at += source.len_utf8();
+        }
+    }
+    let rest = &text[at..];
+    let word = |from: &'t str| &from[..from.find([' ', '\n']).unwrap_or(from.len())];
+    match rest.strip_prefix(' ') {
+        Some(after) => &rest[..1 + word(after).len()],
+        None => word(rest),
     }
 }
 
@@ -722,10 +745,43 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_line_runs_to_the_edge_with_the_word_the_wrap_carried_below_it() {
+        let face = face();
+        let text = "update available now";
+        let width = face.width("update avail", 17.5);
+        assert_eq!(face.wrap(text, 17.5, width), "update\navailable\nnow");
+        let shown = face.clamp(text, 17.5, width, 1).into_owned();
+        let kept = shown
+            .strip_suffix('\u{2026}')
+            .expect("a cut line ends in the ellipsis");
+        assert!(
+            kept.starts_with("update a") && text.starts_with(kept),
+            "{shown:?}"
+        );
+        assert!(face.width(&shown, 17.5) <= width);
+        // One letter more would not stand in the column: the line is full, not merely cut at a word.
+        let more = format!("{}\u{2026}", &text[..kept.len() + 1]);
+        assert!(
+            face.width(&more, 17.5) > width,
+            "{shown:?} leaves room for {more:?}"
+        );
+        // A word the wrap broke goes on with its own letters; a space alone is never left before the ellipsis.
+        assert_eq!(
+            face.clamp("update          now", 17.5, face.width("update n", 17.5), 1),
+            "update\u{2026}"
+        );
+        // The source ended this line itself, so nothing of the next paragraph is pulled up beside it.
+        assert_eq!(
+            face.clamp("update\navailable", 17.5, 400., 1),
+            "update\u{2026}"
+        );
+    }
+
+    #[test]
     fn bundled_grapheme_selection_tracks_the_reference_advance() {
         let text = "Știință, țară, înger, câmp";
         let face = face();
-        assert_eq!(face.clamp(text, 17.5, 75., 2), "Știință,\nțară,…");
+        assert_eq!(face.clamp(text, 17.5, 75., 2), "Știință,\nțară, în…");
         let mut field = crate::Editor::new(crate::InputKind::Text, text);
         field.typeface = Some(face);
         field.select(0, text.len());

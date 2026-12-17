@@ -113,7 +113,8 @@
    "Desktop gallery, motion and pulse examples select Vulkan, OpenGL ES then software automatically unless the caller provides an exact backend. Benchmarks explicitly select and verify the requested renderer.",
    "`Rect::new` is a `const fn`.",
    "`Pointer` moved from the headless host to `xen-scene` and gained `Pen`; `xen::Pointer` still names it.",
-   "Android: no editor is offered to autofill services or password managers. The engine has no autofill contract yet, and a password field was reaching them."
+   "Android: no editor is offered to autofill services or password managers. The engine has no autofill contract yet, and a password field was reaching them.",
+   "`Typeface::clamp` fills the line it cuts: the last line kept goes on with the word the wrap carried below it and loses letters until the ellipsis fits, so `update available` in a narrow column reads `update avai…` instead of `update…`. A line its own paragraph ends is unchanged."
   ],
   "Fixed": [
    "macOS: a window without a title bar or a resizable frame is drawn. Asking the system whether it is maximized resized it for a moment, and the report of that resize asked again without end; for such a window the answer is now what the host last set.",
