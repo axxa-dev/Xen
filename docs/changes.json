@@ -33,7 +33,7 @@
    "`Scene::veil(rect, radius, color, opacity)`: a quad that lets what is under it show through, for scrims and shadows. `Primitive::Quad` has an `opacity` field (one for `Scene::quad`); code that builds or fully matches that variant names it.",
    "`Typeface::clamp(text, size, width, lines)`: text wrapped as `Typeface::wrap` wraps it and cut after `lines` lines, the last line kept ending in an ellipsis that still stands in the column.",
    "`run_with_options(WindowOptions, app)`: title, application id, size and limits, position or a `place` function of the `Monitor`, resizable, decorations, `WindowLevel`, `WindowKind::{Normal, Popup}`, maximised, renderer (D-0021).",
-   "`WindowCommand::{Maximize, Fullscreen, Visible, Focus, Attention, Size, Position, Level, Drag, Resize}`; the host takes up to eight commands after each event. `Render::take_window_title`.",
+   "`WindowCommand::{Maximize, Fullscreen, Visible, Focus, Attention, Size, Position, Level, Drag, Resize}`; the host takes up to eight commands after each event. The type stays `Copy + Eq + Hash`, so an action can carry one; `Size` is in whole logical units. `Render::take_window_title`.",
    "`Render::window_changed(&WindowState)`: size, position, scale and the maximised, minimised, full-screen, focused and visible state, reported when the window opens and on every change.",
    "`Scene::window_drag`, `Scene::window_resize`, `Scene::cursor` with `Cursor`: a painted caption, a resize border and pointer shapes as registered regions.",
    "`Scene::on_wheel`, `on_hover`, `on_hold`, `on_gesture` and `Event::{Wheel, Hover, Hold, Pinch, Rotate}` with `HoverPhase`, `GesturePhase` and `HOLD` (D-0022).",

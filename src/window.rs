@@ -2,7 +2,7 @@
 use crate::Renderer;
 
 /// Where a window stands among the others.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum WindowLevel {
     /// Stacked like any other window.
@@ -26,7 +26,7 @@ pub enum WindowKind {
 }
 
 /// An edge or corner of the window, for an interactive resize.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[allow(missing_docs)]
 pub enum ResizeEdge {
     North,
@@ -340,6 +340,15 @@ mod tests {
         ] {
             assert_eq!(file_uri_path(uri), None, "{uri}");
         }
+    }
+
+    #[test]
+    fn a_window_command_can_be_an_applications_action() {
+        // `Render::Action` is `Copy + Eq`; a caption button's action is the command it sends.
+        fn action<T: Copy + Eq + std::hash::Hash>(_: T) {}
+        action(crate::WindowCommand::Size(640, 480));
+        action(crate::WindowCommand::Resize(ResizeEdge::NorthEast));
+        action(crate::WindowCommand::Level(WindowLevel::AlwaysOnTop));
     }
 
     #[test]

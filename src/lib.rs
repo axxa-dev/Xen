@@ -92,7 +92,10 @@ fn redraw_does_not_keep_a_closed_loop_alive() {
 
 /// A one-shot request returned by [`Render::take_window_command`]. Android has one full-screen surface and
 /// honours only [`Close`](Self::Close); a headless host has no window and drops them all.
-#[derive(Clone, Copy, Debug, PartialEq)]
+///
+/// It is `Eq` and `Hash` so that an application's action type can carry one (a caption button whose action is
+/// the command it sends).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum WindowCommand {
     /// Ask the desktop window manager to minimize the window.
@@ -113,8 +116,8 @@ pub enum WindowCommand {
     Focus,
     /// Ask for the person's attention (a flashing task bar entry, a bouncing icon) without taking the keyboard.
     Attention,
-    /// Give the content this size, in system logical units. The window manager may refuse or adjust it.
-    Size(f32, f32),
+    /// Give the content this size, in whole system logical units. The window manager may refuse or adjust it.
+    Size(u32, u32),
     /// Put the outer top-left corner here, in the desktop's physical pixels. Wayland ignores it.
     Position(i32, i32),
     /// Change where the window stands among the others.
