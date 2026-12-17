@@ -244,6 +244,8 @@ pub struct Raster {
     pub(crate) damage: Regions,
     /// Corner radius of the window's outline in physical pixels, when the frame asked for a cut.
     pub(crate) outline: Option<f32>,
+    /// The colour of every pixel no instance covers, `0x00RRGGBB`.
+    pub(crate) backdrop: u32,
     /// The instances that start (`false`) and end (`true`) a layer, in paint order.
     pub(crate) layers: Vec<(usize, bool)>,
 }
@@ -430,7 +432,9 @@ impl Raster {
         let rebuild = self.atlas.cursor.used > self.cache_budget.max(2 * 1024 * 1024);
         let outline = scene.window_outline_radius().map(|radius| radius * scale);
         // The corners are no primitive: a changed outline repaints the frame so that no stale cut is presented.
-        let recut = std::mem::replace(&mut self.outline, outline) != outline;
+        let backdrop = scene.window_backdrop_color();
+        let recut = std::mem::replace(&mut self.outline, outline) != outline
+            || std::mem::replace(&mut self.backdrop, backdrop) != backdrop;
         if rebuild || recut {
             self.damage = Regions::FULL;
         }
@@ -850,7 +854,7 @@ impl Raster {
         });
         if !covered {
             for row in y..bottom_edge {
-                pixels[row * w + x..row * w + right_edge].fill(0);
+                pixels[row * w + x..row * w + right_edge].fill(self.backdrop);
             }
         }
         // What was under each open layer, kept while the layer is painted over it: the pixels of its part of
@@ -1125,6 +1129,31 @@ mod tests {
         raster.software_regions(&mut parts, 64, 64, raster.damage);
         raster.software(&mut whole, 64, 64);
         assert!(parts == whole);
+    }
+    #[test]
+    fn what_no_primitive_covers_has_the_backdrop_of_its_frame() {
+        let (mut raster, mut scene) = (Raster::new(), Scene::<()>::default());
+        let mut frame = |raster: &mut Raster, backdrop: Option<u32>| {
+            scene.reset(Rect::new(8., 8., 16., 16.));
+            scene.quad(Rect::new(8., 8., 16., 16.), 0., 0xffffff);
+            if let Some(color) = backdrop {
+                scene.window_backdrop(color);
+            }
+            raster.prepare(&scene, 1.);
+        };
+        let mut pixels = [0x55; 32 * 32];
+        frame(&mut raster, Some(0x12_3456));
+        raster.software(&mut pixels, 32, 32);
+        let at = |pixels: &[u32], x: usize, y: usize| pixels[y * 32 + x] & 0xff_ffff;
+        assert_eq!(at(&pixels, 0, 0), 0x12_3456);
+        assert_eq!(at(&pixels, 31, 31), 0x12_3456);
+        assert_eq!(at(&pixels, 16, 16), 0xff_ffff);
+        // A frame that asks for none goes back to black, and the change alone repaints the whole window.
+        frame(&mut raster, None);
+        assert_eq!(raster.damage.clipped(32, 32).bounds().0, [0, 0, 32, 32]);
+        raster.software_regions(&mut pixels, 32, 32, raster.damage.clipped(32, 32));
+        assert_eq!(at(&pixels, 0, 0), 0);
+        assert_eq!(at(&pixels, 16, 16), 0xff_ffff);
     }
     #[test]
     fn a_cut_frame_is_opaque_inside_the_outline_and_clear_outside_it() {

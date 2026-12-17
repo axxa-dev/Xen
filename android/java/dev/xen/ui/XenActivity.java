@@ -208,8 +208,10 @@ public class XenActivity extends NativeActivity {
                 // Input connection at the consumer-painted caret, not a second text box.
                 setAlpha(0f);
                 setCursorVisible(false);
-                setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
             }
+            // The engine has no autofill contract: no field, a password least of all, is offered to an
+            // autofill service or a password manager until an application can say what a field is for.
+            setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
             setSaveEnabled(false);
             setPadding(0, 0, 0, 0);
             setSingleLine(kind != 2);

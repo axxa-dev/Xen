@@ -195,6 +195,7 @@ pub struct Scene<A> {
     senses: Vec<(Rect, usize, Sense<A>)>,
     window_border: f32,
     window_outline: Option<f32>,
+    window_backdrop: u32,
     described: Vec<Described<A>>,
     described_parent: Option<usize>,
     described_names: String,
@@ -221,6 +222,7 @@ impl<A> Default for Scene<A> {
             senses: vec![],
             window_border: 0.,
             window_outline: None,
+            window_backdrop: 0,
             described: vec![],
             described_parent: None,
             described_names: String::new(),
@@ -347,6 +349,7 @@ impl<A: Copy> Scene<A> {
         self.senses.clear();
         self.window_border = 0.;
         self.window_outline = None;
+        self.window_backdrop = 0;
         self.clear_interactions();
         self.text.clear();
         self.goo_shapes.clear();

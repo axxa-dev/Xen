@@ -466,6 +466,25 @@ impl Gpu {
         // One pass for a frame without layers. A layer is drawn on a texture of its own between the pass that
         // holds what is under it and the pass that composes it and goes on: paint order is the order of passes.
         let count = raster.instance_count() as u32;
+        // The same colour the instance shader writes for this value: an sRGB attachment takes it linear.
+        let linear = matches!(
+            self.config.format,
+            wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba8UnormSrgb
+        );
+        let channel = |shift: u32| {
+            let value = f64::from((raster.backdrop >> shift) as u8) / 255.;
+            match linear {
+                false => value,
+                true if value <= 0.04045 => value / 12.92,
+                true => ((value + 0.055) / 1.055).powf(2.4),
+            }
+        };
+        let backdrop = wgpu::Color {
+            r: channel(16),
+            g: channel(8),
+            b: channel(0),
+            a: 1.,
+        };
         let marks = raster
             .layers
             .iter()
@@ -484,7 +503,7 @@ impl Gpu {
                     ops: wgpu::Operations {
                         load: match (fresh, depth) {
                             (false, _) => wgpu::LoadOp::Load,
-                            (true, 0) => wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            (true, 0) => wgpu::LoadOp::Clear(backdrop),
                             (true, _) => wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                         },
                         store: wgpu::StoreOp::Store,

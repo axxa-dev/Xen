@@ -81,6 +81,7 @@ For disabled content, wrap the whole component in `Scene::inert` if it has no en
 | `scene.window_drag(rectangle)` | moves the window; double press toggles maximise; no event | no |
 | `scene.window_resize(border)` | outer border of an undecorated window resizes it; no event | no |
 | `scene.window_outline(radius)` | cuts the finished frame to rounded corners where the window can be seen through; no event | no |
+| `scene.window_backdrop(color)` | colours every pixel of the window the frame does not cover, also around the scene bounds; no event | no |
 
 D-0004 defines target resolution, press phases, capture and cancellation. In brief:
 
@@ -249,6 +250,7 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 - Use `Editor::paint` for ordinary fields. For `InputKind::Draft` and `Direct`, `painted()` is true: the consumer paints the text, selection and caret. The platform supplies input without a visible field or native pointer handling. A draft preserves multiline paste; Shift+Enter inserts a break and Enter requests submission. For a direct stream, take committed text with `Editor::drain`; it excludes pending composition and resets the buffer and selection.
 - A custom layout implements `Placement` in scene coordinates: `caret` anchors input UI, `contains` tests the hit region and `nearest` returns a UTF-8 byte offset at a grapheme boundary. Install it with `place_with`. Without it, geometry comes from `paint` or `set_caret`. The separate `xen-terminal` component uses this public contract; neither the engine nor the scene depends on it.
 - `Editor::reveal` paints an `InputKind::Password` readable while it is set and masked again when cleared. Only the picture changes: the keyboard is still told it is a password, and cut and copy still refuse it. Painted text is in the scene like any other text, so set it only while the person asked to see the secret.
+- On Android an editor is the platform's own text view placed over the field, so a password is typed into the system's password field: the keyboard does not learn from it and accessibility reads it masked. No editor of any kind is offered to autofill services or password managers; the engine has no autofill contract.
 
 ## Host and surface
 
@@ -264,6 +266,7 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 - `WindowKind::Popup` takes no keyboard focus when it opens. On X11 it is unmanaged (override-redirect, type notification) and stands where it was put; elsewhere the platform places it.
 - Android honours `WindowCommand::Close` and the renderer and ignores the rest; it has no file drop, no cursor and no window regions.
 - `transparent(true)` opens a window that can be seen through; `scene.window_outline(radius)` then cuts each frame that calls it to a rectangle with corners of that radius (logical scene pixels; the last call of a frame stands; a frame that does not call it is not cut, which is what a maximised or full-screen window wants). Paint the frame opaque to its full bounds first: Vulkan on Wayland and on X11 under a compositing manager, and the software renderer on X11, make the cut; OpenGL ES, the software renderer on Wayland, Android and a desktop that does not composite present the frame as painted. Scene content has no alpha of its own, and the cut-away corners still receive the pointer.
+- `scene.window_backdrop(color)` sets the colour of every pixel no primitive covers in this frame. The surface can be larger than the scene bounds: on Android the window lies under the status and navigation bars while the scene is composed for the content rectangle between them, so the backdrop is what shows behind those bars. It is black for a frame that does not call it; the last call of a frame decides; a changed backdrop repaints the whole window. All three presenters give the same pixels.
 - `xen::clipboard::read()` and `write()` are the path the editors use. A `Headless` host keeps its thread on a clipboard in memory. `clipboard::provide(Some(provider))` supplies one where the engine cannot reach the system's (Android); until then both report that nothing happened.
 - Dropped files arrive as paths decoded by `file_uri_path` from one already-split `file:` URI. It does not trim: another host, another scheme, a broken escape, an embedded NUL, surrounding text or any raw control character gives `None`. An escaped control character (`%0A`) is part of the name.
 

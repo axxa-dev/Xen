@@ -230,4 +230,16 @@ impl<A> Scene<A> {
     pub fn window_outline_radius(&self) -> Option<f32> {
         self.window_outline
     }
+
+    /// The colour of the window wherever this frame paints nothing: under what the scene leaves uncovered, and
+    /// around its bounds where the surface is larger than the content (an Android window lies under the status
+    /// and navigation bars). Black until a frame says otherwise; the last call of a frame decides.
+    pub fn window_backdrop(&mut self, color: u32) {
+        self.window_backdrop = color & 0x00ff_ffff;
+    }
+
+    /// The colour asked for this frame with [`window_backdrop`](Self::window_backdrop).
+    pub fn window_backdrop_color(&self) -> u32 {
+        self.window_backdrop
+    }
 }
