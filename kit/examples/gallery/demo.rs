@@ -191,7 +191,17 @@ impl Demo {
                 );
             }
             ("segments", 0) => press(app, s, l.segments.columns::<3>(0.)[0], Action::Mode(0))?,
-            ("segments", 1) => return verified(app.mode == 0, "wrong segment"),
+            ("segments", 1) => press(app, s, l.styles.columns::<5>(0.)[4], Action::Style(4))?,
+            ("segments", 2) => press(app, s, l.duration, Action::Duration)?,
+            ("segments", 3) => press(app, s, l.drops, Action::Drops)?,
+            ("segments", 4) => {
+                verified(
+                    app.mode == 0 && app.style == 4 && app.duration == 1 && app.drops == 1,
+                    "motion controls did not change",
+                )?;
+                press(app, s, l.styles.columns::<5>(0.)[0], Action::Style(0))?;
+            }
+            ("segments", 5) => return verified(app.style == 0, "default styles not restored"),
             ("pull switch", 0) => {
                 let free = l.pull.columns::<2>(0.)[0];
                 let point = center(free);

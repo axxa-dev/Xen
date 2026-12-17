@@ -86,11 +86,24 @@ impl Progress {
         duration: Duration,
         interval: Option<Duration>,
     ) -> f32 {
+        let (position, remaining) = self.advance(scene.now(), target, duration);
+        if !remaining.is_zero()
+            && let Some(step) = interval
+        {
+            scene.request_frame_in(remaining.min(step));
+        }
+        position
+    }
+
+    /// Sample at an explicit instant, returning linear progress and the exact time
+    /// remaining in the new direction, without requesting a frame. Use the scene's
+    /// instant, or a previous landing instant to start a queued trip on a late frame.
+    /// The old direction runs first. Zero duration snaps; changing speed keeps position.
+    pub fn advance(&mut self, now: Instant, target: bool, duration: Duration) -> (f32, Duration) {
         if duration.is_zero() {
             *self = Self::new(target);
-            return f32::from(target);
+            return (f32::from(target), Duration::ZERO);
         }
-        let now = scene.now();
         if let Some(last) = self.last {
             let elapsed = now.saturating_duration_since(last);
             self.position = if self.forward {
@@ -122,12 +135,7 @@ impl Progress {
             self.position
         };
         self.last = (!remaining.is_zero()).then_some(now);
-        if self.last.is_some()
-            && let Some(step) = interval
-        {
-            scene.request_frame_in(remaining.min(step));
-        }
-        self.position.div_duration_f32(duration)
+        (self.position.div_duration_f32(duration), remaining)
     }
 }
 

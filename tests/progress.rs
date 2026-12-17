@@ -95,3 +95,63 @@ fn the_first_target_can_reverse_a_full_initial_value() {
     assert_eq!(h.frame(), None);
     assert_eq!(h.app().value, 0.);
 }
+
+fn clock() -> Headless<Motion> {
+    let mut host = Headless::new(
+        Motion {
+            progress: Progress::default(),
+            goal: false,
+            duration: Duration::ZERO,
+            interval: None,
+            value: 0.,
+        },
+        1,
+        1,
+    );
+    host.frame();
+    host
+}
+
+#[test]
+fn explicit_samples_can_carry_a_late_frame_across_a_landing() {
+    let mut host = clock();
+    let start = host.scene().now();
+    let full = Duration::from_millis(100);
+    host.advance(Duration::from_millis(125));
+    host.frame();
+    let late = host.scene().now();
+    let mut p = Progress::default();
+    let (_, left) = p.advance(start, true, full);
+    assert_eq!(p.advance(late, true, full), (1., Duration::ZERO));
+    let mut next = Progress::default();
+    next.advance(start + left, true, full);
+    assert_eq!(
+        next.advance(late, true, full),
+        (0.25, Duration::from_millis(75))
+    );
+}
+
+#[test]
+fn reversal_at_landing_takes_the_whole_distance_and_zero_cancels_it() {
+    let mut host = clock();
+    let now = host.scene().now();
+    let full = Duration::from_millis(80);
+    let mut p = Progress::default();
+    p.advance(now, true, full);
+    host.advance(full);
+    host.frame();
+    assert_eq!(p.advance(host.scene().now(), false, full), (1., full));
+    host.advance(full / 2);
+    host.frame();
+    assert_eq!(p.advance(host.scene().now(), false, full), (0.5, full / 2));
+    assert_eq!(
+        p.advance(host.scene().now(), true, Duration::ZERO),
+        (1., Duration::ZERO)
+    );
+    host.advance(full / 2);
+    host.frame();
+    assert_eq!(
+        p.advance(host.scene().now(), true, full),
+        (1., Duration::ZERO)
+    );
+}

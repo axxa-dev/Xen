@@ -12,6 +12,7 @@ use std::{
 };
 
 mod goo;
+mod paint;
 
 // The atlas is a linear stream of tightly packed masks. A glyph can cross any
 // number of texture rows; no per-glyph padding, sampler or allocator is needed.
@@ -197,6 +198,12 @@ pub struct PrepareStats {
     pub glyphs_rasterized: usize,
     /// Merged coverage masks computed this frame, excluding reused masks.
     pub goos_rasterized: usize,
+    /// Visible gradient rectangles prepared for all presenters.
+    pub gradients: usize,
+    /// Visible outer and inset shadows prepared for all presenters.
+    pub shadows: usize,
+    /// Gradient and shadow parameter bytes to upload after the previous frame.
+    pub paint_bytes: usize,
     /// Atlas bytes to upload on a device that has the preceding frame.
     pub atlas_bytes: usize,
     /// Changed instance bytes, including small coalesced gaps.
@@ -230,6 +237,7 @@ struct TextRun {
 pub struct Raster {
     pub(crate) instances: Vec<Instance>,
     pub(crate) atlas: Atlas,
+    pub(crate) paints: paint::PaintTable,
     /// Live surfaces of this frame in paint order, each with the instance that draws it.
     pub(crate) surfaces: Vec<(usize, Surface)>,
     cache_budget: usize,
@@ -390,13 +398,7 @@ impl Raster {
         radius: f32,
         mask: [u32; 2],
     ) {
-        let bounds = [
-            rect[0].max(clip[0]).max(0.0),
-            rect[1].max(clip[1]).max(0.0),
-            rect[2].min(clip[2]),
-            rect[3].min(clip[3]),
-        ];
-        if bounds[0] < bounds[2] && bounds[1] < bounds[3] {
+        if let Some(bounds) = paint::clipped(rect, clip) {
             self.emit(Instance {
                 bounds,
                 rect,
@@ -415,6 +417,7 @@ impl Raster {
         self.previous_frame = self.frame;
         self.frame = FRAME.fetch_add(1, Ordering::Relaxed);
         self.used = 0;
+        self.paints.used = 0;
         self.stats = PrepareStats::default();
         self.damage = Regions::default();
         self.dirty.clear();
@@ -423,6 +426,7 @@ impl Raster {
         if !scale.is_finite() || scale <= 0.0 {
             self.damage = Regions::FULL;
             self.instances.clear();
+            self.paints.data.clear();
             self.runs.clear();
             self.pack_goos(0);
             return;
@@ -554,6 +558,33 @@ impl Raster {
                         );
                     }
                 }
+                Primitive::Gradient {
+                    rect,
+                    clip,
+                    radii,
+                    geometry,
+                    ref stops,
+                    opacity,
+                } => {
+                    if let Some(stops) = scene.gradient_stops.get(stops.clone()) {
+                        self.prepare_gradient(
+                            rect,
+                            clip,
+                            radii,
+                            crate::Gradient { geometry, stops },
+                            opacity,
+                            scale,
+                        );
+                    }
+                }
+                Primitive::Shadow {
+                    rect,
+                    clip,
+                    radii,
+                    shadow,
+                } => {
+                    self.prepare_shadow(rect, clip, radii, shadow, scale);
+                }
                 Primitive::Quad {
                     rect,
                     radii,
@@ -563,11 +594,7 @@ impl Raster {
                 } => {
                     let rect = edges(rect, scale);
                     let [l, t, r, b] = rect;
-                    let max = (r - l).min(b - t) * 0.5;
-                    let scaled = radii.0.map(|v| {
-                        let v = (v * scale).min(max);
-                        if v > 0.5 { v } else { 0. }
-                    });
+                    let scaled = paint::scaled_radii(radii, scale, rect);
                     let shown = (opacity.clamp(0., 1.) * 255.).round() as u32;
                     if shown == 0 {
                         continue;
@@ -768,6 +795,10 @@ impl Raster {
             self.close_layer(layer, 255);
         }
         self.runs.truncate(label);
+        self.paints.data.truncate(self.paints.used);
+        if self.paints.version == self.frame {
+            self.stats.paint_bytes = std::mem::size_of_val(self.paints.data.as_slice());
+        }
         self.pack_goos(goo);
         for removed in &self.instances[self.used..] {
             self.damage.include(removed.bounds);
@@ -932,6 +963,9 @@ impl Raster {
                         );
                     }
                 }
+            } else if item.mask[1] & (paint::RAMP | paint::SHADOW) != 0 {
+                self.paints
+                    .software(item, pixels, w, [left, top, right, bottom]);
             } else if stride != 0 {
                 let mut src = offset
                     + (top as f32 - item.rect[1]) as usize * stride

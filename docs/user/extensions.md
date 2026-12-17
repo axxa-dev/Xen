@@ -36,6 +36,47 @@ Use the smallest one that does the job.
 
 Implement `Element<A>` for a value built for one frame. `A` is the application's target identity; take the identities you register as arguments (`on_press(action)`, or a function `FnMut(Data) -> A` for one identity per item). Custom events follow [D-0005](../decisions/0005-components-and-custom-events.md).
 
+#### Writing a motion style
+
+A marker painter uses the **Element** port through `xen-kit`, not another engine hook. Add `xen` (package `xen-ui`) and `xen-kit` to the style crate. The kit never depends on it. The complete [Reach package](../../extensions/reach/) implements this public interface:
+
+```rust
+use xen::{Motion, Rect, Scene};
+use xen_kit::motion::{Frame, Style, Timing};
+
+#[derive(Clone, Copy, Default)]
+pub struct Reach { pub timing: Timing }
+
+impl<A: Copy> Style<A> for Reach {
+    fn timing(&self, _: Rect, _: Rect) -> Timing { self.timing }
+    fn paint(&self, scene: &mut Scene<A>, f: Frame) -> Option<Rect> {
+        let (f, orient) = f.horizontal();
+        let r = orient(Motion::Stretch.sample(f.from, f.to, f.t));
+        scene.quad(r, f.radius, f.ink);
+        Some(r)
+    }
+}
+```
+
+`timing` receives the two rectangles so that thin markers can choose different parameters. `paint` receives their scene coordinates, the linear fraction, ink and suggested corner radius. Draw the **whole** marker, including its resting picture (equal endpoints, fraction one). Return the area in which captions should contrast against it, or `None`. A reversal keeps the endpoints and decreases the fraction. No style reads a clock, registers targets, handles input or requests another frame. No style reference survives the frame.
+
+`Frame::horizontal` returns the trip expressed along the x axis and a mapping back to the original coordinates. `Frame::rest` makes a resting picture and `frame.endpoint()` normalizes the ends of a shorter leg. The same allocation-free helpers used by the built-ins are public: `Drops::positions` iterates over coordinates and stagger, `Goo::bar` and `Goo::blob` return optional shapes for `Scene::goo`, `Wave::sin` samples a wave, and `Elastic::sample` evaluates recoil. Do not retain frame references.
+
+For a fixed-seat transfer the default `exchange` calls the same painter on the outward and return legs and moves the two captions on return. Override `fn exchange(&self, scene: &mut Scene<A>, frame: Frame, words: Exchange<'_>)` for another choreography. Here `frame.from` is the free slot, `frame.to` the fixed slot, and `words` supplies measured incoming and outgoing glyphs, positions and inks. Either run can be empty. See the [pull painter](../../kit/src/motion/pull.rs). The gesture remains the switch's, regardless of painter.
+
+For a fixed seat both `timing` and `exchange` always receive the travel from the free slot to the fixed slot, in either Boolean direction. A style can draw each supplied `Glyph` with `words.letter` and `scene.clip` or delegate to `words.draw`. A custom control can also keep `Word::default()` per caption, call `word.layout(scene, theme, text, room, scale, '…')`, then lend `word.glyphs()` to its own `Exchange`. The buffer only grows when more visible characters are needed.
+
+```rust
+let reach = xen_reach::Reach { timing: Timing::millis(280) };
+let style: &dyn Style<Action> = &reach;
+Tabs::segmented(labels, index, &mut marker, theme)
+    .motion(style).on_select(Action::Choose).paint(scene, bar);
+Switch::new(Action::Monitor, on, theme).state(&mut state)
+    .motion(style).paint(scene, track);
+```
+
+The application supplies the action type, state and theme. Use `.reduced_motion(true)` on the control, not a second style implementation. Drive input, halfway pixels, reversals and idle deadlines through `Headless` as in [the external tests](../../extensions/reach/tests/controls.rs).
+
 ### Resource
 
 Return a resource of the engine and draw nothing. What cannot be read is an error with a reason, never an empty resource. For pixels the engine cannot produce itself (a video frame, a chart drawn by another library, a custom effect), render them yourself and hand them over as a `Surface` (pixels that change) or a `Picture` (pixels that stay).
@@ -61,9 +102,9 @@ File drops, the editor, window commands, gestures and the interface scale are no
 
 ## Rules every extension keeps
 
-1. **No look of its own.** Colours, sizes, radii, fonts, placement and durations are arguments. Give defaults only where a default is a fact (a ring of 240 frames), never where it is taste.
+1. **No application policy.** Colours, sizes, radii, fonts, placement and durations are arguments. A marker style may provide defaults for its own parameters, but each must be replaceable; input policy belongs to the control.
 2. **No names of applications, products or other extensions.** An extension works for an application it has never heard of.
-3. **No engine internals.** Use the public API of `xen-scene` and `xen-ui` only. If something is missing, the engine gains a general capability; the extension does not reach inside.
+3. **No engine internals.** Use public APIs only: `xen-scene`, `xen-ui` and, for marker painters, `xen_kit::motion`. If something is missing, the engine gains a general capability; the extension does not reach inside.
 4. **`#![forbid(unsafe_code)]` and `#![warn(missing_docs)]`.** State in the crate documentation what the package does not do.
 5. **Refuse what is not understood.** An error with a reason, not a fallback that looks like success.
 6. **A test of behaviour.** Drive it through `xen::Headless`: compose a frame, press, read pixels or the scene. No window, no GPU, no sleeping.
@@ -73,9 +114,11 @@ File drops, the editor, window commands, gestures and the interface scale are no
 ```sh
 python3 tools/new-extension.py charts element "Line and bar charts for the XEN UI engine"
 cargo nextest run -p xen-charts
+python3 tools/new-extension.py ripple motion "A travelling selection marker"
+cargo nextest run -p xen-ripple
 ```
 
-The script creates `extensions/charts/` as the crate `xen-charts` with the manifest in the workspace's form, the licence copies the gate compares, a README, and a small working extension of the chosen kind (`element`, `resource` or `companion`) with a passing test. Replace the starting point with your own; keep the shape.
+The script creates `extensions/<name>/` as the crate `xen-<name>` with the workspace manifest, licence copies, README and a working template (`element`, `motion`, `resource` or `companion`) with a passing test. The motion template is an Element-side helper, not a fourth port. Replace the starting point with your own; keep the shape.
 
 A package kept outside this repository is the same crate with the dependency on a published version instead of a path. Name it `xen-<what it is>` and add the keyword `xen-extension`, so that it can be found.
 

@@ -8,7 +8,10 @@ use std::{
     time::Duration,
 };
 use xen::{Align, Element, Event, Headless, Rect, Render, Role, Scene};
-use xen_kit::{Drip, PullState, PullSwitch, Theme};
+use xen_kit::{
+    Gesture, Interaction, Seat, Switch, SwitchState, Tabs, Theme,
+    motion::{Marker, Pull, Slime},
+};
 
 const LABELS: [&str; 3] = ["Day", "Week", "Month"];
 const W: u32 = 440;
@@ -27,8 +30,8 @@ struct Sample {
     control: Control,
     selected: usize,
     elapsed: u64,
-    drip: Drip,
-    pull: PullState,
+    drip: Marker,
+    pull: SwitchState,
 }
 
 impl Render for Sample {
@@ -40,26 +43,30 @@ impl Render for Sample {
         t.label(&format!("{}", self.elapsed), t.muted)
             .align(Align::End)
             .paint(s, view.at(0., 0., 54., view.h));
-        let bounds = view.at(66., 9., 360., PullSwitch::HEIGHT);
+        let bounds = view.at(66., 9., 360., Switch::CARRY_HEIGHT);
         match self.control {
-            Segments => xen_kit::Segments::new(&LABELS, self.selected, &mut self.drip, t)
+            Segments => Tabs::segmented(&LABELS, self.selected, &mut self.drip, t)
                 .on_select(|i| i)
                 .paint(s, bounds),
             PullLeft | PullRight => {
-                let switch = PullSwitch::new(
-                    0,
-                    ["Inbox", "Archive"],
-                    self.selected == 1,
-                    &mut self.pull,
-                    t,
-                )
-                .named("Mailbox");
-                let switch = if matches!(self.control, PullLeft) {
-                    switch.slime_left()
+                let seat = if matches!(self.control, PullLeft) {
+                    Seat::Left
                 } else {
-                    switch
+                    Seat::Right
                 };
-                switch.paint(s, bounds);
+                Switch::new(0, self.selected == 1, t)
+                    .state(&mut self.pull)
+                    .interaction(Interaction::Both)
+                    .gesture(Gesture {
+                        settle: Duration::from_millis(1700),
+                        ..Gesture::default()
+                    })
+                    .labels(["Inbox", "Archive"])
+                    .carry(seat)
+                    .free_only()
+                    .motion(&Pull::DEFAULT)
+                    .named("Mailbox")
+                    .paint(s, bounds);
             }
         }
         None
@@ -97,11 +104,12 @@ fn sheet(
     interrupt: Option<usize>,
     scale: u32,
 ) -> io::Result<()> {
-    let duration = if matches!(control, Segments) {
-        1150
+    let timing = if matches!(control, Segments) {
+        Slime::DEFAULT.timing
     } else {
-        1700
+        Pull::DEFAULT.timing
     };
+    let duration = timing.duration.as_millis() as u64;
     let reverse = interrupt == Some(from);
     let follow = interrupt.is_some() && !reverse;
     let total = if reverse {
@@ -132,8 +140,8 @@ fn sheet(
         control,
         selected: from,
         elapsed: 0,
-        drip: Drip::default(),
-        pull: PullState::default(),
+        drip: Marker::default(),
+        pull: SwitchState::default(),
     };
     let mut host = Headless::new(app, w, h).with_scale(scale as f32);
     assert!(host.frame().is_none());

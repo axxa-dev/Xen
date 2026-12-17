@@ -1,0 +1,16 @@
+[package]
+name="xen-reach"
+version="0.1.0"
+edition="2024"
+publish=false
+description="A leading-edge selection marker for the XEN component kit"
+license.workspace=true
+rust-version.workspace=true
+readme="README.md"
+keywords=["gui","ui","xen-extension"]
+categories=["gui"]
+[lib]
+name="xen_reach"
+[dependencies]
+xen={package="xen-ui",path="../..",version="0.1.0",default-features=false}
+xen-kit={path="../../kit",version="0.1.0",default-features=false}

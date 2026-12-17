@@ -5,7 +5,10 @@ use xen::{
     Element, Event, Headless, KeyValue, Keystroke, NamedKey, Primitive, Rect, Render, Role, Scene,
     Typeface, Value,
 };
-use xen_kit::{Drip, PullState, PullSwitch, Theme};
+use xen_kit::{
+    Gesture, Interaction, Seat, Switch, SwitchState, Tabs, Theme,
+    motion::{self, Brush, Slime},
+};
 
 const LABELS: [&str; 4] = ["A", "B", "C", "D"];
 const W: usize = 320;
@@ -29,8 +32,8 @@ struct Lab {
     kind: Kind,
     selected: usize,
     reduced: bool,
-    drip: Drip,
-    pull: PullState,
+    drip: motion::Marker,
+    pull: SwitchState,
     theme: Theme,
 }
 
@@ -43,23 +46,31 @@ impl Render for Lab {
                 s,
                 view,
                 Rect::new(4. + self.selected as f32 * 78., 4., 78., 50.),
-                t.accent,
+                Brush {
+                    ink: t.accent,
+                    radius: t.radius,
+                },
+                &Slime::DEFAULT,
                 self.reduced,
             ),
-            Segments => xen_kit::Segments::new(&LABELS, self.selected, &mut self.drip, t)
+            Segments => Tabs::segmented(&LABELS, self.selected, &mut self.drip, t)
                 .reduced_motion(self.reduced)
                 .on_select(Action::Choose)
                 .paint(s, view),
-            Pull => PullSwitch::new(
-                Action::Toggle,
-                ["A", "B"],
-                self.selected == 1,
-                &mut self.pull,
-                t,
-            )
-            .named("View")
-            .reduced_motion(self.reduced)
-            .paint(s, view),
+            Pull => Switch::new(Action::Toggle, self.selected == 1, t)
+                .state(&mut self.pull)
+                .interaction(Interaction::Both)
+                .gesture(Gesture {
+                    settle: ms(1700),
+                    ..Gesture::default()
+                })
+                .labels(["A", "B"])
+                .carry(Seat::Right)
+                .free_only()
+                .motion(&motion::Pull::DEFAULT)
+                .named("View")
+                .reduced_motion(self.reduced)
+                .paint(s, view),
         }
         None
     }
@@ -88,8 +99,8 @@ fn lab(kind: Kind, selected: usize) -> Headless<Lab> {
             kind,
             selected,
             reduced: false,
-            drip: Drip::default(),
-            pull: PullState::default(),
+            drip: motion::Marker::default(),
+            pull: SwitchState::default(),
             theme,
         },
         W as u32,
@@ -153,6 +164,9 @@ fn picture(s: &Scene<Action>) -> Vec<Draw> {
             ),
             Primitive::Image { .. } | Primitive::Surface { .. } | Primitive::Shape { .. } => {
                 panic!("a component may not bake the animation into a picture or a shape")
+            }
+            Primitive::Gradient { .. } | Primitive::Shadow { .. } => {
+                panic!("the marker must use its supplied ink, not an extra paint effect")
             }
             Primitive::LayerStart | Primitive::LayerEnd { .. } => {
                 panic!("a component may not hide a jump in the motion behind a layer")
@@ -381,16 +395,25 @@ fn segment_retargets_but_pull_ignores_keyboard_and_pointer_until_landing() {
 #[test]
 fn mirroring_moves_only_the_free_target_and_keeps_parent_scroll_ownership() {
     let mut scene = Scene::default();
-    let mut state = PullState::default();
+    let mut state = SwitchState::default();
     let theme = Theme {
         regular: Some(Typeface::new(ttf_noto_sans::REGULAR).unwrap()),
         ..Theme::dark()
     };
-    let bounds = Rect::new(0., 0., 320., PullSwitch::HEIGHT);
+    let bounds = Rect::new(0., 0., 320., Switch::CARRY_HEIGHT);
     scene.reset(bounds);
     scene.on_scroll(bounds, Action::Choose(0));
-    PullSwitch::new(Action::Toggle, ["One", "Two"], false, &mut state, &theme)
-        .slime_left()
+    Switch::new(Action::Toggle, false, &theme)
+        .state(&mut state)
+        .interaction(Interaction::Both)
+        .gesture(Gesture {
+            settle: ms(1700),
+            ..Gesture::default()
+        })
+        .labels(["One", "Two"])
+        .carry(Seat::Left)
+        .free_only()
+        .motion(&motion::Pull::DEFAULT)
         .paint(&mut scene, bounds);
     assert_eq!(scene.control_at(80., 29.), None);
     assert_eq!(scene.control_at(240., 29.), Some(Action::Toggle));
@@ -438,13 +461,23 @@ fn ink_follows_the_painted_marker_not_the_requested_selection() {
 
 #[test]
 fn marker_moves_with_its_origin_without_starting_a_transition() {
-    let mut drip = Drip::default();
+    let mut drip = motion::Marker::default();
     let mut s = Scene::<()>::default();
     let view = Rect::new(0., 0., 400., 160.);
     let target = Rect::new(12., 8., 90., 40.);
     let mut paint = |dx| {
         s.reset(view);
-        drip.paint(&mut s, view.at(dx, 20., 280., 58.), target, 0x556677, false);
+        drip.paint(
+            &mut s,
+            view.at(dx, 20., 280., 58.),
+            target,
+            Brush {
+                ink: 0x556677,
+                radius: 0.,
+            },
+            &Slime::DEFAULT,
+            false,
+        );
         assert!(s.next_frame().is_none());
         assert_eq!(s.goo_shapes.len(), 13);
         s.goo_shapes[0].0
@@ -466,12 +499,22 @@ fn thin_rails_keep_their_ink_and_move_along_either_axis() {
                 Rect::new(x, 8., 24., 2.)
             }
         };
-        let mut marker = Drip::default();
+        let mut marker = motion::Marker::default();
         let mut scene = Scene::<()>::default();
         let mut raster = xen::Raster::new();
         let mut paint = |at, x, reduced| {
             scene.reset_at(view, start + ms(at));
-            marker.paint(&mut scene, view, target(x), 0xffffff, reduced);
+            marker.paint(
+                &mut scene,
+                view,
+                target(x),
+                Brush {
+                    ink: 0xffffff,
+                    radius: 0.,
+                },
+                &Slime::DEFAULT,
+                reduced,
+            );
             raster.prepare(&scene, 1.);
             let mut pixels = vec![0; 128 * 128];
             raster.software(&mut pixels, 128, 128);
@@ -495,7 +538,7 @@ fn thin_rails_keep_their_ink_and_move_along_either_axis() {
 
 #[test]
 fn a_layout_change_from_a_full_marker_to_a_rail_ends_the_old_leg() {
-    let mut drip = Drip::default();
+    let mut drip = motion::Marker::default();
     let mut scene = Scene::<()>::default();
     let start = std::time::Instant::now();
     let view = Rect::new(0., 0., 320., 60.);
@@ -503,7 +546,17 @@ fn a_layout_change_from_a_full_marker_to_a_rail_ends_the_old_leg() {
     let full = Rect::new(100., 2., 90., 40.);
     for (at, target) in [(0, view), (0, full), (700, full), (710, rail)] {
         scene.reset_at(view, start + ms(at));
-        drip.paint(&mut scene, view, target, 0xabcdef, false);
+        drip.paint(
+            &mut scene,
+            view,
+            target,
+            Brush {
+                ink: 0xabcdef,
+                radius: 0.,
+            },
+            &Slime::DEFAULT,
+            false,
+        );
     }
     assert_eq!(scene.next_frame(), None);
     assert!(matches!(scene.primitives.as_slice(), [Primitive::Quad { rect, .. }] if *rect == rail));
@@ -514,7 +567,7 @@ fn a_layout_change_from_a_full_marker_to_a_rail_ends_the_old_leg() {
 #[test]
 fn a_moving_slime_outside_the_view_requests_no_frame_and_catches_up() {
     use std::time::Instant;
-    type State = (Drip, PullState);
+    type State = (motion::Marker, SwitchState);
     let theme = Theme {
         regular: Some(Typeface::new(ttf_noto_sans::REGULAR).unwrap()),
         ..Theme::dark()
@@ -531,20 +584,28 @@ fn a_moving_slime_outside_the_view_requests_no_frame_and_catches_up() {
                     &mut s,
                     bounds,
                     Rect::new(4. + selected as f32 * 78., 4., 78., 50.),
-                    theme.accent,
+                    Brush {
+                        ink: theme.accent,
+                        radius: theme.radius,
+                    },
+                    &Slime::DEFAULT,
                     false,
                 ),
-                Segments => xen_kit::Segments::new(&LABELS, selected, &mut state.0, &theme)
+                Segments => Tabs::segmented(&LABELS, selected, &mut state.0, &theme)
                     .on_select(Action::Choose)
                     .paint(&mut s, bounds),
-                Pull => PullSwitch::new(
-                    Action::Toggle,
-                    ["A", "B"],
-                    selected == 1,
-                    &mut state.1,
-                    &theme,
-                )
-                .paint(&mut s, bounds),
+                Pull => Switch::new(Action::Toggle, selected == 1, &theme)
+                    .state(&mut state.1)
+                    .interaction(Interaction::Both)
+                    .gesture(Gesture {
+                        settle: ms(1700),
+                        ..Gesture::default()
+                    })
+                    .labels(["A", "B"])
+                    .carry(Seat::Right)
+                    .free_only()
+                    .motion(&motion::Pull::DEFAULT)
+                    .paint(&mut s, bounds),
             }
             (s.next_frame(), picture(&s))
         };

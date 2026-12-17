@@ -109,17 +109,23 @@ impl Theme {
 
     /// Make a label in `color` at [`Theme::text_size`], using the regular face or the frame chain.
     pub fn label<'a>(&'a self, text: &'a str, color: u32) -> Label<'a> {
+        self.label_at(text, self.text_size, color)
+    }
+    pub(crate) fn label_at<'a>(&'a self, text: &'a str, size: f32, color: u32) -> Label<'a> {
         match &self.regular {
-            Some(face) => face.label(text, self.text_size, color),
-            None => Label::new(text, self.text_size, color),
+            Some(face) => face.label(text, size, color),
+            None => Label::new(text, size, color),
         }
     }
 
     /// Make a label in `color` at [`Theme::text_size`], preferring the strong face, then regular, then the bold frame chain.
     pub fn strong_label<'a>(&'a self, text: &'a str, color: u32) -> Label<'a> {
+        self.strong_label_at(text, self.text_size, color)
+    }
+    pub(crate) fn strong_label_at<'a>(&'a self, text: &'a str, size: f32, color: u32) -> Label<'a> {
         match self.strong.as_ref().or(self.regular.as_ref()) {
-            Some(face) => face.label(text, self.text_size, color),
-            None => Label::new(text, self.text_size, color).bold(),
+            Some(face) => face.label(text, size, color),
+            None => Label::new(text, size, color).bold(),
         }
     }
 
@@ -151,6 +157,18 @@ impl Theme {
         id: A,
         accent_fill: Option<u32>,
     ) {
+        self.control_surface(s, r, radius, id, accent_fill);
+        s.control(r, id);
+    }
+
+    pub(crate) fn control_surface<A: Copy + Eq>(
+        &self,
+        s: &mut Scene<A>,
+        r: Rect,
+        radius: f32,
+        id: A,
+        accent_fill: Option<u32>,
+    ) {
         let fill = match (
             accent_fill,
             s.feedback.pressed == Some(id),
@@ -165,6 +183,5 @@ impl Theme {
         };
         let outline = (s.feedback.focused == Some(id)).then_some(self.focus);
         self.panel(s, r, radius, fill, outline);
-        s.control(r, id);
     }
 }

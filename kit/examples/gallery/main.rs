@@ -7,13 +7,27 @@ use xen::{
     Scene, WindowCommand, element, run_with_renderer,
 };
 use xen_kit::{
-    Button, Dialog, Drip, Glide, GlideState, List, OverflowLine, PopupPlacement, PopupSide,
-    PullState, PullSwitch, Segments, Slider, Strip, StripState, Switch, Tabs, TextField, Theme,
+    Button, Dialog, Gesture, Glide, GlideState, Interaction, List, OverflowLine, PopupPlacement,
+    PopupSide, Seat, Slider, Strip, StripState, Switch, SwitchState, Tabs, TextField, Theme,
     Tooltip, TooltipState,
+    motion::{Marker, Pull, Slide, Slime, Snap, Style},
 };
 
 const OUTPUTS: [&str; 3] = ["Studio", "Headphones", "Stream"];
 const MODES: [&str; 3] = ["Mono", "Stereo", "Spatial"];
+const STYLES: [&str; 5] = ["Auto", "None", "Slide", "Slime", "Pull"];
+const DURATIONS: [(&str, u64); 4] = [
+    ("Default time", 0),
+    ("350 ms", 350),
+    ("900 ms", 900),
+    ("2,200 ms", 2200),
+];
+const COUNTS: [(&str, usize); 4] = [
+    ("12 drops", 12),
+    ("4 drops", 4),
+    ("No drops", 0),
+    ("20 drops", 20),
+];
 const PRESETS: [&str; 10] = [
     "Warm tape",
     "Clear voice",
@@ -38,6 +52,9 @@ enum Action {
     Output(usize),
     Mode(usize),
     Mix,
+    Style(usize),
+    Duration,
+    Drops,
     Name,
     Hint,
     Bank,
@@ -64,9 +81,13 @@ struct Gallery {
     level: f32,
     output: usize,
     mode: usize,
-    marker: Drip,
+    marker: Marker,
+    style: usize,
+    duration: usize,
+    drops: usize,
+    monitor_state: SwitchState,
     wet: bool,
-    pull: PullState,
+    pull: SwitchState,
     name: Editor,
     editing: bool,
     name_state: Name,
@@ -92,6 +113,9 @@ struct Layout {
     panel: Rect,
     segments: Rect,
     pull: Rect,
+    styles: Rect,
+    duration: Rect,
+    drops: Rect,
 }
 
 impl Layout {
@@ -108,6 +132,9 @@ impl Layout {
             panel: r.at(306., 216., 368., 288.),
             segments: r.at(80., 658., 384., 52.),
             pull: r.at(516., 658., 384., 52.),
+            styles: r.at(330., 34., 350., 32.),
+            duration: r.at(330., 74., 171., 32.),
+            drops: r.at(509., 74., 171., 32.),
         }
     }
 }
@@ -146,12 +173,12 @@ impl Render for Gallery {
         }
         match (target, event) {
             (Action::Pin, Event::Press) => self.pinned = !self.pinned,
-            (Action::Monitor, _) => {
-                let Some(on) = Switch::toggled(&event, self.monitor) else {
-                    return false;
-                };
-                self.monitor = on;
+            (Action::Monitor, _) => return self.monitor_state.handle(&event, &mut self.monitor),
+            (Action::Style(i), Event::Press) => self.style = i,
+            (Action::Duration, Event::Press) => {
+                self.duration = (self.duration + 1) % DURATIONS.len()
             }
+            (Action::Drops, Event::Press) => self.drops = (self.drops + 1) % COUNTS.len(),
             (Action::Mute, Event::Press) => self.level = 0.,
             (Action::Level, _) => {
                 let Some(value) = Slider::changed(&event, LEVEL) else {
@@ -217,7 +244,38 @@ impl Render for Gallery {
             .paint(s, r.at(80., 34., 400., 26.));
         self.title
             .strong_label("Mix console", t.text)
-            .paint(s, r.at(80., 64., 580., 48.));
+            .paint(s, r.at(80., 64., 242., 48.));
+        Tabs::new(&STYLES, self.style, t)
+            .on_select(Action::Style)
+            .paint(s, layout.styles);
+        for (id, text, bounds) in [
+            (
+                Action::Duration,
+                DURATIONS[self.duration].0,
+                layout.duration,
+            ),
+            (Action::Drops, COUNTS[self.drops].0, layout.drops),
+        ] {
+            Button::new(id, t.label(text, t.text).align(Align::Center), t).paint(s, bounds);
+        }
+        let mut slide = Slide::default();
+        let mut slime = Slime::default();
+        let mut pull = Pull::default();
+        let ms = DURATIONS[self.duration].1;
+        if ms != 0 {
+            for timing in [&mut slide.timing, &mut slime.timing, &mut pull.timing] {
+                timing.duration = Duration::from_millis(ms);
+            }
+        }
+        slime.drops.count = COUNTS[self.drops].1;
+        pull.drops.count = slime.drops.count;
+        let motion: Option<&dyn Style<Action>> = match self.style {
+            1 => Some(&Snap),
+            2 => Some(&slide),
+            3 => Some(&slime),
+            4 => Some(&pull),
+            _ => None,
+        };
         let (pin, ink) = if self.pinned {
             ("Pinned", t.on_accent)
         } else {
@@ -262,6 +320,8 @@ impl Render for Gallery {
             .align(Align::End)
             .paint(s, r.at(278., 273., 100., 30.));
         Switch::new(Action::Monitor, self.monitor, t)
+            .state(&mut self.monitor_state)
+            .motion(motion.unwrap_or(&Snap))
             .named("Monitoring")
             .paint(s, layout.monitor);
         t.strong_label("Output level", t.text).paint(s, left(336.));
@@ -350,10 +410,21 @@ impl Render for Gallery {
         t.strong_label(PRESETS[self.preset], t.accent)
             .align(Align::End)
             .paint(s, status);
-        Segments::new(&MODES, self.mode, &mut self.marker, t)
+        Tabs::segmented(&MODES, self.mode, &mut self.marker, t)
+            .motion(motion.unwrap_or(&slime))
             .on_select(Action::Mode)
             .paint(s, layout.segments);
-        PullSwitch::new(Action::Mix, ["Dry", "Wet"], self.wet, &mut self.pull, t)
+        Switch::new(Action::Mix, self.wet, t)
+            .state(&mut self.pull)
+            .interaction(Interaction::Both)
+            .gesture(Gesture {
+                settle: Duration::from_millis(1700),
+                ..Gesture::default()
+            })
+            .labels(["Dry", "Wet"])
+            .carry(Seat::Right)
+            .free_only()
+            .motion(motion.unwrap_or(&pull))
             .named("Effects mix")
             .paint(s, layout.pull);
 
@@ -445,9 +516,13 @@ fn main() -> Result<ExitCode, String> {
         level: 25.,
         output: 0,
         mode: 1,
-        marker: Drip::default(),
+        marker: Marker::default(),
+        style: 0,
+        duration: 0,
+        drops: 0,
+        monitor_state: SwitchState::default(),
         wet: false,
-        pull: PullState::default(),
+        pull: SwitchState::default(),
         name: Editor::new(InputKind::Text, ""),
         editing: false,
         name_state: Name::Empty,

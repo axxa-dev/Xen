@@ -2691,6 +2691,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "xen-reach"
+version = "0.1.0"
+dependencies = [
+ "xen-kit",
+ "xen-ui",
+]
+
+[[package]]
 name = "xen-scene"
 version = "0.1.0"
 

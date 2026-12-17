@@ -55,21 +55,22 @@ mod dialog;
 mod field;
 mod glide;
 mod list;
+pub mod motion;
 mod popup;
-mod slime;
 mod strip;
+mod switch;
 mod theme;
 mod tooltip;
 
 pub use button::Button;
-pub use controls::{Slider, Switch, Tabs};
+pub use controls::{SegmentLook, Slider, TabLook, Tabs};
 pub use dialog::Dialog;
 pub use field::TextField;
 pub use glide::{Glide, GlideState, OverflowLine};
 pub use list::{List, ListRow};
 pub use popup::{PopupPlacement, PopupSide};
-pub use slime::{Drip, PullState, PullSwitch, Segments};
 pub use strip::{Strip, StripItem, StripState};
+pub use switch::{Gesture, Interaction, Seat, Switch, SwitchLook, SwitchState};
 pub use theme::Theme;
 pub use tooltip::{Tooltip, TooltipState};
 

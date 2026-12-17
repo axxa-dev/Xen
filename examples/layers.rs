@@ -2,11 +2,15 @@
 //!
 //! A layer fades as a whole ([`Scene::opacity`]): the stripe and the text stay as strong against the card as in
 //! the last column, however far the card itself has faded into the background.
+//! The next row shows a three-stop fill and a radial veil, with outer and inset
+//! shadows. The last row shows a clipped fade and a ramp crossing texture rows.
 #[cfg(not(target_os = "android"))]
 use xen::*;
 
 #[cfg(not(target_os = "android"))]
-struct Cards;
+struct Cards {
+    many: [GradientStop; 301],
+}
 
 #[cfg(not(target_os = "android"))]
 impl Render for Cards {
@@ -39,6 +43,59 @@ impl Render for Cards {
                 s.label(card.x + 10., card.y + 12., 16., true, 0x102030, "Layer");
             });
         }
+        let panel = Rect::new(20., 184., 201., 61.);
+        let corners = [18., 4., 14., 0.];
+        let glow = Shadow {
+            offset: (4., 6.),
+            blur: 12.,
+            spread: 2.,
+            color: 0x00a0ff,
+            opacity: 0.75,
+            inset: false,
+        };
+        let stops = [
+            GradientStop::new(1.2, 0x0000ff, 1.),
+            GradientStop::new(0.5, 0x00ff00, 1.),
+            GradientStop::new(-0.2, 0xff0000, 1.),
+        ];
+        s.shadow(panel, corners, glow);
+        s.quad(
+            panel,
+            corners,
+            Gradient::linear((0.5, 30.5), (200.5, 30.5), &stops),
+        );
+        let right = Rect::new(248., 184., 201., 61.);
+        s.veil(
+            right,
+            18.,
+            Gradient::radial((100.5, 30.5), 100., &stops),
+            0.8,
+        );
+        s.shadow(
+            right,
+            18.,
+            Shadow {
+                inset: true,
+                color: 0x000000,
+                ..glow
+            },
+        );
+        let lower = Rect::new(20., 284., 201., 61.);
+        let fade = [
+            GradientStop::new(0., 0xff0000, 1.),
+            GradientStop::new(1., 0x0000ff, 0.),
+        ];
+        s.clip(Rect::new(48., 270., 148., 96.), |s| {
+            s.opacity(0.5, |s| {
+                s.shadow(lower, 12., glow);
+                s.quad(lower, 12., Gradient::linear((0.5, 0.5), (0.5, 60.5), &fade));
+            })
+        });
+        s.quad(
+            Rect::new(248., 284., 201., 61.),
+            12.,
+            Gradient::linear((0.5, 0.), (200.5, 0.), &self.many),
+        );
         None
     }
 }
@@ -52,12 +109,17 @@ fn main() -> Result<(), String> {
         .transpose()?;
     run_with_options(
         WindowOptions::new("Layers")
-            .size(470., 160.)
+            .size(470., 368.)
             .min_size(None)
             .resizable(false)
             .decorations(false)
             .renderer(backend.map(Renderer::Exact).unwrap_or_default()),
-        Cards,
+        Cards {
+            many: std::array::from_fn(|i| {
+                let level = (i * 255 / 300) as u32;
+                GradientStop::new(i as f32 / 300., ((255 - level) << 16) | level, 1.)
+            }),
+        },
     )
 }
 

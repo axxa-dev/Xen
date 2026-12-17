@@ -9,7 +9,7 @@ What each concept means and what the engine guarantees. The reasons are in `deci
 | State | Application model | Application | As long as the application runs |
 | Frame | One composition of the scene from state | Engine requests, application composes | Until the next composition |
 | Scene | Primitives + interaction map, in logical coordinates | Engine (reused memory) | One frame |
-| Primitive | A clipped `Quad`, `Text`, `Image`, `Surface`, `Shape` or `Goo`, or an ordered layer boundary | Scene | One frame |
+| Primitive | A clipped `Quad`, `Gradient`, `Shadow`, `Text`, `Image`, `Surface`, `Shape` or `Goo`, or an ordered layer boundary | Scene | One frame |
 | Element | Value that paints and declares its interactions | Whoever constructs it | Consumed at paint time |
 | Component | Function or structure that composes elements | Its author, in any crate | Composition takes place within a frame; the application chooses the structure’s lifetime |
 | Identity | `Copy + Eq` value naming a target | Application | Stable across frames |
@@ -29,6 +29,7 @@ What each concept means and what the engine guarantees. The reasons are in `deci
 - The scene provides a shared instant through `scene.now()`; the caller explicitly passes it to `Transition::update`.
 - Until reset, the scene retains the shortest delay requested through `request_frame_in(delay)`, including inertia and the request returned by `Render::render`. The host schedules the deadline at least 8 ms after the frame timestamp, if representable.
 - `Progress::new(initial).update(scene, target, duration, interval)` reads only the scene instant. Keep the value between frames. True moves toward one, false toward zero. A reversal samples the old direction first; the return takes just the fraction of a full traversal already covered. A changed duration preserves position, zero snaps. `Some(step)` schedules the lesser of the step and the remaining travel; `None` samples without a deadline. Easing belongs to the caller.
+- `Progress::advance(now, target, duration)` is the same sampling operation without a frame request. It returns the linear fraction and the exact remaining `Duration` in the new direction. Use `scene.now()` or a previous leg’s known landing instant; a late sample saturates at the endpoint. Zero duration snaps even in flight.
 
 ## Order and clipping
 
@@ -56,9 +57,9 @@ The application owns the model and supplies stable actions (`A: Copy + Eq`). Pai
 | Component and constructor | Event form and use |
 |---|---|
 | `Button::new(action: A, child: E, theme: &'a Theme) -> Self` | Direct: `Event::Press` on the supplied action. Child controls take priority. `.primary()` selects the accent surface; the child supplies its foreground. `.enabled(false)` paints the disabled surface and child through `Scene::inert`. `.bare()` paints no surface in any state and keeps the target, feedback identity, focus ring, description and disabled shielding; the child reads `scene.feedback` and draws its own chrome. `.named(..)` names a button whose child paints no text. |
-| `Switch::new(id: A, on: bool, theme: &'a Theme) -> Self` | At input: `Switch::toggled(event: &Event, on: bool) -> Option<bool>` returns the opposite value on press. Give it `.named(..)`: it paints no text. |
+| `Switch::new(id: A, on: bool, theme: &'a Theme) -> Self` | At input: `Switch::toggled(&event, on)` returns the opposite value on press. Add `.named(..)` for an unlabelled switch. With `.state(&mut state)` forward every event for this identity to `SwitchState::handle(&event, &mut on)` and return the consumed flag. |
 | `Slider::new(id: A, value: f32, range: RangeInclusive<f32>, theme: &'a Theme) -> Self` | At input: `Slider::changed(event: &Event, range: RangeInclusive<f32>) -> Option<f32>` maps horizontal position in the captured bounds to the range, clamping at the ends. Accept drag start to capture; cancellation returns `None`. Pointer only; give it `.named(..)`. |
-| `Tabs::new(labels: &'a [&'a str], selected: usize, theme: &'a Theme) -> Self` | At composition: `.on_select<A: Copy + Eq>(self, action: impl FnMut(usize) -> A) -> impl Element<A>` binds each tab’s index to its own press action. The mapper runs exactly once per visible tab, in ascending order, while painting. |
+| `Tabs::new(labels: &'a [&'a str], selected: usize, theme: &'a Theme) -> Self` | `.on_select(action)` binds one action per visible tab, once in ascending order. `.appearance(TabLook::Segmented)` shares a panel; `Tabs::segmented(labels, selected, &mut marker, theme)` adds that appearance and the default Slime motion. Out-of-range selection gives the first cell for a segmented panel and no selection for flat tabs. |
 | `TextField::new(id: A, editor: &'a mut Editor, theme: &'a Theme) -> Self` | A press requests activation. At input, `TextField::changed<'a>(event: &Event, editor: &'a Editor) -> Option<&'a str>` and `TextField::submitted<'a>(event: &Event, editor: &'a Editor) -> Option<&'a str>` borrow the current text on `Input::Type` and `Input::Submit` respectively. |
 | `List::new(id: A, state: &'a mut ListState, count: usize, row_height: f32, theme: &'a Theme) -> Self` | Both. Finish with `.row(self, paint: impl FnMut(&mut Scene<A>, ListRow<A>)) -> impl Element<A>`; `ListRow` carries `index`, `bounds`, `selected` and `action`. Rows are passive by default: the list clips, scrolls and calls the painter, and registers no target and paints no fill per row. Every visible row is described as a `ListItem` named by what it paints, with a target only when selectable. `.on_select<F: FnMut(usize) -> A>(self, action: F)` makes rows selectable: one press target per visible row, hover and selection fills, and the resolved identity in `ListRow::action`; the mapper runs exactly once per visible row, in ascending order. For the separate scroll identity, `List::scrolled(event: &Event, state: &mut ListState) -> bool` reports whether the position changed. |
 | `Strip::new(id, &mut StripState, widths, gap, line_step)` | `.item(paint)` gives each visible `StripItem` once in order with unclipped bounds and a selection flag. Child controls own their identities. `.selected(Some(index))` reveals on a change of index, measured span or viewport, not every frame. `.named` gives the list a stable name. `Strip::scrolled(&event, &mut state)` consumes changes from scrolling or a release-only swipe. A strip that fits has no scroll registration. |
@@ -237,9 +238,17 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 
 ## Veils
 
-- `Scene::quad` and `Scene::veil` take a single radius or four radii `[top_left, top_right, bottom_right, bottom_left]`. Each is clamped between zero and half the shorter side. The resulting `Primitive::Quad` has one `Radii` value; clipping never moves a corner and translucent pixels are covered once, including at the internal joins (D-0025).
-- `Scene::veil(rect, radius, color, opacity)` is a quad that lets what is under it show through: a scrim over a page, a pressed or disabled look, a shadow. `opacity` runs from zero (nothing is drawn, and no primitive is kept) to one (the same as `Scene::quad`). Rounded corners are softened by the same opacity.
+- `Scene::quad` and `Scene::veil` take a single radius or four radii `[top_left, top_right, bottom_right, bottom_left]`. Each is clamped between zero and half the shorter side. Clipping never moves a corner. A solid fill records one `Primitive::Quad` (D-0025), a ramp one `Primitive::Gradient`.
+- `Scene::veil(rect, radii, paint, opacity)` multiplies coverage, including stop alpha, by the clamped opacity. Zero records nothing; one is the same as `Scene::quad`.
 - A frame made only of opaque, square quads is still drawn by the opaque pipeline; one veil in it uses the blending one for that frame.
+
+## Gradients and shadows
+
+- Pass `Gradient::linear(start, end, &stops)` or `Gradient::radial(center, radius, &stops)` anywhere a rectangle accepts `Paint`. Locations are **logical units from the uncut rectangle's top left**, not fractions of its size. Linear position is the projection onto the directed segment; radial position is distance from the center divided by radius. Nonfinite coordinates, coincident line endpoints and nonpositive or nonfinite radial radii draw nothing. `Shape` remains a one-ink resource.
+- `GradientStop::new(position, rgb, opacity)` uses straight `0xRRGGBB` and separate opacity. Nonfinite stops are ignored, both numeric fractions are clamped to 0..=1 and stops are stably ordered. The first and last colours extend beyond the stop interval. At coincident positions the last wins, allowing hard transitions. One stop is constant; an empty or fully transparent ramp is omitted. The call copies stop values, not references, into `scene.gradient_stops`; reuse the source slice freely.
+- Interpolation is in premultiplied sRGB code values and alpha. A transparent endpoint does not tint its opaque neighbour. A deterministic 8×8 ordered threshold anchored to the original physical rectangle quantizes the ramp into 8-bit channels; a shallow ramp mixes adjacent levels rather than stepping in broad bands. Neither clipping nor frame time changes the pattern.
+- `Scene::shadow(rect, radii, Shadow { offset, blur, spread, color, opacity, inset })` draws only a shadow, never a fill or a target. Use zero offset for a glow. Offset and signed spread are logical distances. An outer shadow expands the translated caster by spread, softens it, then subtracts the original rounded coverage. An inset shadow shrinks the translated hole by spread and subtracts its softened coverage from the original. Negative spread reverses the expansion. A collapsed outer caster draws nothing; a collapsed hole covers the original silhouette.
+- Blur is a reach, not Gaussian sigma. At signed distance `d` from the translated edge (positive outside), coverage is `t²(3−2t)` where `t = clamp(0.5 − d/(2·blur), 0, 1)`. At or below half a physical pixel use a one-pixel antialiased edge. Negative blur becomes zero. Nonfinite shadow inputs are rejected. Shadow opacity is clamped to 0..=1. Clipping applies to the result: the halo of an offscreen caster can still be visible. The same layer opacity and damage rules apply to both effects.
 
 ## Layers
 
@@ -330,8 +339,18 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 - Behavior on unverified platforms.
 
 
-### Element composition and pull input
+### Element composition
 
 A background paints before its child and adds no target. Padding changes the bounds passed to the child. A centered aspect fit never crops. Clipping confines both paint and targets. Wrapper order matters: a press around a padded child includes the padding, whereas a padded press target does not. These are value compositions, not retained layout nodes.
 
-PullState handles one activation per landing. A press while moving is discarded, not queued. In contrast, a Segments marker may reverse immediately. See D-0018.
+### Selection motion and switch input
+
+[D-0028](decisions/0028-motion-styles.md) separates the model, gesture, layout and marker. `Switch::state(&mut switch_state)`, `Tabs::marker(&mut marker)`, `List::marker(&mut marker)` and `Strip::marker(&mut marker, theme)` accept `.motion(&style)` and `.reduced_motion(bool)` before their final painting or content call. Bind each state to one stable control. The optional marker replaces the selected-row fill with a leading rail on a list or adds a bottom rail above a strip’s children (`.thickness(width)`, default theme stroke). Passive rows still have no fill or target; the strip adds no child actions. A standalone `Marker::paint` takes a local rectangle relative to its current origin.
+
+`Snap` draws the destination immediately. `Slide` travels linearly in 180 ms by default. `Slime` drains, gathers and recoils over 1,150 ms, or moves thin rails (≤4 units) over 420 ms. `Pull` extends a tendril and settles over 1,700 ms. All moving styles default to a 16 ms interval. Parameters and easing belong to the style. A [custom style](user/extensions.md#writing-a-motion-style) supplies both resting and moving pixels, not input or scheduling. The gallery changes style, duration and drop count live.
+
+At a target change, descriptions, labels’ semantic selection and model values update immediately. The picture retraces a return to the source; only the newest third target follows the active trip. At exactly the landing the current request wins, after it the queued trip has already advanced. A style or speed change retains linear phase, not necessarily geometry. The first target, invalidated endpoints, zero duration and reduced motion settle immediately. A hidden marker requests no frames and catches up on return.
+
+`Interaction::Press` is the ordinary pointer/keyboard switch. `Pull` accepts only an inward drag and is pointer-only. `Both` also accepts a press, tap and either arrow while focused. A scroll parent keeps drag ownership. Without carry, drag toward the opposite rest. `.labels([off,on])` supplies two captions; `.carry(Seat::Right)` or `Left` fixes the selected seat and transports the next word. `.free_only()` limits the target to the unselected half. These options work independently of the style, including `Snap`.
+
+`Gesture` defaults to at least 24 units inward with horizontal displacement greater than vertical. In Both mode an inside release with both displacements below 24 counts as a tap. Set `tap_slop` separately for shorter drags. A captured start is consumed but makes no selection; cancellation never changes the value. Drag-capable input discards duplicate activation until composition. `settle` defaults to zero: an explicit nonzero window locks additional input after the change, discards gestures started while busy and snaps external corrections. The window does not depend on visual duration. Reduced motion clears it.

@@ -23,6 +23,8 @@ pub(crate) struct Gpu {
     viewport: wgpu::Buffer,
     instances: wgpu::Buffer,
     atlas: wgpu::Texture,
+    paints: wgpu::Texture,
+    paint_version: usize,
     bindings: wgpu::BindGroup,
     uploaded: AtlasCursor,
     instance_frame: usize,
@@ -172,7 +174,21 @@ impl Gpu {
             mapped_at_creation: false,
         });
         let instances = instance_buffer(&device, 4096);
-        let (atlas, bindings) = bind_atlas(&device, &pipeline, &viewport, 64);
+        let atlas = table_texture(
+            &device,
+            ATLAS_WIDTH as u32,
+            64,
+            wgpu::TextureFormat::R8Unorm,
+            "Glyph coverage",
+        );
+        let paints = table_texture(
+            &device,
+            PAINT_WIDTH,
+            1,
+            wgpu::TextureFormat::Rgba32Uint,
+            "Paint parameters",
+        );
+        let bindings = bind_atlas(&device, &pipeline, &viewport, &atlas, &paints);
         // Transparent, for every draw range that ends without a live surface.
         let blank = bind_surface(&device, &pipeline, 1, 1).1;
         let cut = match alpha {
@@ -197,6 +213,8 @@ impl Gpu {
             viewport,
             instances,
             atlas,
+            paints,
+            paint_version: 0,
             bindings,
             uploaded: AtlasCursor::default(),
             instance_frame: 0,
@@ -214,6 +232,7 @@ impl Gpu {
 
     fn upload(&mut self, raster: &Raster) -> Result<(), String> {
         let rows = raster.atlas.rows();
+        let mut rebind = false;
         if rows > self.atlas.height() {
             let limit = self.device.limits().max_texture_dimension_2d;
             if rows > limit {
@@ -221,13 +240,74 @@ impl Gpu {
                     "Glyph atlas needs {rows} rows, device supports {limit}"
                 ));
             }
-            (self.atlas, self.bindings) = bind_atlas(
+            self.atlas = table_texture(
+                &self.device,
+                ATLAS_WIDTH as u32,
+                rows.next_power_of_two().min(limit),
+                wgpu::TextureFormat::R8Unorm,
+                "Glyph coverage",
+            );
+            rebind = true;
+            self.uploaded = AtlasCursor::default();
+        }
+        if self.paint_version != raster.paints.version {
+            let data = &raster.paints.data;
+            let width = PAINT_WIDTH as usize;
+            let rows = data.len().div_ceil(width);
+            if rows > self.paints.height() as usize {
+                let limit = self.device.limits().max_texture_dimension_2d;
+                if rows > limit as usize {
+                    return Err(format!(
+                        "Paint table needs {rows} rows, device supports {limit}"
+                    ));
+                }
+                self.paints = table_texture(
+                    &self.device,
+                    PAINT_WIDTH,
+                    (rows as u32).next_power_of_two().min(limit),
+                    wgpu::TextureFormat::Rgba32Uint,
+                    "Paint parameters",
+                );
+                rebind = true;
+            }
+            // Write the final partial row separately rather than allocating padding.
+            let whole = data.len() / width;
+            let (full, tail) = data.split_at(whole * width);
+            for (records, y, w, h) in [
+                (full, 0, PAINT_WIDTH, whole as u32),
+                (tail, whole as u32, tail.len() as u32, 1),
+            ] {
+                if records.is_empty() {
+                    continue;
+                }
+                self.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        origin: wgpu::Origin3d { x: 0, y, z: 0 },
+                        ..self.paints.as_image_copy()
+                    },
+                    bytemuck::cast_slice(records),
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(w * 16),
+                        rows_per_image: None,
+                    },
+                    wgpu::Extent3d {
+                        width: w,
+                        height: h,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+            self.paint_version = raster.paints.version;
+        }
+        if rebind {
+            self.bindings = bind_atlas(
                 &self.device,
                 &self.pipeline,
                 &self.viewport,
-                rows.next_power_of_two().min(limit),
+                &self.atlas,
+                &self.paints,
             );
-            self.uploaded = AtlasCursor::default();
         }
         if let Some((y, pixels)) = raster.atlas.changes(&mut self.uploaded) {
             self.queue.write_texture(
@@ -717,30 +797,45 @@ fn instance_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     })
 }
 
-fn bind_atlas(
+// Integer texels retain the exact f32 bits, indices and packed RGB of
+// software paint records without a fragment storage buffer on GL.
+const PAINT_WIDTH: u32 = 256;
+
+fn table_texture(
     device: &wgpu::Device,
-    pipeline: &wgpu::RenderPipeline,
-    viewport: &wgpu::Buffer,
+    width: u32,
     height: u32,
-) -> (wgpu::Texture, wgpu::BindGroup) {
-    let atlas = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("Glyph coverage"),
+    format: wgpu::TextureFormat,
+    label: &str,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
         size: wgpu::Extent3d {
-            width: ATLAS_WIDTH as u32,
+            width,
             height,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R8Unorm,
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
         texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
-    });
+    })
+}
+
+fn bind_atlas(
+    device: &wgpu::Device,
+    pipeline: &wgpu::RenderPipeline,
+    viewport: &wgpu::Buffer,
+    atlas: &wgpu::Texture,
+    paints: &wgpu::Texture,
+) -> wgpu::BindGroup {
     let view = atlas.create_view(&Default::default());
-    let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("Viewport and glyphs"),
+    let paint_view = paints.create_view(&Default::default());
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("Viewport, glyphs and paint parameters"),
         layout: &pipeline.get_bind_group_layout(0),
         entries: &[
             wgpu::BindGroupEntry {
@@ -751,9 +846,12 @@ fn bind_atlas(
                 binding: 1,
                 resource: wgpu::BindingResource::TextureView(&view),
             },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&paint_view),
+            },
         ],
-    });
-    (atlas, bindings)
+    })
 }
 
 fn bind_surface(

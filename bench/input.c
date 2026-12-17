@@ -642,6 +642,10 @@ static void kit_piece(Display *d, Window root, const char *name) {
     kit_click(d, 700, 346);
     kit_color(d, root, name, 91, 530, 346, KIT_ACCENT);
     kit_color(d, root, name, 92, 530, 218, KIT_CONTROL);
+    // kit_click parked the pointer outside. The shortcuts strip also scrolls,
+    // so Home and End need a hovered region. Stay off the sampled row.
+    XTestFakeMotionEvent(d, -1, 700, 218, 0);
+    XFlush(d);
     key(d, XK_End);
     kit_color(d, root, name, 93, 530, 346, KIT_CONTROL);
     key(d, XK_Home);

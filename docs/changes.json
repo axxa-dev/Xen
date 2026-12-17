@@ -1,6 +1,12 @@
 {
  "unreleased": {
   "Added": [
+   "Linear and radial `Gradient` fills with alpha stops and ordered dithering in `Scene::quad` and `Scene::veil` (D-0029).",
+   "`Scene::shadow` draws analytic outer shadows, coloured glows and inset rims for rounded rectangles.",
+   "`PrepareStats` reports visible gradient and shadow counts and paint parameter upload bytes.",
+   "`Progress::advance(now, target, duration)` returns linear progress and exact remaining time without requesting a frame; `update` delegates to it.",
+   "`xen_kit::motion`: open `Style` contract and configurable `Snap`, `Slide`, `Slime` and `Pull` for switches, tabs, selectable list and strip rails, and standalone markers. The gallery controls style, time and drops live.",
+   "`xen-reach` demonstrates an external style. The `motion` template of `tools/new-extension.py` starts one under the Element port.",
    "`Gestures::scroll_ratio` and `swipe_ratio` tune gesture direction independently. `Scene::scroll_targets_at` exposes the shield-bounded candidates at a point.",
    "Kit `Glide::sample` gives a caller-controlled round trip for text within an existing target.",
    "Kit `OverflowLine` with `GlideState` supports hover, focus, touch, automatic travel, reduced motion and manual scrolling.",
@@ -36,7 +42,6 @@
    "Rustdoc for every public item in all five crates; `#![warn(missing_docs)]` everywhere. The README is the crate documentation of `xen-ui` and its example is compiled as a doctest.",
    "Manifests declare `license = \"Apache-2.0\"`, `rust-version = \"1.92\"`, descriptions and categories.",
    "`Primitive::Goo` and `Scene::goo(color, soft, halo, shapes)`: rounded shapes merged into one body in one ink (Gaussian of the union coverage cut at a threshold), with an optional glow; rasterized once per frame into a coverage mask shared by software, OpenGL and Vulkan, free while unchanged (D-0018).",
-   "`xen-kit`: `Drip` (slime marker), `Segments` (labelled choice with the marker) and `PullSwitch` with `PullState` (two-way switch that swallows the free word), ported from the Peersus selector.",
    "Element::padded, clipped, aspect_ratio, background and overlay, plus Rect::fit_aspect (D-0020).",
    "`Typeface::weight(u16)`: a position on a variable face's weight axis (`wght`). Measuring, shaping and drawing follow it, every weight of one face shares its bytes, and a face without the axis is drawn as it is. `Primitive::Text` carries the `weight` of its run.",
    "`WindowCommand` implements `Debug`, so an application's action type that holds one can derive it.",
@@ -64,9 +69,11 @@
    "`Scene::window_backdrop(color)`: the colour of every pixel a frame does not cover, including the part of an Android surface under the system bars. Black unless asked for.",
    "Companions: `Extension<A>` and `Extend::with` attach a package to a run beside the application. It sees keys, contacts and targeted events first, paints under and over the application, and follows frames, window state and backend. Works on every host, `Headless` included (D-0024).",
    "`xen-meter` (`extensions/meter/`): a companion that measures what the frames of a run cost; it paints only with a painter the application gives it.",
-   "`tools/new-extension.py`: starts an extension package of one of the three kinds (element, resource, companion) with a passing test. Guide: `docs/user/extensions.md`."
+   "`tools/new-extension.py`: starts an Element, motion style, resource or companion with a passing test. Guide: `docs/user/extensions.md`."
   ],
   "Changed": [
+   "Exhaustive `Primitive` matches must handle `Gradient` and `Shadow`. Existing RGB rectangle calls remain valid. See `docs/user/migrations/0003-upstreamed-components.md`.",
+   "BREAKING (D-0028): use `motion::Marker` instead of `Drip`, `Tabs::segmented` instead of `Segments`, and a state-bound `Switch` with `SwitchState` instead of `PullSwitch` and `PullState`. Input, captions, fixed seat, lock and motion are independent. See `docs/user/migrations/0004-motion-styles.md`.",
    "Nested scrolling (D-0027): drag locks the first matching axis after slop and carries momentum there. Vertical wheel travel over a horizontal strip now scrolls the enclosing page; Shift+wheel selects the strip.",
    "Text with a named face is shaped once per line and reused at every size, scale and position (`Typeface::keep_shaped` bounds what is kept): scrolling a page of shaped text no longer shapes it again each frame.",
    "BREAKING (D-0025): match `Primitive::Quad { radii: Radii([tl, tr, br, bl]), .. }` instead of `radius`. Scalar painting calls still work. See `docs/user/migrations/0003-upstreamed-components.md`.",
@@ -103,8 +110,8 @@
    "Android: moving focus from one editor to another no longer closes the keyboard (the host defers hiding while a press is unresolved, and the Java field is replaced only after the new one has focus).",
    "Android 12 and later: a cancelled keyboard animation is no longer reported as a dismissal.",
    "Android: a password field also asks the keyboard for no suggestions.",
-   "`Drip`, `Segments` and `PullSwitch` no longer request frames while entirely outside the clip; a slime that is scrolled away mid-motion catches up from the clock when it returns.",
-   "PullSwitch ignores repeated input until the free word lands. Route its events through PullState::handle instead of Switch::toggled. Inward drags activate outside parent scroll regions."
+   "Selection markers do not request frames outside the clip and catch up from the scene clock on return.",
+   "`SwitchState::handle` rejects duplicate transfers during the caller’s optional `Gesture::settle` window, independent of style. A parent scroll region keeps drag ownership."
   ],
   "Development": [
    "`sh tools/gate.sh [--demo] [--probes]` is the delivery gate; tests run with cargo-nextest in both font configurations.",

@@ -58,6 +58,8 @@ impl Rect {
         x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
     }
 }
+mod paint;
+pub use paint::{Gradient, GradientGeometry, GradientStop, Paint, Shadow};
 mod resource;
 pub use resource::{Picture, Resource, Surface};
 mod shape;
@@ -132,6 +134,32 @@ pub enum Primitive {
         /// Limit drawing to this scene rectangle without moving the corners.
         clip: Rect,
     },
+    /// A rounded rectangle with an application-supplied colour ramp.
+    Gradient {
+        /// Full rectangle before clipping.
+        rect: Rect,
+        /// Four independent corner radii.
+        radii: Radii,
+        /// Ramp in rectangle-local units.
+        geometry: GradientGeometry,
+        /// Normalized stops in [`Scene::gradient_stops`].
+        stops: std::ops::Range<usize>,
+        /// Overall opacity, multiplied by each stop's opacity.
+        opacity: f32,
+        /// The scene clip does not move the ramp.
+        clip: Rect,
+    },
+    /// A softened outer silhouette or inset rim, evaluated directly per pixel.
+    Shadow {
+        /// Original rectangle, before offset and spread.
+        rect: Rect,
+        /// Original clockwise corner radii.
+        radii: Radii,
+        /// Geometry and ink for the shadow.
+        shadow: Shadow,
+        /// Scene clip, which may include the glow but not its source.
+        clip: Rect,
+    },
     /// One merged, softened body with an optional glow of the same ink.
     Goo {
         /// Bounds including filter margins, before clipping.
@@ -191,6 +219,8 @@ pub struct Scene<A> {
     /// Rounded rectangles for this frame's [`Primitive::Goo`] ranges.
     /// Keep referenced indices valid until the frame is consumed.
     pub goo_shapes: Vec<(Rect, f32)>,
+    /// Normalized stop ranges for this frame's [`Primitive::Gradient`] operations.
+    pub gradient_stops: Vec<GradientStop>,
     /// Application zoom, before the system DPI transform.
     pub ui_scale: f32,
     /// Physical pixels per system logical unit, as the host reports it for this frame; one
@@ -227,6 +257,7 @@ impl<A> Default for Scene<A> {
             primitives: vec![],
             text: String::new(),
             goo_shapes: vec![],
+            gradient_stops: vec![],
             ui_scale: 1.,
             system_scale: 1.,
             text_scale: 1.,
@@ -373,6 +404,7 @@ impl<A: Copy> Scene<A> {
         self.clear_interactions();
         self.text.clear();
         self.goo_shapes.clear();
+        self.gradient_stops.clear();
         self.clip = viewport;
     }
 
@@ -470,26 +502,35 @@ impl<A: Copy> Scene<A> {
         self.clip.intersect(rect)
     }
 
-    /// Fill the visible part of `rect` with opaque `0xRRGGBB`. Give one radius or
-    /// four clockwise from the top left. Each is clamped to half the short side.
-    pub fn quad(&mut self, rect: Rect, radii: impl Into<Radii>, color: u32) {
-        self.veil(rect, radii, color, 1.);
+    /// Fill with `0xRRGGBB` or a [`Gradient`]. Give one radius or four clockwise
+    /// from the top left. Each is clamped to half the short side.
+    pub fn quad<'a>(&mut self, rect: Rect, radii: impl Into<Radii>, paint: impl Into<Paint<'a>>) {
+        self.veil(rect, radii, paint, 1.);
     }
 
-    /// Like [`Self::quad`], letting what is under it show through: `opacity` runs from zero,
-    /// which draws nothing, to one, which is the opaque fill.
-    pub fn veil(&mut self, rect: Rect, radii: impl Into<Radii>, color: u32, opacity: f32) {
+    /// As [`Self::quad`], multiplying coverage (including stop alpha) by `opacity`.
+    pub fn veil<'a>(
+        &mut self,
+        rect: Rect,
+        radii: impl Into<Radii>,
+        paint: impl Into<Paint<'a>>,
+        opacity: f32,
+    ) {
         let clip = self.clip;
         let visible = clip.intersect(rect);
         if visible.w > 0. && visible.h > 0. && opacity > 0. {
-            let maximum = rect.w.min(rect.h) * 0.5;
-            self.primitives.push(Primitive::Quad {
-                rect,
-                radii: Radii(radii.into().0.map(|r| r.max(0.).min(maximum))),
-                color,
-                opacity: opacity.min(1.),
-                clip,
-            })
+            let radii = radii.into().clamped(rect);
+            let opacity = opacity.min(1.);
+            match paint.into() {
+                Paint::Solid(color) => self.primitives.push(Primitive::Quad {
+                    rect,
+                    radii,
+                    color,
+                    opacity,
+                    clip,
+                }),
+                Paint::Gradient(ramp) => self.gradient(rect, radii, ramp, opacity),
+            }
         }
     }
 

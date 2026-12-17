@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Start an extension package of the XEN engine.
 
-    python3 tools/new-extension.py <name> <element|resource|companion> "<what it is, one line>"
+    python3 tools/new-extension.py <name> <element|motion|resource|companion> "<what it is, one line>"
 
 Creates `extensions/<name>/` as the crate `xen-<name>` (library `xen_<name>`), with a working starting point of
 the chosen kind and a test of it, and adds it to the workspace. Nothing else is touched; an existing directory
-is never written to. The three kinds are described in `docs/user/extensions.md`.
+is never written to. The three ports and the motion template are described in docs/user/extensions.md.
 """
 import re
 import shutil
@@ -49,8 +49,98 @@ HEAD = '''#![forbid(unsafe_code)]
 
 SCENE = 'xen-scene={path="../../core",version="0.1.0"}'
 ENGINE = 'xen={package="xen-ui",path="../..",version="0.1.0"}'
+KIT = 'xen-kit={path="../../kit",version="0.1.0",default-features=false}'
 
 KINDS = {
+    # A motion style is an Element painting policy, not another host port.
+    "motion": {
+        "dependencies": ENGINE.removesuffix("}") + ",default-features=false}\n" + KIT,
+        "usage": '''Supply a Reach to a state-bound switch, tabs, list, strip or a standalone marker. It paints only the marker and owns no input or clock. The leading edge moves first on either axis.
+
+```rust
+use xen::{Element, Rect, Scene};
+use xen_kit::{Switch, SwitchState, Theme, motion::Timing};
+use xen_{lib}::Reach;
+
+let mut scene = Scene::default();
+let mut state = SwitchState::default();
+let bounds = Rect::new(0., 0., 80., 32.);
+scene.reset(bounds);
+let style = Reach { timing: Timing::millis(240) };
+Switch::new(1, false, &Theme::dark()).state(&mut state)
+    .motion(&style).paint(&mut scene, bounds);
+assert_eq!(scene.control_at(40., 16.), Some(1));
+```''',
+        "source": '''use xen::{Motion, Rect, Scene};
+use xen_kit::motion::{Frame, Style, Timing};
+
+/// A marker whose leading edge moves first. The control supplies colour and radius.
+#[derive(Clone, Copy, Default)]
+pub struct Reach {
+    /// Travel duration and maximum delay between moving frames.
+    pub timing: Timing,
+}
+
+impl<A: Copy> Style<A> for Reach {
+    fn timing(&self, _: Rect, _: Rect) -> Timing {
+        self.timing
+    }
+
+    fn paint(&self, scene: &mut Scene<A>, frame: Frame) -> Option<Rect> {
+        let (frame, orient) = frame.horizontal();
+        let rect = orient(Motion::Stretch.sample(frame.from, frame.to, frame.t));
+        scene.quad(rect, frame.radius, frame.ink);
+        Some(rect)
+    }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use xen::{Element, Event, Headless, Render};
+    use xen_kit::{Switch, SwitchState, Theme};
+
+    #[derive(Default)]
+    struct App {
+        on: bool,
+        state: SwitchState,
+    }
+
+    impl Render for App {
+        type Action = ();
+        fn render(&mut self, scene: &mut Scene<()>, bounds: Rect) -> Option<Duration> {
+            Switch::new((), self.on, &Theme::dark())
+                .state(&mut self.state)
+                .motion(&Reach { timing: Timing::millis(200) })
+                .paint(scene, bounds);
+            None
+        }
+        fn event(&mut self, _: (), event: Event) -> bool {
+            self.state.handle(&event, &mut self.on)
+        }
+    }
+
+    #[test]
+    fn leading_edge_arrives_before_the_trailing_edge_leaves() {
+        let mut h = Headless::new(App::default(), 80, 32);
+        h.frame();
+        h.click(40., 16.);
+        h.frame();
+        h.advance(Duration::from_millis(100));
+        h.frame();
+        let ink = Theme::dark().on_accent;
+        let pixels = h.pixels();
+        for x in [16, 64] { assert_eq!(pixels[16 * 80 + x] & 0xffffff, ink); }
+        h.advance(Duration::from_millis(100));
+        assert_eq!(h.frame(), None);
+        let pixels = h.pixels();
+        assert_ne!(pixels[16 * 80 + 16] & 0xffffff, ink);
+        assert_eq!(pixels[16 * 80 + 64] & 0xffffff, ink);
+    }
+}
+''',
+    },
     # A component: depends on the scene vocabulary only, so it works on any host of it.
     "element": {
         "dependencies": SCENE + "\n[dev-dependencies]\n" + ENGINE,

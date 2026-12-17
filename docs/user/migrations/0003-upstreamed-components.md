@@ -100,3 +100,28 @@ Use `once = true` for one touch trip, false for hover. No target is registered. 
 **Before, standalone:** keep a line's rollover, tap, scroll position and automatic/manual flags separately; manually disable clipping for a held caption.
 
 **Now:** retain `GlideState` per stable ID and use `OverflowLine::new(id, &mut state, text, glide, line_step, theme).automatic(always).reduced_motion(reduced).resting(short_label).paint(s, slot)`. Route that identity's events to `OverflowLine::changed(&event, &mut state)`. Call `state.finish_frame()` after each frame if the line can be omitted. Call `state.reset()` when rebinding it. Measure the short label with your own ellipsis policy; without one the line is clipped. Manual scrolling overrides motion, pages use the viewport width, and drag is horizontal. The full label stays in `Role::Text`. For static disclosure while pressed, offer the full text directly to `Tooltip::new` at the top level, using the visible anchor and optionally a pre-wrapped label. No need to change `scene.text_scale`.
+
+## Rectangle gradients and glows
+
+**Before:** clip a rounded button into many solid bands, interpolate colours in the application and draw several expanded rectangles for a glow.
+
+**Now:** keep a stop array in the model or use a constant. Supply positions in the original rectangle's **local logical units**. Choose your own colour, direction, opacity and shadow geometry. For example:
+
+```rust
+use xen::{Gradient, GradientStop, Shadow};
+
+let stops = [
+    GradientStop::new(0., start_rgb, 1.),
+    GradientStop::new(midpoint, middle_rgb, 1.),
+    GradientStop::new(1., end_rgb, end_alpha),
+];
+let ramp = Gradient::linear((0., 0.), (rect.w, rect.h), &stops);
+s.shadow(rect, radii, Shadow {
+    offset: (0., 0.), blur, spread, color: glow_rgb, opacity: glow_alpha, inset: false,
+});
+s.veil(rect, radii, ramp, fill_alpha);
+```
+
+Use `s.quad(rect, radii, ramp)` when the stops already carry all the desired opacity. For a circular ramp use `Gradient::radial(center, radius, &stops)`. Stops need no frame allocation: the descriptor borrows your slice and the scene reuses its own storage. Supplying them in increasing order avoids reordering. Transparent stops interpolate without a colour fringe; the engine dithers the output, so neighbouring samples can differ by one level.
+
+Draw an outer shadow **before** the fill and an inset one **after** it. A tight clip around the button still cuts off the halo: paint outside that clip, inside the enclosing viewport. To fade the complete button, put the shadow, fill and label together inside `s.opacity`. The blur radius controls the reach of a smooth distance falloff, not a blur-pass count. No hit region is added. Direct scene inspectors must handle `Primitive::Gradient` (stop range in `scene.gradient_stops`) and `Primitive::Shadow`. Existing scalar RGB calls and `Shape` ink are unchanged.

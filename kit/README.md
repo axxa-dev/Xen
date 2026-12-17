@@ -1,6 +1,6 @@
 # xen-kit
 
-Standard components for the XEN UI engine: buttons, switches, sliders, tabs, animated segments and pull switches, text fields, lists, variable-width strips, overflowing lines, dialogs and tooltips. Appearance comes from an explicit `Theme` or caller-painted content.
+Standard components for the XEN UI engine: buttons, switches, sliders, tabs, text fields, lists, variable-width strips, overflowing lines, dialogs and tooltips. Appearance comes from an explicit `Theme` or caller-painted content. Selection motion is an independent, extensible painter.
 
 The kit is written only against the public API of [`xen-ui`](https://crates.io/crates/xen-ui); the engine does not depend on it. Components are values built and consumed inside one frame. The application owns the model and the action identities, and reads a component's meaning from the engine event with functions such as `Switch::toggled` or `Slider::changed`. Every control describes its role, name and value in the scene.
 
@@ -10,41 +10,55 @@ cargo run --release -p xen-kit --example gallery
 
 ## Animated choices
 
-Keep a separate marker and pull state in the application, not in the frame.
-A selection changes immediately; the picture follows it. A reversal retraces
-the same animation and only the newest third target follows the current trip.
+Keep one `SwitchState` or `motion::Marker` per animated control in the application. Bind it each frame; change the borrowed style or its fields without replacing the state. The gallery's Auto setting shows each original default. Choose None, Slide, Slime or Pull, change the trip duration and drop count, then operate the ordinary switch, segmented tabs and word transfer. A change during a trip preserves its linear phase.
 
 ```rust
 use xen::{Element, Event, Rect, Scene};
-use xen_kit::{Drip, PullState, PullSwitch, Segments, Theme};
+use xen_kit::{Interaction, Seat, Switch, SwitchState, TabLook, Tabs, Theme};
+use xen_kit::motion::{Marker, Pull, Slime, Snap, Timing};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Action { Section(usize), Mode }
+enum Action { Section(usize), Monitor, Mode }
 
 let theme = Theme::dark();
-let mut marker = Drip::default();
-let mut pull = PullState::default();
+let mut marker = Marker::default();
+let mut monitor = SwitchState::default();
+let mut mode = SwitchState::default();
 let mut scene = Scene::default();
-let view = Rect::new(0., 0., 340., 124.);
+let view = Rect::new(0., 0., 340., 180.);
 scene.reset(view);
-Segments::new(&["Day", "Week", "Month"], 0, &mut marker, &theme)
-    .on_select(Action::Section)
-    .paint(&mut scene, view.band(0., 52.));
-PullSwitch::new(Action::Mode, ["Inbox", "Archive"], false, &mut pull, &theme)
-    .named("Mailbox")
-    .paint(&mut scene, view.band(64., PullSwitch::HEIGHT));
+
+// Select the chrome and the motion separately.
+let mut slime = Slime { timing: Timing::millis(800), ..Slime::default() };
+slime.drops.count = 8;
+Tabs::new(&["Day", "Week", "Month"], 0, &theme)
+    .appearance(TabLook::Segmented).marker(&mut marker).motion(&slime)
+    .on_select(Action::Section).paint(&mut scene, view.band(0., 52.));
+
+// Ordinary press, with the pull painter but no drag handling.
+Switch::new(Action::Monitor, false, &theme).named("Monitor")
+    .state(&mut monitor).motion(&Pull::DEFAULT)
+    .paint(&mut scene, view.at(0., 60., 70., 36.));
+
+// The opposite combination: a pull gesture and a fixed seat, no animation.
+Switch::new(Action::Mode, false, &theme).named("Mailbox")
+    .state(&mut mode).interaction(Interaction::Both)
+    .labels(["Inbox", "Archive"]).carry(Seat::Right).free_only().motion(&Snap)
+    .paint(&mut scene, view.band(110., Switch::CARRY_HEIGHT));
 let mut second = false;
-assert!(pull.handle(&Event::Press, &mut second));
+assert!(mode.handle(&Event::Press, &mut second));
 assert!(second);
 ```
 
-On `Event::Press`, use the index carried by `Action::Section` or apply
-`pull.handle(&event, &mut second)` for all `Action::Mode` events, including drag phases. Return its consumed flag; a second activation is ignored until landing. Pass the new value back at the next
-composition. Use `.reduced_motion(true)` on either control to snap without
-requesting a frame. For a marker alone, `Drip::paint` takes a local target
-rectangle and the container's origin. The drip lasts 1,150 ms; the pull lasts
-1,700 ms. The latter uses clipped letter reveals and the shared goo filter;
-see `PullSwitch`'s rustdoc for differences from the origin.
+Route every switch event to `state.handle(&event, &mut on)` and return its consumed flag. The Boolean changes on activation, not on capture. `Interaction::Press` is the default, `Pull` is inward drag only, and `Both` includes keyboard, tap and drag. The style never chooses a lock: set `.gesture(Gesture { settle: Duration::from_millis(1700), ..Gesture::default() })` for the former one-shot behaviour. A plain `Switch::new` without state still works with `Switch::toggled`.
+
+`Tabs::segmented(labels, index, &mut marker, theme)` is the original shared panel with Slime. `.motion(&Pull::DEFAULT)` changes its painter only. List and Strip accept a marker before `row` or `item`; pass `.marker(&mut marker, theme)` to Strip and `.marker(&mut marker)` to selectable List. The leading rail replaces the list's selected-row fill; the strip's bottom rail paints above child content. Both use the theme stroke unless `.thickness(width)` overrides it. Passive rows do not gain targets or highlights.
+
+`Snap` draws the destination quad. `Slide` defaults to 180 ms, `Slime` to 1,150 ms (420 ms for rails ≤4 units), `Pull` to 1,700 ms. Controls accept `.reduced_motion(true)`. Returning to the source reverses the picture; only the newest third target follows it. Use `Marker::paint` directly for a local rectangle relative to a scrolling origin. See [migration 0004](../docs/user/migrations/0004-motion-styles.md) and [external styles](../docs/user/extensions.md#writing-a-motion-style).
+
+All style parameters are plain public fields with `Default` values. Start with `..Slime::default()` or `..Pull::default()`. Set `timing.duration` and `timing.interval` for the trip and cadence; `Slime::rail` has separate timing. Both goo styles share `curves`, `goo` and `drops` (12 drops in two rows by default). For example, `style.drops.row_count = 3` redistributes them. Use `curves.recoil.strength` to adjust elasticity, `rail.threshold` and `rail.roundness` for thin markers, or `grip`, `tongue`, `pulses`, `drift`, `letters` and `bubbles` for individual pull phases. See the [complete parameter groups and original defaults](src/motion/params.rs).
+
+Override `SwitchLook` for thumb geometry, word scale and contrast; `SegmentLook` for the shared panel. `.gesture(Gesture { distance: 36., tap_slop: 8., ..Gesture::default() })` changes drag and tap acceptance without changing either appearance. A selection that moves wholly outside the viewport needs no ticks. If a visible trip is queued behind it, the kit wakes at the hidden trip’s landing.
 
 ## Anchored panels
 

@@ -4,7 +4,10 @@ use xen::{
     Align, DragPhase, Element, Event, Key, KeyValue, Keystroke, Label, ListState, Motion, NamedKey,
     Rect, Render, Scene, Transition,
 };
-use xen_kit::{Drip, PullState, PullSwitch, Segments, Theme};
+use xen_kit::{
+    Gesture, Interaction, Seat, Switch, SwitchState, Tabs, Theme,
+    motion::{Marker, Pull},
+};
 
 #[derive(Default)]
 struct Track {
@@ -85,9 +88,9 @@ impl Layout {
 #[derive(Default)]
 pub struct Tracks {
     tracks: [Track; 2],
-    marker: Drip,
+    marker: Marker,
     choice: usize,
-    pull: PullState,
+    pull: SwitchState,
     archive: bool,
     gestures: Gestures,
     list: ListState,
@@ -174,7 +177,8 @@ impl Render for Tracks {
         let rows = if stack { 2. } else { 1. };
         let title = room >= rows * 46. + 42.;
         let gap = if stack { 6. } else { 0. };
-        let h = ((room - gap - if title { 40. } else { 2. }) / rows).clamp(0., PullSwitch::HEIGHT);
+        let h =
+            ((room - gap - if title { 40. } else { 2. }) / rows).clamp(0., Switch::CARRY_HEIGHT);
         let top = bounds.y + room - h * rows - gap;
         if title {
             let center = (bounds.y + bounds.h * 0.12)
@@ -196,18 +200,22 @@ impl Render for Tracks {
             band.columns(16.)
         };
         let theme = Theme::dark();
-        Segments::new(&CHOICES, self.choice, &mut self.marker, &theme)
+        Tabs::segmented(&CHOICES, self.choice, &mut self.marker, &theme)
             .on_select(|i| FIRST_CHOICE + i)
             .paint(scene, segments);
-        PullSwitch::new(
-            PULL,
-            ["Inbox", "Archive"],
-            self.archive,
-            &mut self.pull,
-            &theme,
-        )
-        .named("Mailbox")
-        .paint(scene, pull);
+        Switch::new(PULL, self.archive, &theme)
+            .state(&mut self.pull)
+            .interaction(Interaction::Both)
+            .gesture(Gesture {
+                settle: Duration::from_millis(1700),
+                ..Gesture::default()
+            })
+            .labels(["Inbox", "Archive"])
+            .carry(Seat::Right)
+            .free_only()
+            .motion(&Pull::DEFAULT)
+            .named("Mailbox")
+            .paint(scene, pull);
         for (i, (motion, name, color)) in [
             (Motion::Squeeze, "Squeeze", 0x72e7be),
             (Motion::Stretch, "Stretch", 0xfbb878),

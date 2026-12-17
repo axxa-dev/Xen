@@ -20,7 +20,7 @@ See [the development version policy](docs/decisions/0019-development-stage-and-v
 
 ![The marker splits and reforms at Month. A second control pulls Archive into the selected side.](docs/assets/motion.png)
 
-**Segments** moves from Day to Month in 1.15 seconds. **PullSwitch** draws Archive into a fixed seat in 1.7 seconds. Both use `Scene::goo`. These frames come from the [headless example](kit/examples/slime_strips.rs).
+**Segmented tabs** move from Day to Month with `Slime` in 1.15 seconds. **A switch with a fixed seat** draws Archive in with `Pull` in 1.7 seconds. Both use `Scene::goo`; either can choose a different style without changing its input. These frames come from the [headless example](kit/examples/slime_strips.rs).
 
 ## Try it on Linux
 
@@ -113,11 +113,12 @@ Components are ordinary values that paint into the scene and translate engine ev
 | `xen-terminal` | `extensions/terminal/` | Optional terminal input component: inline draft and direct key input placed on a character grid. No VT parser, no transport |
 | `xen-svg` | `extensions/svg/` | Optional reader: the painted outlines of an SVG file as one tintable `Shape` |
 | `xen-meter` | `extensions/meter/` | Optional companion: what the frames of a run cost, as numbers and as a strip the application places |
+| `xen-reach` | `extensions/reach/` | Optional selection motion: a travelling marker with a leading edge |
 | `xen-android-ime` | `android/ime/` | Android text-input bridge used by `xen-ui` on Android |
 
 ## Extensions
 
-A library is added to the engine as a crate, never by changing the engine: a component (`Element`), a reader that returns a resource the engine draws, or a companion that works beside the application for a whole run (`xen::Extension`, attached with `app.with(extension)`). `python3 tools/new-extension.py <name> <element|resource|companion> "<description>"` starts one with a passing test. The guide is [`docs/user/extensions.md`](docs/user/extensions.md).
+A library is added to the engine as a crate, never by changing the engine: a component (`Element`), a reader that returns a resource the engine draws, or a companion that works beside the application for a whole run (`xen::Extension`, attached with `app.with(extension)`). `python3 tools/new-extension.py <name> <element|motion|resource|companion> "<description>"` starts one with a passing test. Motion styles are Element-side painters. The guide is [`docs/user/extensions.md`](docs/user/extensions.md).
 
 ## More examples and checks
 
