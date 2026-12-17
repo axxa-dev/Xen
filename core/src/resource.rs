@@ -1,5 +1,12 @@
 use crate::{Element, Primitive, Rect, Scene};
-use std::sync::Arc;
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    task::Poll,
+};
 fn fresh() -> usize {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(2);
@@ -9,15 +16,25 @@ fn fresh() -> usize {
 #[derive(Clone)]
 pub struct Resource {
     id: usize,
+    index: u32,
     data: Arc<[u8]>,
 }
 impl Resource {
     /// Give these bytes a fresh identity, even if another resource has identical contents.
     pub fn new(data: impl Into<Arc<[u8]>>) -> Self {
+        Self::indexed(data, 0)
+    }
+    /// Give a member of a collection its own cache identity while sharing the byte store.
+    pub fn indexed(data: impl Into<Arc<[u8]>>, index: u32) -> Self {
         Self {
             id: fresh(),
+            index,
             data: data.into(),
         }
+    }
+    /// Zero-based member of a collection, zero for an individual resource.
+    pub fn index(&self) -> u32 {
+        self.index
     }
     /// Process-local cache key shared by clones. Do not persist it across runs.
     pub fn id(&self) -> usize {
@@ -26,6 +43,156 @@ impl Resource {
     /// Borrow the original bytes without copying them.
     pub fn bytes(&self) -> &[u8] {
         &self.data
+    }
+}
+
+/// Application-owned last resort for an uncovered Unicode scalar. A provider and
+/// its clones denote one stable mapping. Replace it to change the answers.
+/// No provider is installed by default, including in a window-free host.
+#[derive(Clone)]
+pub struct FontProvider(Arc<Provider>, Option<Arc<Deferred>>);
+
+// Transient decisions belong to a scene, not the shared FIFO. A pending
+// measurement must still be pending at paint time, even with zero retention.
+#[derive(Default)]
+pub(super) struct Deferred {
+    any: AtomicBool,
+    chars: Mutex<HashSet<char>>,
+}
+impl Deferred {
+    pub(super) fn reset(&self) {
+        if self.any.swap(false, Ordering::Relaxed) {
+            self.chars.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+    }
+}
+
+impl<A> Scene<A> {
+    /// True if this frame encountered unfinished font lookup. Check again
+    /// after raster preparation, which can be the first consumer of a label.
+    pub fn fonts_pending(&self) -> bool {
+        self.font_deferred
+            .as_ref()
+            .is_some_and(|frame| frame.any.load(Ordering::Relaxed))
+    }
+}
+
+struct Provider {
+    id: usize,
+    lookup: Box<dyn Fn(char) -> Poll<Option<Resource>> + Send + Sync>,
+    capacity: usize,
+    cache: Mutex<Decisions>,
+}
+
+#[derive(Default)]
+struct Decisions {
+    answers: HashMap<char, Arc<OnceLock<Poll<Option<Resource>>>>>,
+    order: VecDeque<char>,
+}
+
+impl FontProvider {
+    /// Keep up to 4096 answers, including misses. Return a face (for example a
+    /// `Typeface`) with an outline for the character, or `None`. The function runs
+    /// synchronously. A bounded walk can instead return a Poll of the same
+    /// answer: Pending defers this scalar until the next frame.
+    pub fn new<T: Into<Resource>, R: Into<Poll<Option<T>>>>(
+        lookup: impl Fn(char) -> R + Send + Sync + 'static,
+    ) -> Self {
+        Self::with_capacity(4096, lookup)
+    }
+
+    /// As [Self::new], with a FIFO limit in distinct scalars. Zero disables
+    /// retention. An evicted answer must be reproducible, at any text size.
+    pub fn with_capacity<T: Into<Resource>, R: Into<Poll<Option<T>>>>(
+        capacity: usize,
+        lookup: impl Fn(char) -> R + Send + Sync + 'static,
+    ) -> Self {
+        Self(
+            Arc::new(Provider {
+                id: fresh(),
+                lookup: Box::new(move |ch| lookup(ch).into().map(|face| face.map(Into::into))),
+                capacity,
+                cache: Mutex::default(),
+            }),
+            None,
+        )
+    }
+
+    /// Register before layout on each frame. Reset removes the registration,
+    /// not the cached decisions. Explicit fallback faces always come first.
+    pub fn install<A>(&self, scene: &mut Scene<A>) {
+        let frame = scene.font_deferred.get_or_insert_with(Arc::default);
+        scene.font_provider = Some(Self(self.0.clone(), Some(frame.clone())));
+    }
+
+    /// Identity of this mapping, for prepared text runs.
+    pub fn id(&self) -> usize {
+        self.0.id
+    }
+
+    /// Return an immediately available resource. Use [Self::poll] to
+    /// distinguish an unfinished search from a permanent miss.
+    pub fn resolve(&self, ch: char) -> Option<Resource> {
+        match self.poll(ch) {
+            Poll::Ready(face) => face,
+            Poll::Pending => None,
+        }
+    }
+
+    /// Consult the shared decisions or advance one search. On a handle
+    /// installed with [Self::install], Pending is stable until scene reset.
+    /// On a standalone handle, each call can make progress.
+    pub fn poll(&self, ch: char) -> Poll<Option<Resource>> {
+        if let Some(frame) = &self.1
+            && frame.any.load(Ordering::Relaxed)
+            && frame
+                .chars
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&ch)
+        {
+            return Poll::Pending;
+        }
+        let answer = self.lookup(ch);
+        if answer.is_pending()
+            && let Some(frame) = &self.1
+        {
+            frame
+                .chars
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(ch);
+            frame.any.store(true, Ordering::Relaxed);
+        }
+        answer
+    }
+
+    fn lookup(&self, ch: char) -> Poll<Option<Resource>> {
+        let provider = &self.0;
+        if provider.capacity == 0 {
+            return (provider.lookup)(ch);
+        }
+        // Share one in-flight answer across threads. No lock on the table is
+        // held while the application resolves this (or another) scalar.
+        let mut decisions = provider.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = if let Some(existing) = decisions.answers.get_mut(&ch) {
+            if existing.get().is_some_and(Poll::is_pending) {
+                *existing = Arc::default();
+            }
+            existing.clone()
+        } else {
+            if decisions.order.len() == provider.capacity
+                && let Some(oldest) = decisions.order.pop_front()
+            {
+                decisions.answers.remove(&oldest);
+            }
+            let slot = Arc::new(OnceLock::new());
+            decisions.order.push_back(ch);
+            decisions.answers.insert(ch, slot.clone());
+            slot
+        };
+        drop(decisions);
+        slot.get_or_init(|| (provider.lookup)(ch)).clone()
     }
 }
 /// A shared raster image. Painting scales the full picture to the element bounds

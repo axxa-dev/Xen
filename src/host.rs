@@ -584,12 +584,15 @@ impl<T: Render> Host<T> {
         if self.input.kinetic.flying() {
             self.scene.request_frame_in(Duration::from_millis(8));
         }
-        self.due = self
-            .scene
-            .next_frame()
-            .and_then(|d| now.checked_add(d.max(Duration::from_millis(8))));
+        self.due = Self::frame_deadline(&self.scene);
         // A layout change can move a control under a stationary mouse.
         cancelled || self.input.feedback(&self.scene) != feedback
+    }
+
+    fn frame_deadline(scene: &Scene<T::Action>) -> Option<Instant> {
+        scene
+            .next_frame()
+            .and_then(|delay| scene.now().checked_add(delay.max(Duration::from_millis(8))))
     }
 
     /// The whole frame, from composing to presenting, sits between the application's frame hooks.
@@ -693,6 +696,11 @@ impl<T: Render> Host<T> {
             }
         }
         self.raster.prepare(&self.scene, scale);
+        // A start-aligned label can first discover a pending face in preparation,
+        // after composition has already chosen the next deadline.
+        if self.scene.fonts_pending() {
+            self.due = Self::frame_deadline(&self.scene);
+        }
         clock.lap();
         match surface {
             #[cfg(target_os = "android")]

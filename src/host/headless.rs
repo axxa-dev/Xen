@@ -90,6 +90,7 @@ impl<T: Render> Headless<T> {
     pub fn needs_frame(&self) -> bool {
         let manual = self.host.manual.as_ref().unwrap();
         manual.requested.load(Ordering::Acquire)
+            || self.host.scene.fonts_pending()
             || self.host.pending_scroll != PendingScroll::None
             || self.host.due.is_some_and(|due| due <= manual.now)
             || self.host.hold_due().is_some_and(|due| due <= manual.now)

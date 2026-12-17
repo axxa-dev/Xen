@@ -103,6 +103,7 @@ impl Atlas {
         glyph.advance = face.advance(index, px);
         glyph
     }
+    #[cold]
     fn fallback(&mut self, faces: &Fallbacks<'_>, ch: char, px: f32) -> Option<Glyph> {
         faces.find(ch, |face, index| {
             let glyph = self.outline(face, index, px);
@@ -257,6 +258,7 @@ pub struct Raster {
     runs: Vec<TextRun>,
     goos: goo::Cache,
     fallbacks: Vec<usize>,
+    font_provider: Option<usize>,
     used: usize,
     dirty: Vec<std::ops::Range<usize>>,
     previous_frame: usize,
@@ -500,14 +502,19 @@ impl Raster {
             self.atlas = Atlas::default();
             self.runs.clear();
         }
-        // Runs bake fallback glyphs in; a different list invalidates all of them.
+        // Runs bake fallback glyphs in; a different list or provider invalidates them.
+        let provider = scene.font_provider.as_ref();
+        let provider_id = provider.map(crate::FontProvider::id);
         let fallbacks = scene.fallback_fonts.iter().map(|face| face.id());
-        if !self.fallbacks.iter().copied().eq(fallbacks.clone()) {
+        if self.font_provider != provider_id
+            || !self.fallbacks.iter().copied().eq(fallbacks.clone())
+        {
+            self.font_provider = provider_id;
             self.fallbacks.clear();
             self.fallbacks.extend(fallbacks);
             self.runs.clear();
         }
-        let fonts = Fallbacks::new(&scene.fallback_fonts);
+        let fonts = Fallbacks::new(&scene.fallback_fonts, provider);
         let old_glyphs = self.atlas.glyphs.len();
         let mut old_atlas = self.atlas.cursor;
         let mut label = 0;
@@ -764,8 +771,11 @@ impl Raster {
                     }
                     self.stats.labels_built += 1;
                     let start = self.used;
+                    let mut pending = false;
                     if let Some(face) = typeface {
-                        let Ok(mut font) = FontRef::try_from_slice(face.bytes()) else {
+                        let Ok(mut font) =
+                            FontRef::try_from_slice_and_index(face.bytes(), face.index())
+                        else {
                             label -= 1;
                             continue;
                         };
@@ -773,13 +783,13 @@ impl Raster {
                             // False for a face without the axis: it is drawn as it is.
                             font.set_variation(typeface::WEIGHT_AXIS, f32::from(weight));
                         }
-                        let styled =
-                            (slant != 0.).then(|| Fallbacks::styled(&scene.fallback_fonts, slant));
+                        let styled = (slant != 0.)
+                            .then(|| Fallbacks::styled(&scene.fallback_fonts, provider, slant));
                         let selected = styled.as_ref().unwrap_or(&fonts);
                         let resolved = if slant == 0. {
                             Slant::Original
                         } else {
-                            rustybuzz::ttf_parser::Face::parse(face.bytes(), 0)
+                            rustybuzz::ttf_parser::Face::parse(face.bytes(), face.index())
                                 .map(|f| Slant::resolve(&f, slant))
                                 .unwrap_or_default()
                         };
@@ -831,6 +841,7 @@ impl Raster {
                             );
                             baseline += step;
                         }
+                        pending = selected.pending.replace(false);
                     } else if let Some(font) = Simple::new(bold, px, &fonts) {
                         let (ascent, step) = font.metrics();
                         let mut baseline = y + ascent;
@@ -873,6 +884,7 @@ impl Raster {
                             }
                             baseline += step;
                         }
+                        pending = fonts.pending.replace(false);
                     } else {
                         #[cfg(not(feature = "bundled-font"))]
                         crate::label::missing_font();
@@ -900,7 +912,10 @@ impl Raster {
                     run.end = self.used;
                     run.key = key;
                     run.text.clear();
-                    run.text.push_str(text);
+                    // A provisional missing glyph must not become the next frame's answer.
+                    if !pending {
+                        run.text.push_str(text);
+                    }
                 }
             }
         }

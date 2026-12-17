@@ -46,6 +46,7 @@ impl Simple<&'static Font> {
             .expect("horizontal Noto Sans");
         (m.ascent, m.new_line_size)
     }
+    #[inline]
     pub(crate) fn index(&self, ch: char, previous: &mut Option<u16>, pen: &mut f32) -> u16 {
         let index = self.font.lookup_glyph_index(ch);
         if let Some(left) = previous.replace(index) {
@@ -73,6 +74,7 @@ impl<'a, 'b> Simple<&'a typeface::Outline<'b>> {
         let ascent = face.ascender() as f32 * (self.size / face.units_per_em() as f32);
         (ascent, typeface::line_step(face) * self.size)
     }
+    #[inline]
     pub(crate) fn index(&self, ch: char, previous: &mut Option<u16>, pen: &mut f32) -> u16 {
         use rustybuzz::ttf_parser::GlyphId;
         let face = &self.font.face;
@@ -98,9 +100,13 @@ struct Fonts<'a> {
     fallbacks: Fallbacks<'a>,
 }
 impl<'a> Fonts<'a> {
-    fn new(fallbacks: &'a [Resource], face: Option<&Typeface>) -> Self {
+    fn new(
+        fallbacks: &'a [Resource],
+        provider: Option<&'a crate::FontProvider>,
+        face: Option<&Typeface>,
+    ) -> Self {
         Self {
-            fallbacks: Fallbacks::styled(fallbacks, face.map_or(0., |f| f.degrees)),
+            fallbacks: Fallbacks::styled(fallbacks, provider, face.map_or(0., |f| f.degrees)),
         }
     }
 }
@@ -226,11 +232,11 @@ impl<'a> Label<'a> {
     /// Without a bundled or named face, use [`Self::measure_in`] instead.
     /// An unnamed label with no bundled face measures zero here.
     pub fn measure(self) -> TextSize {
-        self.measure_with(&[])
+        self.measure_with(&[], None)
     }
     /// Include the fallback faces registered so far in this frame.
     pub fn measure_in<A>(self, scene: &Scene<A>) -> TextSize {
-        self.measure_with(&scene.fallback_fonts)
+        self.measure_with(&scene.fallback_fonts, scene.font_provider.as_ref())
     }
 
     /// Measure at the text scale and height limit used when painting. Includes
@@ -247,11 +253,15 @@ impl<'a> Label<'a> {
         self
     }
 
-    pub(crate) fn measure_with(self, fallbacks: &[Resource]) -> TextSize {
+    pub(crate) fn measure_with(
+        self,
+        fallbacks: &[Resource],
+        provider: Option<&crate::FontProvider>,
+    ) -> TextSize {
         if self.text.is_empty() {
             return TextSize::default();
         }
-        let fonts = Fonts::new(fallbacks, self.face);
+        let fonts = Fonts::new(fallbacks, provider, self.face);
         let step = self.step(&fonts.fallbacks);
         if step == 0. {
             return TextSize::default();
@@ -298,7 +308,11 @@ impl<A: Copy> Element<A> for Label<'_> {
         if clip.w <= 0. || clip.h <= 0. || self.text.is_empty() {
             return;
         }
-        let fonts = Fonts::new(&scene.fallback_fonts, self.face);
+        let fonts = Fonts::new(
+            &scene.fallback_fonts,
+            scene.font_provider.as_ref(),
+            self.face,
+        );
         let mut step = self.step(&fonts.fallbacks);
         if step == 0. {
             #[cfg(not(feature = "bundled-font"))]

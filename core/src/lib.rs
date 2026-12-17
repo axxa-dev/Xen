@@ -66,7 +66,7 @@ impl Rect {
 mod paint;
 pub use paint::{Gradient, GradientGeometry, GradientStop, Paint, Shadow};
 mod resource;
-pub use resource::{Picture, Resource, Surface};
+pub use resource::{FontProvider, Picture, Resource, Surface};
 mod shape;
 pub use shape::{
     Cap, Cover, Fill, Inked, Join, Outline, Part, Segment, Shape, ShapeBuilder, Stroke,
@@ -256,6 +256,10 @@ pub struct Scene<A> {
     pub text_scale: f32,
     /// Fallback faces in lookup order. Register them before measuring or painting each frame.
     pub fallback_fonts: Vec<Resource>,
+    /// Optional last resort. Register via [FontProvider::install] so transient
+    /// decisions are shared by all consumers of this frame.
+    pub font_provider: Option<FontProvider>,
+    font_deferred: Option<std::sync::Arc<resource::Deferred>>,
     clip: Rect,
     mask: usize,
     rounds: Vec<clip::Round>,
@@ -289,6 +293,8 @@ impl<A> Default for Scene<A> {
             system_scale: 1.,
             text_scale: 1.,
             fallback_fonts: Vec::new(),
+            font_provider: None,
+            font_deferred: None,
             feedback: Feedback::default(),
             now: Instant::now(),
             next_frame: None,
@@ -420,6 +426,10 @@ impl<A: Copy> Scene<A> {
         self.system_scale = 1.;
         self.text_scale = 1.;
         self.fallback_fonts.clear();
+        self.font_provider = None;
+        if let Some(deferred) = &self.font_deferred {
+            deferred.reset();
+        }
         self.primitives.clear();
         self.feedback = Feedback::default();
         self.inert_base = None;
@@ -454,7 +464,11 @@ impl<A: Copy> Scene<A> {
 
     /// Shortest delay requested since reset, or `None` when no frame was requested.
     pub fn next_frame(&self) -> Option<Duration> {
-        self.next_frame
+        if self.fonts_pending() {
+            Some(Duration::ZERO)
+        } else {
+            self.next_frame
+        }
     }
 
     fn clear_interactions(&mut self) {

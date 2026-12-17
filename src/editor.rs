@@ -79,6 +79,7 @@ pub struct Editor {
     pub typeface: Option<crate::Typeface>,
     // Pointer placement and IME geometry also run between frames.
     fallback_fonts: Vec<crate::Resource>,
+    font_provider: Option<crate::FontProvider>,
     ink: u32,
     fill: u32,
     scroll: f32,
@@ -122,6 +123,7 @@ impl Editor {
             size: 16.,
             typeface: None,
             fallback_fonts: Vec::new(),
+            font_provider: None,
             ink: 0xffffff,
             fill: 0,
             scroll: 0.,
@@ -297,9 +299,14 @@ impl Editor {
         let prefix = &self.text[..i];
         if self.masked() {
             return prefix.chars().count() as f32
-                * self.label("•").measure_with(&self.fallback_fonts).width;
+                * self
+                    .label("•")
+                    .measure_with(&self.fallback_fonts, self.font_provider.as_ref())
+                    .width;
         }
-        self.label(prefix).measure_with(&self.fallback_fonts).width
+        self.label(prefix)
+            .measure_with(&self.fallback_fonts, self.font_provider.as_ref())
+            .width
     }
     pub(crate) fn place_at(&mut self, pos: (f32, f32), extend: bool) {
         if let Some(layout) = self.placement() {
@@ -362,14 +369,18 @@ impl Editor {
         {
             self.fallback_fonts.clone_from(&s.fallback_fonts);
         }
+        // Even the same mapping can be installed on a different scene. Its
+        // provisional answers must agree with this frame's painted text.
+        self.font_provider.clone_from(&s.font_provider);
         // NativeActivity owns the window surface. EditText is the input client,
         // but the visible text, selection, preedit and caret belong to this scene.
         let caret = self.width(self.cursor);
         self.scroll = self.scroll.min(caret).max(caret - rect.w + 3.).max(0.);
         let x = rect.x - self.scroll;
-        let step = self
-            .label("")
-            .step(&crate::typeface::Fallbacks::new(&self.fallback_fonts));
+        let step = self.label("").step(&crate::typeface::Fallbacks::new(
+            &self.fallback_fonts,
+            self.font_provider.as_ref(),
+        ));
         let y = rect.y + (rect.h - step) * 0.5;
         s.clip(rect, |s| {
             s.quad(rect, 0., fill);

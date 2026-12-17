@@ -20,7 +20,7 @@ let readings = meter.readings();
 xen::run("Demo", App::new(icon, readings).with(meter))?;
 ```
 
-Nothing is registered and nothing is discovered at run time. What the application uses is what its code names.
+There is no extension registry or automatic plugin discovery. What the application uses is what its code names.
 
 ## The three kinds
 
@@ -29,7 +29,7 @@ Use the smallest one that does the job.
 | Kind | It is | Depends on | First-party example |
 |---|---|---|---|
 | Element | a component: a value that paints itself into bounds and reports input through identities the application gives it | `xen-scene`; `xen-ui` when it measures text or holds an editor | `xen-terminal`, and every component of `xen-kit` |
-| Resource | a reader: data the engine does not know becomes a `Shape`, a `Picture` or a `Surface` the engine draws | `xen-scene` | `xen-svg` |
+| Resource | a reader returning data the engine draws | `xen-scene` for shapes and pictures, `xen-ui` for typefaces | `xen-svg`, `xen-fonts` |
 | Companion | a package that takes part in a run beside the application: it sees input first, paints under and over, follows the frames | `xen-ui` | `xen-meter` |
 
 ### Element
@@ -80,6 +80,27 @@ The application supplies the action type, state and theme. Use `.reduced_motion(
 ### Resource
 
 Return a resource of the engine and draw nothing. What cannot be read is an error with a reason, never an empty resource. For pixels the engine cannot produce itself (a video frame, a chart drawn by another library, a custom effect), render them yourself and hand them over as a `Surface` (pixels that change) or a `Picture` (pixels that stay).
+
+#### Find a monospace face and install system fallback
+
+Add [`xen-fonts`](../../extensions/fonts/) as a direct path dependency only in applications that want it. The engine never probes the machine. At startup, ask for a fixed-pitch face without naming a file:
+
+```rust
+let mut fonts = xen_fonts::Fonts::system();
+let mono = fonts.query(&[xen_fonts::Family::Monospace], 400, false);
+```
+
+`mono` is an `Option<xen::Typeface>`. Keep it and use `face.label(text, size, ink)` if found. For fallback alone, the three lines are:
+
+```rust
+let fonts = xen_fonts::Fonts::system();                     // once, or reuse the collection above
+let fallback = xen::FontProvider::new(fonts.into_fallback()); // keep in application state
+fallback.install(scene);                                    // each render, before layout
+```
+
+Discover fonts once, not on each render. `into_fallback` only transfers ownership: it opens no files and inspects no faces. Each lookup inspects at most two new faces by default. Change that before conversion with `fonts.set_inspection_limit(std::num::NonZeroUsize::new(4).unwrap())`. When the search needs another step, Xen shows the primary missing glyph temporarily and requests another frame. No application retry loop is needed.
+
+Register any preferred `face.fallback(scene)` before layout too. Without `bundled-font`, give unnamed text such a primary face. Use `label.measure_in(scene)` for the same advances as drawing. For deterministic runs, start with `Fonts::default()` and `add_font`; use `alias` for generic families and `set_rank` to prioritize or veto faces. The [package guide](../../extensions/fonts/README.md) covers Android configuration, file reads and outline-only emoji.
 
 ### Companion
 

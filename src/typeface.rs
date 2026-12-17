@@ -3,7 +3,7 @@ use crate::{Label, Rect, Resource, Scene, TextSize};
 use rustybuzz::{Face, Feature, UnicodeBuffer, ttf_parser};
 use std::{
     borrow::Cow,
-    cell::{OnceCell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     fmt,
     rc::Rc,
@@ -31,12 +31,24 @@ impl fmt::Debug for Typeface {
             .finish()
     }
 }
+/// A fallback uses the collection member, like [Typeface::fallback]. Run
+/// settings (weight, ligatures and slant) are not part of this resource.
+impl From<Typeface> for Resource {
+    fn from(face: Typeface) -> Self {
+        face.data
+    }
+}
 impl Typeface {
     /// Parse face index zero with ligatures enabled. Return an error if the bytes
     /// cannot be read as an OpenType face.
     pub fn new(bytes: impl Into<Arc<[u8]>>) -> Result<Self, &'static str> {
-        let data = Resource::new(bytes);
-        let face = Face::from_slice(data.bytes(), 0).ok_or("invalid OpenType face")?;
+        Self::from_index(bytes, 0)
+    }
+    /// Select a zero-based OpenType collection member. Supply the same shared
+    /// bytes for several members; each face has a distinct glyph cache key.
+    pub fn from_index(bytes: impl Into<Arc<[u8]>>, index: u32) -> Result<Self, &'static str> {
+        let data = Resource::indexed(bytes, index);
+        let face = Face::from_slice(data.bytes(), index).ok_or("invalid OpenType face")?;
         let line_step = line_step(&face);
         Ok(Self {
             data,
@@ -77,14 +89,14 @@ impl Typeface {
     /// and magnitudes of 90 degrees or more restore the supplied style.
     pub fn slant(mut self, degrees: f32) -> Self {
         self.degrees = Slant::angle(degrees);
-        if let Ok(face) = ttf_parser::Face::parse(self.data.bytes(), 0) {
+        if let Ok(face) = ttf_parser::Face::parse(self.data.bytes(), self.data.index()) {
             self.slant = Slant::resolve(&face, self.degrees);
         }
         self.update_metrics();
         self
     }
     fn update_metrics(&mut self) {
-        if let Some(face) = shaper(self.data.bytes(), self.weight, self.slant) {
+        if let Some(face) = shaper(&self.data, self.weight, self.slant) {
             self.line_step = line_step(&face);
         }
     }
@@ -209,8 +221,8 @@ impl Typeface {
 /// The weight axis of a variable face.
 pub(crate) const WEIGHT_AXIS: &[u8; 4] = b"wght";
 /// Apply identical design coordinates to measurement and shaping.
-fn shaper(bytes: &[u8], weight: u16, slant: Slant) -> Option<Face<'_>> {
-    let mut face = Face::from_slice(bytes, 0)?;
+fn shaper(data: &Resource, weight: u16, slant: Slant) -> Option<Face<'_>> {
+    let mut face = Face::from_slice(data.bytes(), data.index())?;
     if weight != 0 {
         // `None` is a face without the axis: it stays as it is.
         let _ = face.set_variation(ttf_parser::Tag::from_bytes(WEIGHT_AXIS), f32::from(weight));
@@ -227,7 +239,8 @@ pub(crate) fn mask_fits(width: u32, height: u32) -> bool {
     (1..=4096).contains(&width) && (1..=4096).contains(&height)
 }
 
-// Borrow a face for a label or a raster pass, never for a single character.
+// Borrow explicit faces for a label or raster pass. A provider answer can be
+// evicted, so its resource must stay alive until the glyph callback returns.
 // Measurement needs only the tables, not allocated outline curves or masks.
 pub(crate) struct Outline<'a> {
     pub(crate) data: &'a Resource,
@@ -237,7 +250,7 @@ pub(crate) struct Outline<'a> {
 }
 impl<'a> Outline<'a> {
     fn new(data: &'a Resource, degrees: f32) -> Option<Self> {
-        let mut face = ttf_parser::Face::parse(data.bytes(), 0).ok()?;
+        let mut face = ttf_parser::Face::parse(data.bytes(), data.index()).ok()?;
         let slant = Slant::resolve(&face, degrees);
         slant.apply(&mut face);
         Some(Self {
@@ -250,7 +263,8 @@ impl<'a> Outline<'a> {
     pub(crate) fn raster(&self) -> &ab_glyph::FontRef<'a> {
         self.raster.get_or_init(|| {
             let mut font =
-                ab_glyph::FontRef::try_from_slice(self.data.bytes()).expect("validated OpenType");
+                ab_glyph::FontRef::try_from_slice_and_index(self.data.bytes(), self.data.index())
+                    .expect("validated OpenType");
             self.slant.apply_to_font(&mut font);
             font
         })
@@ -265,17 +279,25 @@ impl<'a> Outline<'a> {
 
 pub(crate) struct Fallbacks<'a> {
     sources: &'a [Resource],
+    provider: Option<&'a crate::FontProvider>,
+    pub(crate) pending: Cell<bool>,
     degrees: f32,
     first: OnceCell<Option<Outline<'a>>>,
     rest: OnceCell<Vec<Outline<'a>>>,
 }
 impl<'a> Fallbacks<'a> {
-    pub(crate) fn new(sources: &'a [Resource]) -> Self {
-        Self::styled(sources, 0.)
+    pub(crate) fn new(sources: &'a [Resource], provider: Option<&'a crate::FontProvider>) -> Self {
+        Self::styled(sources, provider, 0.)
     }
-    pub(crate) fn styled(sources: &'a [Resource], degrees: f32) -> Self {
+    pub(crate) fn styled(
+        sources: &'a [Resource],
+        provider: Option<&'a crate::FontProvider>,
+        degrees: f32,
+    ) -> Self {
         Self {
             sources,
+            provider,
+            pending: Cell::new(false),
             degrees,
             first: OnceCell::new(),
             rest: OnceCell::new(),
@@ -293,28 +315,41 @@ impl<'a> Fallbacks<'a> {
     pub(crate) fn find<T>(
         &self,
         ch: char,
-        mut glyph: impl FnMut(&Outline<'a>, u16) -> Option<T>,
+        mut glyph: impl FnMut(&Outline<'_>, u16) -> Option<T>,
     ) -> Option<T> {
-        let mut lookup = |font: &Outline<'a>| {
+        let mut lookup = |font: &Outline<'_>| {
             let id = font.face.glyph_index(ch)?;
             if id.0 == 0 {
                 return None;
             }
             glyph(font, id.0)
         };
-        self.first().and_then(&mut lookup).or_else(|| {
-            self.rest
-                .get_or_init(|| {
-                    self.sources
-                        .iter()
-                        .skip(1)
-                        .filter_map(|f| Outline::new(f, self.degrees))
-                        .collect()
-                })
-                .iter()
-                .find_map(lookup)
-        })
+        self.first()
+            .and_then(&mut lookup)
+            .or_else(|| {
+                self.rest
+                    .get_or_init(|| {
+                        self.sources
+                            .iter()
+                            .skip(1)
+                            .filter_map(|f| Outline::new(f, self.degrees))
+                            .collect()
+                    })
+                    .iter()
+                    .find_map(&mut lookup)
+            })
+            .or_else(|| {
+                let data = match self.provider?.poll(ch) {
+                    std::task::Poll::Ready(data) => data?,
+                    std::task::Poll::Pending => {
+                        self.pending.set(true);
+                        return None;
+                    }
+                };
+                lookup(&Outline::new(&data, self.degrees)?)
+            })
     }
+    #[cold]
     pub(crate) fn advance(&self, ch: char, size: f32) -> Option<f32> {
         self.find(ch, |font, index| {
             let b = font.face.glyph_bounding_box(ttf_parser::GlyphId(index))?;
@@ -449,11 +484,7 @@ pub(crate) fn shape(
     let Some(shaped) = KEPT
         .with_borrow_mut(|kept| kept.find(style, line))
         .or_else(|| {
-            let shaped = Rc::new(shape_line(
-                &shaper(face.bytes(), weight, slant)?,
-                line,
-                ligatures,
-            ));
+            let shaped = Rc::new(shape_line(&shaper(face, weight, slant)?, line, ligatures));
             KEPT.with_borrow_mut(|kept| kept.put(style, line.into(), shaped.clone()));
             Some(shaped)
         })

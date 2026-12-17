@@ -21,6 +21,8 @@ mod kinetic;
 pub use kinetic::ScrollPhysics;
 mod label;
 pub use label::{Align, Label, TextSize};
+#[cfg(all(test, not(target_os = "android")))]
+mod font_tests;
 mod raster;
 mod renderer;
 #[cfg(test)]
