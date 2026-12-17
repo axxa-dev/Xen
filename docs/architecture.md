@@ -34,6 +34,7 @@ This document describes the mechanisms. See `semantics.md` for what each concept
 | `xen-kit` (`kit/`, library `xen_kit`) | `Theme`, `Button`, `Switch`, `Slider`, `Tabs`, `TextField`, `List` and `Dialog`, built only on the public API of `xen-ui` | engine internals, product state |
 | `xen-terminal` (`extensions/terminal/`, library `xen_terminal`) | `TerminalInput`, `Grid`, `Key`, `Modes` and `Colors` | engine internals, VT parser, transport |
 | `xen-svg` (`extensions/svg/`, library `xen_svg`) | `shape(bytes)`: the painted outlines of an SVG file as one `Shape` | drawing, colours, text, pictures, any other file |
+| `xen-meter` (`extensions/meter/`, library `xen_meter`) | `Meter`, `Readings`, `Reading`, `bars`: what the frames of a run cost | the host, the presenters, any look of its own |
 | `xen-android-ime` (`android/ime`) | JNI bridge for the native editor, routing the Back command and finishing the activity | everything else |
 
 The kit depends on `xen-ui` as `xen` with default features disabled. The kit’s own default feature, `bundled-font`, forwards to `xen/bundled-font`. To omit the bundle, disable defaults on both direct dependencies and avoid enabling it through another dependency. The [standard components](semantics.md#standard-components-xen_kit) borrow an explicit theme and compose through ordinary scene operations.
@@ -133,6 +134,8 @@ The window's outline is not a primitive. `Raster::prepare` keeps the radius the 
 Transition retains a destination and the current source. The first position, resizing without animation and zero duration take effect immediately. When the target changes during motion, the old position is sampled first at the same instant. The clock comes from the caller. At the destination the exact rectangle is returned without a frame request.
 
 ## Extensions, focus and resources
+
+An extension is a crate (D-0024) and reaches the engine through one of three ports. A component is an `Element`; a reader returns a `Shape`, a `Picture` or a `Surface`; a companion implements `Extension<A>` and is attached with `Extend::with`. The companion port is `src/extension.rs` alone: `Extended<T, E>` is a `Render` that calls the companion and the application in a fixed order for every hook, so no host knows that companions exist. It holds one piece of state, the identities of the touch contacts the companion took at their start. Every hook of `Render` is forwarded there by hand.
 
 An element does not need a variant in the engine. The Element implementation can live in any crate. For local composition, element(|scene, bounds| …) also accepts state borrowed for the duration of the frame. The kit’s `Button` wraps such content using public scene operations. Give each control an identifier stable across frames, not its position in a list that can be reordered. hit is pointer-only; control also participates in Tab / Shift+Tab navigation and is activated with Enter or Space. Feedback separates hover, press and focus from selection in the model.
 

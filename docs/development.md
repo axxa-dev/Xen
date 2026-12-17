@@ -22,6 +22,12 @@ On a machine that other work keeps busy, run a comparison in its own scheduling 
 
 When sharing results, include the revision, display path, backend and host load.
 
+## Extensions
+
+`python3 tools/new-extension.py <name> <element|resource|companion> "<description>"` creates `extensions/<name>/` as the crate `xen-<name>` with a working starting point and a test, and adds it to the workspace. The gate covers every directory under `extensions/`, including the comparison of its `LICENSE-APACHE` and `NOTICE` with the root files. The guide for authors is `docs/user/extensions.md`.
+
+A hook added to the `Render` trait is added in the same change to `impl Render for Extended` in `src/extension.rs` and to the list in the test `every_hook_of_the_application_is_reached_through_a_companion` (`tests/extension.rs`). Without the first, an application with a companion silently gets the default instead of its own hook; the second is what notices.
+
 ## Packaging check
 
 Each crate ships its own `README.md` and a copy of `LICENSE-APACHE` and `NOTICE`; the gate fails if a copy differs from the root file. At the workspace root, `xen-ui` explicitly includes its sources, examples, tests, Android Java classes, public project documents and the two README images under `docs/assets/`. Other documentation, benchmarks and tools stay out of the crate. Add any new required paths to the manifest's `include` list.

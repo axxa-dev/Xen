@@ -2567,6 +2567,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "xen-meter"
+version = "0.1.0"
+dependencies = [
+ "xen-ui",
+]
+
+[[package]]
 name = "xen-scene"
 version = "0.1.0"
 

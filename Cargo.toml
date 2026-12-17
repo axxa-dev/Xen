@@ -1,5 +1,5 @@
 [workspace]
-members=["core", "android/ime", "extensions/terminal", "extensions/svg", "kit"]
+members=["core", "android/ime", "extensions/terminal", "extensions/svg", "extensions/meter", "kit"]
 resolver="3"
 [workspace.package]
 license="Apache-2.0"

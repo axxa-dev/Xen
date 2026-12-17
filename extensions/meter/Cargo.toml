@@ -1,0 +1,15 @@
+[package]
+name="xen-meter"
+version="0.1.0"
+edition="2024"
+publish=false
+description="Frame meter for the XEN UI engine: what the frames of a run cost, as numbers and as a strip an application places"
+license.workspace=true
+rust-version.workspace=true
+readme="README.md"
+keywords=["gui","ui","profiling","xen-extension"]
+categories=["gui","development-tools::profiling"]
+[lib]
+name="xen_meter"
+[dependencies]
+xen={package="xen-ui",path="../..",version="0.1.0"}

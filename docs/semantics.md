@@ -205,6 +205,17 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 
 `Render::focus_changed` reports window keyboard focus, not Tab selection. Both hosts report the first observed state and each subsequent transition once. Loss follows editor blur and precedes drag cancellation. Android focus — verified on one phone and an API 30 emulator: GainedFocus reports gain; LostFocus, Pause and Stop report loss without duplicate notifications.
 
+## Companions
+
+- `app.with(extension)` attaches a companion (`Extension<A>`) for the run. The result is a `Render` and takes further companions.
+- Order within one frame: the companion's `frame_started`, the application's; the companion's `underlay`, the application's `render`, the companion's `overlay`; the application's `frame_finished`, the companion's.
+- Order at input: a key, a key release, a targeted event and the start of a touch contact go to the companion first. `true` consumes: the application does not see that key or event, and never hears of that contact again. A contact left to the application is still reported to the companion in its later phases.
+- Modifier, focus, window and backend changes are told to both. The answers are joined: a frame is requested when either asks.
+- The next frame is asked for at the earlier of the application's delay and the overlay's.
+- With `app.with(a).with(b)`, `b` is outer: first at input, at `frame_started` and at `underlay`; last at `overlay` and at `frame_finished`.
+- A companion's targets take the identities the application gave it. Targets registered in `overlay` are in front of the application's, those registered in `underlay` behind.
+- File drops, the editor, window commands and titles, gestures, scroll physics, the scale and the choice of backend are not offered to companions.
+
 ## Veils
 
 - `Scene::veil(rect, radius, color, opacity)` is a quad that lets what is under it show through: a scrim over a page, a pressed or disabled look, a shadow. `opacity` runs from zero (nothing is drawn, and no primitive is kept) to one (the same as `Scene::quad`). Rounded corners are softened by the same opacity.

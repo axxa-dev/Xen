@@ -111,7 +111,13 @@ Components are ordinary values that paint into the scene and translate engine ev
 | `xen-ui` (library `xen`) | `.` | Host, input resolution, text, software rasterizer, OpenGL ES and Vulkan backends. Re-exports `xen-scene` |
 | `xen-kit` | `kit/` | Standard components, written only against the public API |
 | `xen-terminal` | `extensions/terminal/` | Optional terminal input component: inline draft and direct key input placed on a character grid. No VT parser, no transport |
+| `xen-svg` | `extensions/svg/` | Optional reader: the painted outlines of an SVG file as one tintable `Shape` |
+| `xen-meter` | `extensions/meter/` | Optional companion: what the frames of a run cost, as numbers and as a strip the application places |
 | `xen-android-ime` | `android/ime/` | Android text-input bridge used by `xen-ui` on Android |
+
+## Extensions
+
+A library is added to the engine as a crate, never by changing the engine: a component (`Element`), a reader that returns a resource the engine draws, or a companion that works beside the application for a whole run (`xen::Extension`, attached with `app.with(extension)`). `python3 tools/new-extension.py <name> <element|resource|companion> "<description>"` starts one with a passing test. The guide is [`docs/user/extensions.md`](docs/user/extensions.md).
 
 ## More examples and checks
 

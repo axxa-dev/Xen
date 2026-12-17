@@ -6,7 +6,9 @@ mod typeface;
 mod vector;
 pub use typeface::Typeface;
 mod editor;
+mod extension;
 pub use editor::{Editor, InputKind, Placement};
+pub use extension::{Extend, Extended, Extension};
 #[cfg(any(test, target_os = "android"))]
 mod android_cpu;
 pub mod clipboard;

@@ -34,7 +34,7 @@ window() {
   fi
 }
 # Every published crate ships the license and the provenance notice; the copies must not drift.
-for crate in core kit extensions/terminal extensions/svg android/ime; do
+for crate in core kit android/ime extensions/*; do
   for file in LICENSE-APACHE NOTICE; do
     step cmp "$file" "$crate/$file"
   done

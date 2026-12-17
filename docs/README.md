@@ -13,8 +13,9 @@ Start with [the architecture](architecture.md) and [the semantics](semantics.md)
 | [Development](development.md) | Commands, probes and reproducible measurements | A tool or probe changes |
 | [Change history](changes.json) | What changed for consumers | Each visible change |
 | [Input migration](user/migrations/0001-d0010.md) · [Android migration](user/migrations/0002-d0017.md) | API migration guides | A breaking contract changes |
+| [Extensions](user/extensions.md) | Using, writing and checking an extension package | An extension port or the scaffold changes |
 
-Workspace: `xen-scene` (`core/`) defines the scene and event vocabulary; `xen-ui` (root, library `xen`) hosts and renders it, using `xen-android-ime` (`android/ime/`) on Android. `xen-kit` (`kit/`, library `xen_kit`) provides the standard components and the optional `xen-terminal` component (`extensions/terminal/`, library `xen_terminal`) depend on the public engine API, not the other way around.
+Workspace: `xen-scene` (`core/`) defines the scene and event vocabulary; `xen-ui` (root, library `xen`) hosts and renders it, using `xen-android-ime` (`android/ime/`) on Android. `xen-kit` (`kit/`, library `xen_kit`) provides the standard components. The packages under `extensions/` (`xen-terminal`, `xen-svg`, `xen-meter`) are extensions (D-0024). All of them depend on the public engine API, not the other way around.
 
 ## Source of truth
 
@@ -48,5 +49,6 @@ Workspace: `xen-scene` (`core/`) defines the scene and event vocabulary; `xen-ui
 | D-0021 | [The window is described once and reported as state](decisions/0021-window-options-and-host-capabilities.md) |
 | D-0022 | [Wheel, hover, hold and two-contact gestures are registered regions; raw touch is a hook](decisions/0022-pointer-senses-and-raw-touch.md) |
 | D-0023 | [A layer is composed as a whole](decisions/0023-layers-are-composed.md) |
+| D-0024 | [Extensions are packages; the engine has three ports for them](decisions/0024-extensions-are-packages.md) |
 
 A new decision gets the next number. A superseded decision stays in the directory with the status “Superseded by D-NNNN”.
