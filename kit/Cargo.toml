@@ -1,11 +1,12 @@
 [package]
 name="xen-kit"
-version="0.1.0"
+version.workspace=true
 edition="2024"
-publish=false
 description="Standard components for the XEN UI engine: button, switch, slider, tabs, text field, list, dialog, with an explicit theme"
 license.workspace=true
 rust-version.workspace=true
+repository.workspace=true
+homepage.workspace=true
 readme="README.md"
 keywords=["gui","ui","widgets","components"]
 categories=["gui"]
@@ -16,6 +17,6 @@ default=["bundled-font","wayland-frame"]
 bundled-font=["xen/bundled-font"]
 wayland-frame=["xen/wayland-frame"]
 [dependencies]
-xen={package="xen-ui",path="..",version="0.1.0",default-features=false}
+xen={package="xen-ui",path="..",version="=0.1.0-dev.1",default-features=false}
 [dev-dependencies]
 ttf-noto-sans.workspace=true

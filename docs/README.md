@@ -15,7 +15,7 @@ Start with [the architecture](architecture.md) and [the semantics](semantics.md)
 | [Input migration](user/migrations/0001-d0010.md) · [Android migration](user/migrations/0002-d0017.md) · [Interface helpers](user/migrations/0003-upstreamed-components.md) · [Selection motion](user/migrations/0004-motion-styles.md) · [Slant, clip, scale and blur](user/migrations/0005-text-slant-clip-scale-blur.md) · [Font discovery types](user/migrations/0007-font-types.md) | API migration guides | A breaking contract changes |
 | [Extensions](user/extensions.md) | Using, writing and checking an extension package | An extension port or the scaffold changes |
 
-Workspace: `xen-scene` (`core/`) defines the scene and event vocabulary; `xen-ui` (root, library `xen`) hosts and renders it, using `xen-android-ime` (`android/ime/`) on Android. `xen-kit` (`kit/`, library `xen_kit`) provides the standard components and selection motion. The packages under `extensions/` (`xen-terminal`, `xen-svg`, `xen-meter`, `xen-reach`, `xen-fonts`) are extensions (D-0024). All of them depend on public APIs, not the other way around.
+Workspace: `xen-scene` (`core/`) defines the scene and event vocabulary; `xen-ui` (root, library `xen`) hosts and renders it, using `xen-android-ime` (`android/ime/`) on Android. `xen-kit` (`kit/`, library `xen_kit`) provides the standard components and selection motion. The packages under `extensions/` (`xen-terminal`, `xen-vector`, `xen-meter`, `xen-reach`, `xen-fonts`) are extensions (D-0024). All of them depend on public APIs, not the other way around.
 
 ## Source of truth
 
@@ -65,5 +65,6 @@ Workspace: `xen-scene` (`core/`) defines the scene and event vocabulary; `xen-ui
 | D-0037 | [Keep text policy in Xen, share one font model](decisions/0037-font-stack.md) |
 | D-0038 | [A scrollbar is a control, not a second viewport](decisions/0038-scrollbar.md) |
 | D-0039 | [Reuse a presentation, never a redraw notification](decisions/0039-presentation-reuse.md) |
+| D-0040 | [Development releases are registry pre-releases `0.1.0-dev.N`](decisions/0040-registry-development-versions.md) |
 
 A new decision gets the next number. A superseded decision stays in the directory with the status “Superseded by D-NNNN”.

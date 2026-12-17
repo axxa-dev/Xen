@@ -2646,7 +2646,7 @@ checksum = "083a6e8d274c0502e7dc9b37f9bc26fdaf666efc9002c38815ea50d19a179aac"
 
 [[package]]
 name = "xen-android-ime"
-version = "0.1.0"
+version = "0.1.0-dev.1"
 dependencies = [
  "android-activity",
  "jni",
@@ -2654,7 +2654,7 @@ dependencies = [
 
 [[package]]
 name = "xen-fonts"
-version = "0.1.0"
+version = "0.1.0-dev.1"
 dependencies = [
  "fontconfig",
  "read-fonts 0.47.0",
@@ -2665,7 +2665,7 @@ dependencies = [
 
 [[package]]
 name = "xen-kit"
-version = "0.1.0"
+version = "0.1.0-dev.1"
 dependencies = [
  "ttf-noto-sans",
  "xen-ui",
@@ -2673,14 +2673,14 @@ dependencies = [
 
 [[package]]
 name = "xen-meter"
-version = "0.1.0"
+version = "0.1.0-dev.1"
 dependencies = [
  "xen-ui",
 ]
 
 [[package]]
 name = "xen-reach"
-version = "0.1.0"
+version = "0.1.0-dev.1"
 dependencies = [
  "xen-kit",
  "xen-ui",
@@ -2688,20 +2688,11 @@ dependencies = [
 
 [[package]]
 name = "xen-scene"
-version = "0.1.0"
-
-[[package]]
-name = "xen-svg"
-version = "0.1.0"
-dependencies = [
- "usvg",
- "xen-scene",
- "xen-ui",
-]
+version = "0.1.0-dev.1"
 
 [[package]]
 name = "xen-terminal"
-version = "0.1.0"
+version = "0.1.0-dev.1"
 dependencies = [
  "unicode-segmentation",
  "unicode-width",
@@ -2710,7 +2701,7 @@ dependencies = [
 
 [[package]]
 name = "xen-ui"
-version = "0.1.0"
+version = "0.1.0-dev.1"
 dependencies = [
  "ab_glyph_rasterizer",
  "arboard",
@@ -2727,6 +2718,15 @@ dependencies = [
  "winit",
  "xen-android-ime",
  "xen-scene",
+]
+
+[[package]]
+name = "xen-vector"
+version = "0.1.0-dev.1"
+dependencies = [
+ "usvg",
+ "xen-scene",
+ "xen-ui",
 ]
 
 [[package]]

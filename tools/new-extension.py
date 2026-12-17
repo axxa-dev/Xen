@@ -16,12 +16,13 @@ ROOT = Path(__file__).resolve().parent.parent
 
 MANIFEST = '''[package]
 name="xen-{name}"
-version="0.1.0"
+version.workspace=true
 edition="2024"
-publish=false
 description="{description}"
 license.workspace=true
 rust-version.workspace=true
+repository.workspace=true
+homepage.workspace=true
 readme="README.md"
 keywords=["gui","ui","xen-extension"]
 categories=["gui"]
@@ -47,9 +48,11 @@ HEAD = '''#![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 '''
 
-SCENE = 'xen-scene={path="../../core",version="0.1.0"}'
-ENGINE = 'xen={package="xen-ui",path="../..",version="0.1.0"}'
-KIT = 'xen-kit={path="../../kit",version="0.1.0",default-features=false}'
+# Workspace crates require each other at the exact development version (D-0040).
+VERSION = re.search(r'(?m)^version="([^"]+)"', (ROOT / "Cargo.toml").read_text()).group(1)
+SCENE = f'xen-scene={{path="../../core",version="={VERSION}"}}'
+ENGINE = f'xen={{package="xen-ui",path="../..",version="={VERSION}"}}'
+KIT = f'xen-kit={{path="../../kit",version="={VERSION}",default-features=false}}'
 
 KINDS = {
     # A motion style is an Element painting policy, not another host port.

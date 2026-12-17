@@ -5,8 +5,8 @@ import { player } from './motion.js';
 const $ = id => document.getElementById(id);
 const stage = $('stage');
 const entries = {
-  segments:['Segments','Select a period. Change direction while the marker is moving.','Action::Choose(index)','The selected index changes immediately. Drip owns only the moving picture, so reversing a choice does not jump to the beginning.'],
-  pull:['PullSwitch','Tap the free word or drag it to the right. Wait for it to land before pulling again.','Action::Toggle','PullState::handle accepts one transfer at a time. Input during the pull is discarded, never queued or reversed.'],
+  segments:['Tabs, segmented','Select a period. Change direction while the marker is moving.','Action::Choose(index)','The selected index changes immediately. The marker owns only the moving picture, so reversing a choice does not jump to the beginning.'],
+  pull:['Switch, pull motion','Tap the free word or drag it to the right. Wait for it to land before pulling again.','Action::Toggle','SwitchState::handle accepts one transfer at a time. Input during the pull is discarded, never queued or reversed.'],
   button:['Button','Press Add star or focus it and hit Space.','Action::Add','Count a completed press, not a pointer down. A drag off the button should not commit an action.'],
   switch:['Switch','Turn the sound setting on or off.','Action::Toggle','Switch::toggled returns the opposite value only for a press. Store the new boolean in your app.'],
   slider:['Slider','Drag across the track to change the value.','Action::Level','Accept Start to capture the drag. Slider::changed maps the pointer into 0–100, even when it travels outside the track.'],

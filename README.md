@@ -12,9 +12,9 @@
 </table>
 
 > [!WARNING]
-> **Work in progress.** XEN is under active development. There is no supported stable release. The API can change without a version bump while the project stays at 0.1.0. Pin a commit or a development tag and check the [current limits](#limits) before depending on it.
+> **Work in progress.** XEN is under active development. There is no supported stable release. Every release is a development pre-release, `0.1.0-dev.N`, and any of them can change the API. Require one exactly (`xen-ui = "=0.1.0-dev.N"`) and check the [current limits](#limits) before depending on it.
 
-See [the development version policy](docs/decisions/0019-development-stage-and-version.md) for the `v0.1.0-dev.N` tag format and [the change history](docs/changes.json) for API changes.
+See [the development version policy](docs/decisions/0040-registry-development-versions.md) for the `v0.1.0-dev.N` releases and [the change history](docs/changes.json) for API changes.
 
 ## See it in motion
 
@@ -111,7 +111,7 @@ Components are ordinary values that paint into the scene and translate engine ev
 | `xen-ui` (library `xen`) | `.` | Host, input resolution, text, software rasterizer, OpenGL ES and Vulkan backends. Re-exports `xen-scene` |
 | `xen-kit` | `kit/` | Standard components, written only against the public API |
 | `xen-terminal` | `extensions/terminal/` | Optional terminal input component: inline draft and direct key input placed on a character grid. No VT parser, no transport |
-| `xen-svg` | `extensions/svg/` | Optional reader: the painted outlines of an SVG file as one tintable `Shape` |
+| `xen-vector` | `extensions/vector/` | Optional reader: the painted outlines of an SVG file as one tintable `Shape` |
 | `xen-meter` | `extensions/meter/` | Optional companion: what the frames of a run cost, as numbers and as a strip the application places |
 | `xen-reach` | `extensions/reach/` | Optional selection motion: a travelling marker with a leading edge |
 | `xen-android-ime` | `android/ime/` | Android text-input bridge used by `xen-ui` on Android |
@@ -141,6 +141,7 @@ No benchmark results are published for this revision. See [the measurement proce
 - **Accessibility.** Components describe their role, name and value in the scene, and tests can query them, but XEN does not yet expose them to platform assistive technology ([D-0015](docs/decisions/0015-described-regions-and-accessibility.md)). An application that must work with a screen reader cannot use XEN today.
 - **One window** per application.
 - **Primitives** are rounded rectangles, text, images and goo (rounded shapes merged into one body in one ink, with an optional glow). No gradients, general shadows, outlines, vector paths, translucent fills or text transforms yet.
+- **`winit` is a pre-release.** XEN requires exactly `winit` 0.31.0-beta.5 until 0.31 is stable. On Android, two lifecycle corrections (leaving the loop when the activity is destroyed, and a new activity starting its loop) are not in that release; an application that needs them patches `winit-android`.
 - **Known open defect.** One sporadic OpenGL probe failure has no established cause.
 
 ## Documentation

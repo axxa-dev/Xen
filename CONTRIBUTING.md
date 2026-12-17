@@ -4,7 +4,7 @@ XEN is in active development at 0.1.0. Identify the revision you tested by commi
 
 ## Run the project
 
-Use Rust 1.92 or newer. From a checkout on Linux:
+The checkout pins its compiler in `rust-toolchain.toml`; rustup installs it on first use. Rust 1.92 is the minimum the crates support, and CI checks it. From a checkout on Linux:
 
     cargo run --locked -p xen-kit --example gallery -- software
     cargo test --locked --workspace

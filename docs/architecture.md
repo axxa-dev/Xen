@@ -34,7 +34,7 @@ This document describes the mechanisms. See `semantics.md` for what each concept
 | `xen-kit` (`kit/`, library `xen_kit`) | `Theme`, `Button`, `Switch`, `Slider`, `Tabs`, `TextField`, `List`, `Strip`, `Scrollbar`, `OverflowLine`, `Glide`, `Dialog`, `PopupPlacement`, `Tooltip`. `SwitchState` separates input and word layout from `motion::Marker` playback; `motion::Style` supplies marker pixels. State belongs to the application. | engine internals, product state |
 | `xen-reach` (`extensions/reach/`) | A leading-edge marker style using public `xen-kit` and `xen-ui` APIs (D-0028) | input, timers, presenters |
 | `xen-terminal` (`extensions/terminal/`, library `xen_terminal`) | `TerminalInput`, `Grid`, `Key`, `Modes` and `Colors` | engine internals, VT parser, transport |
-| `xen-svg` (`extensions/svg/`, library `xen_svg`) | `shape(bytes)`: the painted outlines of an SVG file as one `Shape` | drawing, colours, text, pictures, any other file |
+| `xen-vector` (`extensions/vector/`, library `xen_vector`) | `shape(bytes)`: the painted outlines of an SVG file as one `Shape` | drawing, colours, text, pictures, any other file |
 | `xen-fonts` (`extensions/fonts/`) | `Fonts`: installed and in-memory faces, family selection, a lazy outline index for `FontProvider` (D-0034) | drawing, windows, engine internals |
 | `xen-meter` (`extensions/meter/`, library `xen_meter`) | `Meter`, `Readings`, `Reading`, `bars`: what the frames of a run cost | the host, the presenters, any look of its own |
 | `xen-android-ime` (`android/ime`) | JNI bridge for the native editor, routing the Back command and finishing the activity | everything else |

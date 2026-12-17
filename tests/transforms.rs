@@ -226,8 +226,10 @@ fn projected_resources_agree_with_explicit_destination_sizes() {
     let (translated, stats) = render(2);
     assert_eq!(stats.glyphs_rasterized, 0);
     for (a, b) in reference
-        .chunks_exact(180)
-        .zip(translated.chunks_exact(180))
+        .as_chunks::<180>()
+        .0
+        .iter()
+        .zip(translated.as_chunks::<180>().0.iter())
     {
         assert_eq!(&a[..179], &b[1..]);
     }

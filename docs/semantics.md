@@ -338,7 +338,7 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 - A line's width is in the shape's units and scales with it. A width that is not above zero adds no part, and a shape with no part draws nothing and adds no primitive.
 - `Shape` values are identities: clones share the drawing and its cache. Build a shape once and keep it; building the same outlines again every frame makes a new identity and a new mask each time.
 - `Scene::shape_arc(rect, &ring, color, radius, start, sweep)` reveals a centered circular stroke. Angles are clockwise radians from the positive x axis; radius is in shape units. The shape and its destination stay fixed as disjoint quadrant clips move. Partial ends use straight, axis-aligned cuts through the centerline, not a sector mask or new round caps. A sweep of at least one turn draws the whole shape; nonpositive or nonfinite sweeps draw nothing.
-- `xen-svg` reads an SVG file into one shape of one ink. Colours, opacity, gradients, text, pictures and filters are not kept, and reading opens no other file.
+- `xen-vector` reads an SVG file into one shape of one ink. Colours, opacity, gradients, text, pictures and filters are not kept, and reading opens no other file.
 
 ## Text and editing
 

@@ -1,9 +1,9 @@
-# xen-svg
+# xen-vector
 
 Reads an SVG file into a `Shape` of the XEN engine: every filled or stroked outline of the file, in one drawing with no colour of its own. The application draws it in any ink and at any size with `Scene::shape` or `Shape::ink`, and the engine covers the pixels of the destination, so an icon stays sharp at every scale.
 
 ```rust
-let icon = xen_svg::shape(include_bytes!("send.svg"))?;
+let icon = xen_vector::shape(include_bytes!("send.svg"))?;
 scene.shape(bounds.fit_aspect(1.), &icon, theme.text);
 ```
 

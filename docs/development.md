@@ -34,14 +34,14 @@ Each crate ships its own `README.md` and a copy of `LICENSE-APACHE` and `NOTICE`
 
     cargo package --list -p xen-ui --allow-dirty
 
-While the manifests carry `publish = false`, Cargo cannot resolve the workspace crates against each other when packaging. To rehearse a publication, copy exactly the listed files of all five crates into a scratch directory with the same layout, add `Cargo.lock`, remove the `publish` lines in the copy, check that `cargo metadata` reports the copy as the workspace root, and run there:
+Workspace crates require each other at the exact development version (D-0040). Check a release before it is made:
 
-    cargo package --workspace --allow-dirty
-    cargo nextest run --workspace
+    python3 tools/version.py
+    cargo package --workspace
 
-The first command builds every crate from its archive against the archives of the others; the second proves that the published files alone compile and pass the tests.
+The first command fails if a manifest requires another version of a workspace crate. The second builds every crate from its archive against the archives of the others. CI runs both, and runs the tests of the packaged files alone.
 
-The minimum supported Rust version is declared in the manifests (`rust-version`). Check it with `cargo +<version> check --workspace --all-targets` when a dependency or a language feature changes. `cargo check --target x86_64-pc-windows-gnu -p xen-ui -p xen-kit` type-checks the Windows build without linking; it says nothing about behaviour on Windows.
+The gate uses the compiler pinned in `rust-toolchain.toml`, with the Android target it lists; without that target the gate skips the Android lint pass and says so. The minimum supported Rust version is declared in the manifests (`rust-version`). Check it with `cargo +<version> check --workspace --all-targets` when a dependency or a language feature changes. `cargo check --target x86_64-pc-windows-gnu -p xen-ui -p xen-kit` type-checks the Windows build without linking; it says nothing about behaviour on Windows.
 
 ## Testing without a window
 

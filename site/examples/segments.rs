@@ -1,6 +1,6 @@
 use std::time::Duration;
 use xen::{Element, Event, Rect, Render, Renderer, Scene, run_with_renderer};
-use xen_kit::{Drip, Segments, Theme};
+use xen_kit::{Tabs, Theme, motion::Marker};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
@@ -9,14 +9,14 @@ enum Action {
 
 struct App {
     selected: usize,
-    marker: Drip,
+    marker: Marker,
 }
 
 impl App {
     fn new() -> Self {
         Self {
             selected: 0,
-            marker: Drip::default(),
+            marker: Marker::default(),
         }
     }
 }
@@ -45,7 +45,7 @@ impl Render for App {
         scene.quad(view, 0., theme.background);
         let width = (view.w - 24.).clamp(0., 360.);
         let area = view.at((view.w - width) * 0.5, (view.h - 58.) * 0.5, width, 58.);
-        Segments::new(
+        Tabs::segmented(
             &["Day", "Week", "Month"],
             self.selected,
             &mut self.marker,

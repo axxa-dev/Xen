@@ -70,12 +70,12 @@ Conditions of D-0009:
 |---|---|---|---|
 | 1 | Deviations from D-0002 removed from the public API | met | D-0010 |
 | 2 | Single event path complete | met | Desktop input probes and Android tests on a phone and emulator |
-| 3 | English README, examples independent of `bench/`, rustdoc for every public item | met | `#![warn(missing_docs)]` in all five crates; strict documentation build and doctests in the gate |
-| 4 | `NOTICE` rechecked; license in the manifests | met | Apache-2.0, Rust 1.92. All five crates package their README, license and notice; the packaged crates were tested together |
+| 3 | English README, examples independent of `bench/`, rustdoc for every public item | met | `#![warn(missing_docs)]` in all nine crates; strict documentation build and doctests in the gate |
+| 4 | `NOTICE` rechecked; license in the manifests | met | Apache-2.0, Rust 1.92. All nine crates package their README, license and notice; the packaged crates were tested together |
 | 5 | D-0007 budgets checked; open visual defects closed or documented | met | Budget checks covered 100 launches on software, GL and Vulkan. Host load precludes a direct speed comparison. The unresolved OpenGL failure is documented under Limits in the README |
 | 6 | Physical Android device and native Windows verified, or the limit stated in the README | Android met on one phone; Windows met by stating the limit | README "Limits". Windows: type-check only |
 
-Exit: set `repository` and authorize the first `v0.1.0-dev.N` tag. Under [D-0019](../decisions/0019-development-stage-and-version.md), the version stays at 0.1.0 and `publish = false` prevents registry uploads during development. Verify archives, minimum Rust version and `sh tools/gate.sh --demo --probes` before tagging.
+Exit: authorize the first `v0.1.0-dev.N` release. Under [D-0040](../decisions/0040-registry-development-versions.md) it is a tag and the same pre-release version of every crate on crates.io. `repository` is set, the gate runs on the pinned compiler and CI repeats it together with the minimum Rust version, the dependency audit and the packaging check. Run `sh tools/gate.sh --demo --probes` before tagging.
 
 ## R5 — After the first development release
 

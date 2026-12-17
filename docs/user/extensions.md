@@ -7,14 +7,14 @@ An extension is a crate that adds something to the engine without changing it: a
 ```toml
 [dependencies]
 xen = { package = "xen-ui", version = "0.1" }
-xen-svg = "0.1"
+xen-vector = "0.1"
 xen-meter = "0.1"
 ```
 
 ```rust
 use xen::Extend;
 
-let icon = xen_svg::shape(include_bytes!("send.svg"))?;   // a resource
+let icon = xen_vector::shape(include_bytes!("send.svg"))?;   // a resource
 let meter = xen_meter::Meter::new();                      // a companion
 let readings = meter.readings();
 xen::run("Demo", App::new(icon, readings).with(meter))?;
@@ -29,7 +29,7 @@ Use the smallest one that does the job.
 | Kind | It is | Depends on | First-party example |
 |---|---|---|---|
 | Element | a component: a value that paints itself into bounds and reports input through identities the application gives it | `xen-scene`; `xen-ui` when it measures text or holds an editor | `xen-terminal`, and every component of `xen-kit` |
-| Resource | a reader returning data the engine draws | `xen-scene` for shapes and pictures, `xen-ui` for typefaces | `xen-svg`, `xen-fonts` |
+| Resource | a reader returning data the engine draws | `xen-scene` for shapes and pictures, `xen-ui` for typefaces | `xen-vector`, `xen-fonts` |
 | Companion | a package that takes part in a run beside the application: it sees input first, paints under and over, follows the frames | `xen-ui` | `xen-meter` |
 
 ### Element

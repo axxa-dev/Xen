@@ -131,7 +131,7 @@ fn a_one_code_ramp_has_stable_sub_channel_steps_even_through_a_clip() {
     let full = draw(0.);
     let clipped = draw(93.);
     let mut counts = [0; 4];
-    for (y, row) in full.chunks_exact(256).enumerate() {
+    for (y, row) in full.as_chunks::<256>().0.iter().enumerate() {
         for (x, &pixel) in row.iter().enumerate() {
             assert!(matches!(pixel, 0x404040 | 0x414141));
             if pixel == 0x414141 {

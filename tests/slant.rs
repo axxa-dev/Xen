@@ -26,7 +26,9 @@ fn synthetic_slant_changes_ink_not_advances_and_masks_stay_apart() {
     let b = draw(&mut raster, &left);
     let edge = |pixels: &[u32]| {
         pixels
-            .chunks_exact(240)
+            .as_chunks::<240>()
+            .0
+            .iter()
             .find_map(|r| r.iter().rposition(|v| *v > 0x808080))
             .unwrap()
     };
@@ -44,13 +46,20 @@ fn synthetic_slant_changes_ink_not_advances_and_masks_stay_apart() {
 fn axis(tag: &[u8; 4], limits: [i32; 3]) -> Typeface {
     let mut data = VARIABLE.to_vec();
     let dir = data[12..]
-        .chunks_exact(16)
+        .as_chunks::<16>()
+        .0
+        .iter()
         .find(|entry| &entry[..4] == b"fvar")
         .unwrap();
     let at = u32::from_be_bytes(dir[8..12].try_into().unwrap()) as usize;
     let start = at + u16::from_be_bytes(data[at + 4..at + 6].try_into().unwrap()) as usize;
     data[start..start + 4].copy_from_slice(tag);
-    for (out, value) in data[start + 4..start + 16].chunks_exact_mut(4).zip(limits) {
+    for (out, value) in data[start + 4..start + 16]
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(limits)
+    {
         out.copy_from_slice(&(value << 16).to_be_bytes());
     }
     Typeface::new(data).unwrap()

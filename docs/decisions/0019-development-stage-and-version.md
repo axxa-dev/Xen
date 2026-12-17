@@ -1,6 +1,6 @@
 # D-0019 — Development stage: the version stays 0.1.0
 
-**Status:** Accepted · 2026-12-16 · amends D-0009
+**Status:** Accepted · 2026-12-16 · amends D-0009 · amended by [D-0040](0040-registry-development-versions.md): the version is `0.1.0-dev.N` and development releases are published to the registry
 
 ## Context
 

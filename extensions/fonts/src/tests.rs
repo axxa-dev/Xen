@@ -298,7 +298,9 @@ fn a_cold_file_can_replace_a_provisional_run_without_any_input() {
     // Keep an otherwise valid face's missing glyph, but hide its Unicode map.
     let mut blank = REGULAR.to_vec();
     let record = blank[12..]
-        .chunks_exact_mut(16)
+        .as_chunks_mut::<16>()
+        .0
+        .iter_mut()
         .find(|r| &r[..4] == b"cmap")
         .unwrap();
     record[..4].copy_from_slice(b"xxxx");

@@ -57,6 +57,8 @@ enum Store {
 }
 
 thread_local! {
+    // Clippy from 1.99 reports these `const` initializers again on targets without native thread-local storage.
+    #[allow(clippy::missing_const_for_thread_local)]
     static STORE: RefCell<Store> = const { RefCell::new(Store::Unopened) };
 }
 

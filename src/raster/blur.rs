@@ -218,6 +218,8 @@ impl Raster {
     }
 }
 thread_local! {
+    // Clippy from 1.99 reports these `const` initializers again on targets without native thread-local storage.
+    #[allow(clippy::missing_const_for_thread_local)]
     static GRIDS: std::cell::Cell<(Vec<u32>, Vec<u32>)> = const {
         std::cell::Cell::new((Vec::new(),Vec::new()))
     };

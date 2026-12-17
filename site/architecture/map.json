@@ -3,7 +3,7 @@
   "packages": [
     {
       "name": "xen-android-ime",
-      "version": "0.1.0",
+      "version": "0.1.0-dev.1",
       "description": "Android text-input bridge used by the XEN UI engine; not an application API",
       "manifest": "android/ime/Cargo.toml",
       "files": [
@@ -15,8 +15,30 @@
       "conditions": {}
     },
     {
+      "name": "xen-fonts",
+      "version": "0.1.0-dev.1",
+      "description": "Application-owned font discovery, queries and outline fallback for XEN",
+      "manifest": "extensions/fonts/Cargo.toml",
+      "files": [
+        "extensions/fonts/src/android.rs",
+        "extensions/fonts/src/catalog.rs",
+        "extensions/fonts/src/coverage.rs",
+        "extensions/fonts/src/lib.rs",
+        "extensions/fonts/src/linux.rs",
+        "extensions/fonts/src/tests.rs"
+      ],
+      "features": [],
+      "dependencies": [
+        "xen-ui"
+      ],
+      "aliases": {
+        "xen-ui": "xen"
+      },
+      "conditions": {}
+    },
+    {
       "name": "xen-kit",
-      "version": "0.1.0",
+      "version": "0.1.0-dev.1",
       "description": "Standard components for the XEN UI engine: button, switch, slider, tabs, text field, list, dialog, with an explicit theme",
       "manifest": "kit/Cargo.toml",
       "files": [
@@ -24,16 +46,26 @@
         "kit/src/controls.rs",
         "kit/src/dialog.rs",
         "kit/src/field.rs",
+        "kit/src/glide.rs",
         "kit/src/lib.rs",
         "kit/src/list.rs",
-        "kit/src/slime.rs",
-        "kit/src/slime/drip.rs",
-        "kit/src/slime/pull.rs",
-        "kit/src/theme.rs"
+        "kit/src/motion.rs",
+        "kit/src/motion/exchange.rs",
+        "kit/src/motion/geometry.rs",
+        "kit/src/motion/params.rs",
+        "kit/src/motion/pull.rs",
+        "kit/src/motion/slime.rs",
+        "kit/src/popup.rs",
+        "kit/src/scrollbar.rs",
+        "kit/src/strip.rs",
+        "kit/src/switch.rs",
+        "kit/src/theme.rs",
+        "kit/src/tooltip.rs"
       ],
       "features": [
         "bundled-font",
-        "default"
+        "default",
+        "wayland-frame"
       ],
       "dependencies": [
         "xen-ui"
@@ -44,18 +76,59 @@
       "conditions": {}
     },
     {
+      "name": "xen-meter",
+      "version": "0.1.0-dev.1",
+      "description": "Frame meter for the XEN UI engine: what the frames of a run cost, as numbers and as a strip an application places",
+      "manifest": "extensions/meter/Cargo.toml",
+      "files": [
+        "extensions/meter/src/lib.rs"
+      ],
+      "features": [],
+      "dependencies": [
+        "xen-ui"
+      ],
+      "aliases": {
+        "xen-ui": "xen"
+      },
+      "conditions": {}
+    },
+    {
+      "name": "xen-reach",
+      "version": "0.1.0-dev.1",
+      "description": "A leading-edge selection marker for the XEN component kit",
+      "manifest": "extensions/reach/Cargo.toml",
+      "files": [
+        "extensions/reach/src/lib.rs"
+      ],
+      "features": [],
+      "dependencies": [
+        "xen-kit",
+        "xen-ui"
+      ],
+      "aliases": {
+        "xen-ui": "xen"
+      },
+      "conditions": {}
+    },
+    {
       "name": "xen-scene",
-      "version": "0.1.0",
+      "version": "0.1.0-dev.1",
       "description": "Scene, layout, event and key vocabulary of the XEN UI engine; no window, GPU or file knowledge",
       "manifest": "core/Cargo.toml",
       "files": [
+        "core/src/blur.rs",
+        "core/src/clip.rs",
         "core/src/control.rs",
         "core/src/described.rs",
         "core/src/event.rs",
         "core/src/keyboard.rs",
         "core/src/layout.rs",
         "core/src/lib.rs",
+        "core/src/paint.rs",
         "core/src/resource.rs",
+        "core/src/sense.rs",
+        "core/src/shape.rs",
+        "core/src/transform.rs",
         "core/src/transition.rs"
       ],
       "features": [],
@@ -65,7 +138,7 @@
     },
     {
       "name": "xen-terminal",
-      "version": "0.1.0",
+      "version": "0.1.0-dev.1",
       "description": "Terminal input component for the XEN UI engine: inline draft and direct key input placed on a character grid; no VT parser or transport",
       "manifest": "extensions/terminal/Cargo.toml",
       "files": [
@@ -82,35 +155,47 @@
     },
     {
       "name": "xen-ui",
-      "version": "0.1.0",
+      "version": "0.1.0-dev.1",
       "description": "UI rendering engine: a scene composed per frame, one event path, software, OpenGL ES and Vulkan backends",
       "manifest": "Cargo.toml",
       "files": [
         "src/android_cpu.rs",
+        "src/clipboard.rs",
         "src/damage.rs",
         "src/editor.rs",
+        "src/extension.rs",
+        "src/font_tests.rs",
         "src/gpu.rs",
+        "src/gpu/blur.rs",
         "src/host.rs",
         "src/host/android.rs",
         "src/host/android_tests.rs",
         "src/host/headless.rs",
+        "src/host/sense.rs",
         "src/host/tests.rs",
         "src/input.rs",
         "src/kinetic.rs",
         "src/label.rs",
         "src/lib.rs",
         "src/raster.rs",
+        "src/raster/blur.rs",
         "src/raster/goo.rs",
         "src/raster/goo/filter.rs",
+        "src/raster/paint.rs",
+        "src/raster/sampling.rs",
         "src/renderer.rs",
+        "src/slant.rs",
         "src/testfont.rs",
         "src/timing.rs",
-        "src/typeface.rs"
+        "src/typeface.rs",
+        "src/vector.rs",
+        "src/window.rs"
       ],
       "features": [
         "bundled-font",
         "default",
-        "frame-metrics"
+        "frame-metrics",
+        "wayland-frame"
       ],
       "dependencies": [
         "xen-android-ime",
@@ -120,6 +205,21 @@
       "conditions": {
         "xen-android-ime": "cfg(target_os = \"android\")"
       }
+    },
+    {
+      "name": "xen-vector",
+      "version": "0.1.0-dev.1",
+      "description": "SVG reader for the XEN UI engine: the painted outlines of a file as one tintable vector shape; no rasterizer, text or images",
+      "manifest": "extensions/vector/Cargo.toml",
+      "files": [
+        "extensions/vector/src/lib.rs"
+      ],
+      "features": [],
+      "dependencies": [
+        "xen-scene"
+      ],
+      "aliases": {},
+      "conditions": {}
     }
   ]
 }

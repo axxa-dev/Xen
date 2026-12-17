@@ -116,7 +116,9 @@ fn raw_labels_and_editor_use_the_same_supplied_advance() {
     raster.software(&mut pixels, 240, 60);
     assert!(
         pixels
-            .chunks_exact(240)
+            .as_chunks::<240>()
+            .0
+            .iter()
             .any(|line| line[2] == 0xffffff && line[30] == 0xffffff && line[16] == 0)
     );
 }

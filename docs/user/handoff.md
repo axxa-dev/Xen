@@ -77,6 +77,8 @@ Unelte: `examples/measure_*.rs`, `examples/text_frames.rs`, `bench/stages.py`, `
 
 ## 6. Publicarea pe crates.io
 
+> **Actualizat 2026-12-18 (D-0040):** versiunea este `0.1.0-dev.N`, publicată ca pre-release; `xen-svg` a devenit `xen-vector`; manifestele au `repository`, cerințe exacte și nu mai au `publish=false`; compilatorul porții este fixat în `rust-toolchain.toml`; există CI și fluxul `release.yml`. Pașii 1–6 și 8 de mai jos sunt făcuți. Consumatorii trec pe registru după prima lansare ([migrarea 0008](migrations/0008-registry-versions-and-xen-vector.md)).
+
 Nimic nu este publicat. Toate pachetele au `publish=false` și versiunea `0.1.0`.
 
 ### Nume (verificate pe crates.io la 2026-12-17)

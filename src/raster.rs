@@ -1107,7 +1107,11 @@ impl Raster {
 
 thread_local! {
     /// The pixels under the layers being rasterized, kept between frames so that a fading layer allocates once.
+    // Clippy from 1.99 reports these `const` initializers again on targets without native thread-local storage.
+    #[allow(clippy::missing_const_for_thread_local)]
     static UNDER: std::cell::Cell<Vec<u32>> = const { std::cell::Cell::new(Vec::new()) };
+    // Clippy from 1.99 reports these `const` initializers again on targets without native thread-local storage.
+    #[allow(clippy::missing_const_for_thread_local)]
     static OPEN: std::cell::Cell<Vec<([usize;4],usize)>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
@@ -1179,7 +1183,7 @@ fn composite(
         let row = &mut pixels[y * width + left..y * width + right];
         if unscaled {
             let skipped = (left as f32 - x0) as usize * 4;
-            for (dst, src) in row.iter_mut().zip(source[skipped..].chunks_exact(4)) {
+            for (dst, src) in row.iter_mut().zip(source[skipped..].as_chunks::<4>().0) {
                 put(dst, src);
             }
         } else {
