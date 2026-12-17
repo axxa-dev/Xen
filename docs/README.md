@@ -12,7 +12,7 @@ Start with [the architecture](architecture.md) and [the semantics](semantics.md)
 | [Frame](flows/frame.md), [press](flows/input.md), [text edit](flows/text.md) | How an operation crosses crate boundaries | Runtime behavior changes |
 | [Development](development.md) | Commands, probes and reproducible measurements | A tool or probe changes |
 | [Change history](changes.json) | What changed for consumers | Each visible change |
-| [Input migration](user/migrations/0001-d0010.md) · [Android migration](user/migrations/0002-d0017.md) · [Interface helpers](user/migrations/0003-upstreamed-components.md) · [Selection motion](user/migrations/0004-motion-styles.md) | API migration guides | A breaking contract changes |
+| [Input migration](user/migrations/0001-d0010.md) · [Android migration](user/migrations/0002-d0017.md) · [Interface helpers](user/migrations/0003-upstreamed-components.md) · [Selection motion](user/migrations/0004-motion-styles.md) · [Slant, clip, scale and blur](user/migrations/0005-text-slant-clip-scale-blur.md) | API migration guides | A breaking contract changes |
 | [Extensions](user/extensions.md) | Using, writing and checking an extension package | An extension port or the scaffold changes |
 
 Workspace: `xen-scene` (`core/`) defines the scene and event vocabulary; `xen-ui` (root, library `xen`) hosts and renders it, using `xen-android-ime` (`android/ime/`) on Android. `xen-kit` (`kit/`, library `xen_kit`) provides the standard components and selection motion. The packages under `extensions/` (`xen-terminal`, `xen-svg`, `xen-meter`, `xen-reach`) are extensions (D-0024). All of them depend on public APIs, not the other way around.
@@ -55,5 +55,9 @@ Workspace: `xen-scene` (`core/`) defines the scene and event vocabulary; `xen-ui
 | D-0027 | [A scroll region chooses the drag axis](decisions/0027-scroll-axis.md) |
 | D-0028 | [One control per behaviour, an open choice of selection motion](decisions/0028-motion-styles.md) |
 | D-0029 | [Gradient fills and signed-distance shadows](decisions/0029-gradients-and-shadows.md) |
+| D-0030 | [Slant belongs to a named text run](decisions/0030-typeface-slant.md) |
+| D-0031 | [Rounded clips mask composed groups](decisions/0031-rounded-clip.md) |
+| D-0032 | [A logical group maps into the frame once](decisions/0032-layer-transform.md) |
+| D-0033 | [A backdrop read interrupts paint order](decisions/0033-backdrop-blur.md) |
 
 A new decision gets the next number. A superseded decision stays in the directory with the status “Superseded by D-NNNN”.

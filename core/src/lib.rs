@@ -6,9 +6,14 @@
 //! As defined by D-0002 (Layers and agnosticism), the scene has no windowing,
 //! rendering backend, file access or product-specific components.
 use std::time::{Duration, Instant};
+mod blur;
+pub use blur::Blur;
+mod clip;
+mod transform;
+pub use transform::Transform;
 mod control;
-pub use control::Feedback;
 use control::Hit;
+pub use control::{DragOffer, Feedback};
 mod described;
 pub use described::{Described, Description, Role, Value};
 mod transition;
@@ -192,6 +197,8 @@ pub enum Primitive {
         /// Position on the named face's weight axis (`wght`), or zero for the face's own default.
         /// A face without that axis is drawn as it is.
         weight: u16,
+        /// Rightward lean in degrees of a named face; zero keeps its supplied style.
+        slant: f32,
         /// UTF-8 byte range in [`Scene::text`], valid only for this frame.
         range: std::ops::Range<usize>,
         /// Opaque text color in `0xRRGGBB` format.
@@ -199,10 +206,27 @@ pub enum Primitive {
         /// Scene rectangle limiting visible glyph pixels.
         clip: Rect,
     },
+    /// Replace a region with a Gaussian-filtered copy of earlier paint.
+    BackdropBlur {
+        /// Clipped destination in current logical coordinates.
+        bounds: Rect,
+        /// Standard deviation and sampling grid.
+        blur: Blur,
+    },
+    /// Set the absolute local-to-scene mapping for subsequent operations.
+    /// The closing boundary restores the previous mapping.
+    Transform(Transform),
     /// Everything up to the matching [`LayerEnd`](Self::LayerEnd) is one layer: see [`Scene::opacity`].
     LayerStart,
-    /// The layer opened by the matching [`LayerStart`](Self::LayerStart) is composed over what was painted
-    /// before it at this opacity, between zero and one.
+    /// Begin a group whose composed coverage is limited by the rounded box.
+    RoundedStart {
+        /// Original, unclipped box.
+        rect: Rect,
+        /// Clockwise corner radii from the top left.
+        radii: Radii,
+    },
+    /// Compose the matching [plain](Self::LayerStart) or [rounded](Self::RoundedStart)
+    /// layer over earlier paint, with opacity between zero and one.
     LayerEnd {
         /// How much of the layer shows.
         opacity: f32,
@@ -224,8 +248,8 @@ pub struct Scene<A> {
     /// Application zoom, before the system DPI transform.
     pub ui_scale: f32,
     /// Physical pixels per system logical unit, as the host reports it for this frame; one
-    /// outside a host. A scene unit covers `system_scale * ui_scale` physical pixels, the
-    /// resolution at which a [`Surface`] is shown without scaling.
+    /// outside a host. Each root unit covers `system_scale * ui_scale` physical pixels
+    /// per axis. For a local [Surface] also multiply by the [current group scale](Self::current_transform).
     pub system_scale: f32,
     /// Text multiplier relative to the application zoom.
     /// Labels apply it during painting; raw primitives do not.
@@ -233,7 +257,10 @@ pub struct Scene<A> {
     /// Fallback faces in lookup order. Register them before measuring or painting each frame.
     pub fallback_fonts: Vec<Resource>,
     clip: Rect,
-    hits: Vec<(Rect, Hit<A>)>,
+    mask: usize,
+    rounds: Vec<clip::Round>,
+    transform: Transform,
+    hits: Vec<(clip::Area, Hit<A>)>,
     /// Interaction state supplied before composition from the previous target map.
     pub feedback: Feedback<A>,
     now: Instant,
@@ -242,7 +269,7 @@ pub struct Scene<A> {
     keys: Vec<(Key, A)>,
     // A modal inside inert content must not clear its parent's registrations.
     inert_base: Option<(usize, usize, usize, usize)>,
-    senses: Vec<(Rect, usize, Sense<A>)>,
+    senses: Vec<(clip::Area, usize, Sense<A>)>,
     window_border: f32,
     window_outline: Option<f32>,
     window_backdrop: u32,
@@ -266,6 +293,9 @@ impl<A> Default for Scene<A> {
             now: Instant::now(),
             next_frame: None,
             clip: Rect::default(),
+            mask: 0,
+            rounds: vec![],
+            transform: Transform::default(),
             hits: vec![],
             scrolls: vec![],
             keys: vec![],
@@ -406,6 +436,9 @@ impl<A: Copy> Scene<A> {
         self.goo_shapes.clear();
         self.gradient_stops.clear();
         self.clip = viewport;
+        self.mask = 0;
+        self.transform = Transform::default();
+        self.rounds.clear();
     }
 
     /// The instant fixed at frame start, shared by every element until reset.
@@ -466,7 +499,10 @@ impl<A: Copy> Scene<A> {
     pub fn clip(&mut self, r: Rect, f: impl FnOnce(&mut Self)) {
         let prev = self.clip;
         self.clip = prev.intersect(r);
-        if self.clip.w > 0. && self.clip.h > 0. {
+        if self.clip.w > 0.
+            && self.clip.h > 0.
+            && (self.mask == 0 || self.area(self.clip).is_some())
+        {
             f(self)
         }
         self.clip = prev;
@@ -488,16 +524,22 @@ impl<A: Copy> Scene<A> {
             return paint(self);
         }
         let start = self.primitives.len();
+        let first_description = self.described.len();
+        let first_field = self.field_contents.len();
         self.primitives.push(Primitive::LayerStart);
         paint(self);
         if opacity <= 0. || self.primitives.len() == start + 1 {
-            // Nothing of it shows: the frame carries no trace of what was painted.
+            // Interaction and description records survive even when their
+            // primitive slots will be reused by an unrelated sibling.
+            self.preserve_names(first_description);
+            self.field_contents.truncate(first_field);
             self.primitives.truncate(start);
         } else {
             self.primitives.push(Primitive::LayerEnd { opacity });
         }
     }
-    /// Intersect a logical rectangle with the current clip, without testing occlusion.
+    /// Intersect a local rectangle with the rectangular clip used for layout.
+    /// For projected bounds including rounded corners, use [Self::visible_bounds].
     pub fn visible(&self, rect: Rect) -> Rect {
         self.clip.intersect(rect)
     }
@@ -606,6 +648,7 @@ impl<A: Copy> Scene<A> {
             typeface: None,
             ligatures: true,
             weight: 0,
+            slant: 0.,
             color,
             range: start..self.text.len(),
             clip: self.clip,
@@ -613,7 +656,7 @@ impl<A: Copy> Scene<A> {
     }
     /// Register the visible part of `r` for pointer input only, without adding a Tab stop.
     pub fn hit(&mut self, r: Rect, a: A) {
-        self.register(r, Hit::Pointer(a));
+        self.hit_with_drag(r, a, DragOffer::Any);
     }
     /// Return the topmost pointer identity at this logical point, or `None` for a shield or miss.
     pub fn target(&self, x: f32, y: f32) -> Option<A> {
@@ -623,10 +666,8 @@ impl<A: Copy> Scene<A> {
     /// The topmost pointer target and the clipped rectangle hit at this point.
     /// A shield or miss returns `None`; coordinates are in scene units.
     pub fn target_with_bounds(&self, x: f32, y: f32) -> Option<(A, Rect)> {
-        match self.top(x, y)? {
-            (bounds, Hit::Control(a) | Hit::Pointer(a)) => Some((*a, *bounds)),
-            (_, Hit::Blocked) => None,
-        }
+        self.target_with_drag(x, y)
+            .map(|(action, bounds, _)| (action, bounds))
     }
 
     /// Whether this pointer target is still present, even if it has moved.
@@ -637,7 +678,7 @@ impl<A: Copy> Scene<A> {
     {
         self.hits
             .iter()
-            .any(|(_, hit)| matches!(hit, Hit::Control(a) | Hit::Pointer(a) if *a == action))
+            .any(|(_, hit)| matches!(hit,Hit::Control(a,_)|Hit::Pointer(a,_) if *a==action))
     }
 }
 /// A horizontal motion profile for interpolating between two rectangles.

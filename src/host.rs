@@ -694,6 +694,7 @@ impl<T: Render> Host<T> {
                 let mut buf = s.buffer_mut().map_err(|e| e.to_string())?;
                 clock.lap();
                 let regions = history.advance(self.raster.damage, buf.age(), w, h, scale);
+                let regions = self.raster.replay_regions(regions, w, h);
                 self.raster.software_regions(&mut buf, w, h, regions);
                 if *alpha {
                     self.raster.cut(&mut buf, w, h, regions);
@@ -771,8 +772,8 @@ impl<T: Render> Host<T> {
         } else {
             self.app.gestures().scroll_axis(delta)
         };
-        let (id, axis) = {
-            let mut candidates = self.scene.scroll_targets_at(point.0, point.1);
+        let (id, axis, scale) = {
+            let mut candidates = self.scene.scroll_regions_at(point.0, point.1);
             let Some(top) = candidates.next() else {
                 return false;
             };
@@ -781,7 +782,9 @@ impl<T: Render> Host<T> {
             } else {
                 // Only if there is no region for that direction do we project
                 // onto the topmost region using its original wheel convention.
-                candidates.find(|(_, axis)| *axis == wanted).unwrap_or(top)
+                candidates
+                    .find(|(_, axis, _)| *axis == wanted)
+                    .unwrap_or(top)
             }
         };
         let distance = if axis == ScrollAxis::Horizontal && delta.0 != 0. {
@@ -793,7 +796,7 @@ impl<T: Render> Host<T> {
             return false;
         }
         let by = if precise {
-            Scroll::Pixels(distance)
+            Scroll::Pixels(distance / scale)
         } else {
             Scroll::Lines(distance)
         };
@@ -956,6 +959,22 @@ impl<T: Render> Host<T> {
                 _ => {}
             }
         }
+        let mut started = false;
+        if self.captured.is_none()
+            && let Interaction::Move(kind, pos) | Interaction::Release(kind, pos) = event
+            && let Some((target, drag)) = self.input.drag_offer(kind, pos)
+            && self.app.event(target, Event::Drag(drag))
+        {
+            // Deliver the crossing update too, through the ordinary capture path.
+            // On decline the original press is still intact for scroll and swipe.
+            self.input.cancel_press();
+            self.captured = Some(Capture {
+                owner: kind,
+                target,
+                drag,
+            });
+            started = true;
+        }
         if let Some(capture) = &mut self.captured
             && let Interaction::Move(_, pos) | Interaction::Release(_, pos) = event
         {
@@ -972,7 +991,11 @@ impl<T: Render> Host<T> {
             if released {
                 self.captured = None;
             }
-            return if handled { self.draw() } else { Ok(()) };
+            return if handled || started {
+                self.draw()
+            } else {
+                Ok(())
+            };
         }
         let cmd = match event {
             Interaction::Press(kind, pos) => {
@@ -1006,7 +1029,8 @@ impl<T: Render> Host<T> {
                     }
                     self.blur(target);
                 }
-                if let Some((target, bounds)) = self.scene.target_with_bounds(pos.0, pos.1) {
+                let mut deferred = None;
+                if let Some((target, bounds, policy)) = self.scene.target_with_drag(pos.0, pos.1) {
                     let z = self.scene.ui_scale;
                     let drag = Drag {
                         phase: DragPhase::Start,
@@ -1015,7 +1039,9 @@ impl<T: Render> Host<T> {
                         point: (pos.0 * z, pos.1 * z),
                         bounds: Rect::new(bounds.x * z, bounds.y * z, bounds.w * z, bounds.h * z),
                     };
-                    if self.app.event(target, Event::Drag(drag)) {
+                    if policy != DragOffer::Any {
+                        deferred = Some((policy, drag));
+                    } else if self.app.event(target, Event::Drag(drag)) {
                         self.captured = Some(Capture {
                             owner: kind,
                             target,
@@ -1025,6 +1051,9 @@ impl<T: Render> Host<T> {
                     }
                 }
                 self.input.press(&self.scene, kind, pos);
+                if let Some((policy, drag)) = deferred {
+                    self.input.defer_drag(policy, drag);
+                }
                 self.refresh_feedback();
                 return Ok(());
             }

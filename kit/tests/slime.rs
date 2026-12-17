@@ -165,10 +165,15 @@ fn picture(s: &Scene<Action>) -> Vec<Draw> {
             Primitive::Image { .. } | Primitive::Surface { .. } | Primitive::Shape { .. } => {
                 panic!("a component may not bake the animation into a picture or a shape")
             }
-            Primitive::Gradient { .. } | Primitive::Shadow { .. } => {
+            Primitive::BackdropBlur { .. }
+            | Primitive::Gradient { .. }
+            | Primitive::Shadow { .. } => {
                 panic!("the marker must use its supplied ink, not an extra paint effect")
             }
-            Primitive::LayerStart | Primitive::LayerEnd { .. } => {
+            Primitive::Transform(_)
+            | Primitive::LayerStart
+            | Primitive::RoundedStart { .. }
+            | Primitive::LayerEnd { .. } => {
                 panic!("a component may not hide a jump in the motion behind a layer")
             }
         })

@@ -1,3 +1,4 @@
+use crate::slant::Slant;
 use crate::{Label, Rect, Resource, Scene, TextSize};
 use rustybuzz::{Face, Feature, UnicodeBuffer, ttf_parser};
 use std::{
@@ -16,6 +17,8 @@ pub struct Typeface {
     pub(crate) data: Resource,
     pub(crate) ligatures: bool,
     pub(crate) weight: u16,
+    pub(crate) degrees: f32,
+    pub(crate) slant: Slant,
     pub(crate) line_step: f32,
 }
 impl fmt::Debug for Typeface {
@@ -24,6 +27,7 @@ impl fmt::Debug for Typeface {
             .field("id", &self.data.id())
             .field("ligatures", &self.ligatures)
             .field("weight", &self.weight)
+            .field("slant", &self.degrees)
             .finish()
     }
 }
@@ -38,6 +42,8 @@ impl Typeface {
             data,
             ligatures: true,
             weight: 0,
+            degrees: 0.,
+            slant: Slant::Original,
             line_step,
         })
     }
@@ -57,14 +63,33 @@ impl Typeface {
     /// Every weight of one face shares its bytes; their glyphs stay apart in the cache.
     pub fn weight(mut self, weight: u16) -> Self {
         self.weight = weight.min(1000);
-        // A face may space its lines differently at each weight: text is measured with the step it is drawn with.
-        if let Some(face) = shaper(self.data.bytes(), self.weight) {
-            self.line_step = line_step(&face);
-        }
+        self.update_metrics();
         self
     }
+    /// Ask for a 12 degree right lean, or return to the face as supplied.
+    /// See [Self::slant] for native variation and synthesis rules.
+    pub fn italic(self, enabled: bool) -> Self {
+        self.slant(if enabled { 12. } else { 0. })
+    }
+    /// Lean the top to the right by positive degrees. A slant axis takes
+    /// precedence over an italic switch. Otherwise upright outlines shear
+    /// about the baseline without changing advances. Zero, non-finite angles
+    /// and magnitudes of 90 degrees or more restore the supplied style.
+    pub fn slant(mut self, degrees: f32) -> Self {
+        self.degrees = Slant::angle(degrees);
+        if let Ok(face) = ttf_parser::Face::parse(self.data.bytes(), 0) {
+            self.slant = Slant::resolve(&face, self.degrees);
+        }
+        self.update_metrics();
+        self
+    }
+    fn update_metrics(&mut self) {
+        if let Some(face) = shaper(self.data.bytes(), self.weight, self.slant) {
+            self.line_step = line_step(&face);
+        }
+    }
     /// How many glyphs of shaped lines this thread keeps between frames, per generation; two generations exist. A line
-    /// is shaped once per face, weight and ligature choice and then reused at every size, so scrolling, animating or
+    /// is shaped once per face, native variations and ligature choice and then reused at every size, so scrolling, animating or
     /// measuring text that was already shown costs no shaping. The default is 65 536. A smaller number bounds memory
     /// more tightly, zero keeps nothing and shapes every time. Calling this drops what is kept now.
     pub fn keep_shaped(glyphs: usize) {
@@ -87,6 +112,7 @@ impl Typeface {
             shape(
                 &self.data,
                 self.weight,
+                self.slant,
                 piece,
                 size,
                 self.ligatures,
@@ -182,13 +208,14 @@ impl Typeface {
 
 /// The weight axis of a variable face.
 pub(crate) const WEIGHT_AXIS: &[u8; 4] = b"wght";
-/// The face as the shaper reads it, moved along its weight axis when a weight is asked for.
-pub(crate) fn shaper(bytes: &[u8], weight: u16) -> Option<Face<'_>> {
+/// Apply identical design coordinates to measurement and shaping.
+fn shaper(bytes: &[u8], weight: u16, slant: Slant) -> Option<Face<'_>> {
     let mut face = Face::from_slice(bytes, 0)?;
     if weight != 0 {
         // `None` is a face without the axis: it stays as it is.
         let _ = face.set_variation(ttf_parser::Tag::from_bytes(WEIGHT_AXIS), f32::from(weight));
     }
+    slant.apply(&mut face);
     Some(face)
 }
 pub(crate) fn line_step(face: &ttf_parser::Face<'_>) -> f32 {
@@ -205,19 +232,27 @@ pub(crate) fn mask_fits(width: u32, height: u32) -> bool {
 pub(crate) struct Outline<'a> {
     pub(crate) data: &'a Resource,
     pub(crate) face: ttf_parser::Face<'a>,
+    pub(crate) slant: Slant,
     raster: OnceCell<ab_glyph::FontRef<'a>>,
 }
 impl<'a> Outline<'a> {
-    fn new(data: &'a Resource) -> Option<Self> {
+    fn new(data: &'a Resource, degrees: f32) -> Option<Self> {
+        let mut face = ttf_parser::Face::parse(data.bytes(), 0).ok()?;
+        let slant = Slant::resolve(&face, degrees);
+        slant.apply(&mut face);
         Some(Self {
             data,
-            face: ttf_parser::Face::parse(data.bytes(), 0).ok()?,
+            face,
+            slant,
             raster: OnceCell::new(),
         })
     }
     pub(crate) fn raster(&self) -> &ab_glyph::FontRef<'a> {
         self.raster.get_or_init(|| {
-            ab_glyph::FontRef::try_from_slice(self.data.bytes()).expect("validated OpenType face")
+            let mut font =
+                ab_glyph::FontRef::try_from_slice(self.data.bytes()).expect("validated OpenType");
+            self.slant.apply_to_font(&mut font);
+            font
         })
     }
     pub(crate) fn advance(&self, index: u16, size: f32) -> f32 {
@@ -230,20 +265,29 @@ impl<'a> Outline<'a> {
 
 pub(crate) struct Fallbacks<'a> {
     sources: &'a [Resource],
+    degrees: f32,
     first: OnceCell<Option<Outline<'a>>>,
     rest: OnceCell<Vec<Outline<'a>>>,
 }
 impl<'a> Fallbacks<'a> {
     pub(crate) fn new(sources: &'a [Resource]) -> Self {
+        Self::styled(sources, 0.)
+    }
+    pub(crate) fn styled(sources: &'a [Resource], degrees: f32) -> Self {
         Self {
             sources,
+            degrees,
             first: OnceCell::new(),
             rest: OnceCell::new(),
         }
     }
     pub(crate) fn first(&self) -> Option<&Outline<'a>> {
         self.first
-            .get_or_init(|| self.sources.first().and_then(Outline::new))
+            .get_or_init(|| {
+                self.sources
+                    .first()
+                    .and_then(|f| Outline::new(f, self.degrees))
+            })
             .as_ref()
     }
     pub(crate) fn find<T>(
@@ -264,7 +308,7 @@ impl<'a> Fallbacks<'a> {
                     self.sources
                         .iter()
                         .skip(1)
-                        .filter_map(Outline::new)
+                        .filter_map(|f| Outline::new(f, self.degrees))
                         .collect()
                 })
                 .iter()
@@ -284,11 +328,12 @@ impl<'a> Fallbacks<'a> {
                 return None;
             }
             let scale = height * (size / font.face.units_per_em() as f32) / height;
-            let extent = |min: i16, max: i16| {
-                ((max as f32 * scale).ceil() - (min as f32 * scale).floor()) as u32
-            };
-            mask_fits(extent(b.x_min, b.x_max), extent(b.y_min, b.y_max))
-                .then(|| font.advance(index, size))
+            let (left, right) = font.slant.extents(b.y_min as f32, b.y_max as f32);
+            let width = (((b.x_max as f32 + right) * scale).ceil()
+                - ((b.x_min as f32 + left) * scale).floor()) as u32;
+            let height =
+                ((b.y_max as f32 * scale).ceil() - (b.y_min as f32 * scale).floor()) as u32;
+            mask_fits(width, height).then(|| font.advance(index, size))
         })
     }
 }
@@ -306,8 +351,8 @@ struct Line {
     units: f32,
     glyphs: Box<[Shaped]>,
 }
-/// Face identity, weight, ligatures: everything besides the text that decides the glyphs of a line.
-type Style = (usize, u16, bool);
+/// Font-unit lines do not depend on a synthetic shear or pixel size.
+type Style = (usize, u16, Slant, bool);
 type Lines = HashMap<Style, HashMap<Box<str>, Rc<Line>>>;
 
 /// Shaped lines, kept in font units so that one entry serves measuring and painting at every size and scale.
@@ -389,21 +434,26 @@ fn shape_line(face: &Face<'_>, line: &str, ligatures: bool) -> Line {
 }
 
 /// Give every glyph of one line of `face` at `px`: glyph index, the character when the face lacks it, offsets and
-/// advance. The line is shaped the first time it is asked for in a face, weight and ligature choice; afterwards the
-/// kept glyphs are scaled, whatever the size. A face that cannot be read gives nothing.
+/// advance. Shape once per native design and ligature choice; scale kept glyphs
+/// and shear positioned offsets on replay. A face that cannot be read gives nothing.
 pub(crate) fn shape(
     face: &Resource,
     weight: u16,
+    slant: Slant,
     line: &str,
     px: f32,
     ligatures: bool,
     mut glyph: impl FnMut(u16, Option<char>, f32, f32, f32),
 ) {
-    let style = (face.id(), weight, ligatures);
+    let style = (face.id(), weight, slant.native(), ligatures);
     let Some(shaped) = KEPT
         .with_borrow_mut(|kept| kept.find(style, line))
         .or_else(|| {
-            let shaped = Rc::new(shape_line(&shaper(face.bytes(), weight)?, line, ligatures));
+            let shaped = Rc::new(shape_line(
+                &shaper(face.bytes(), weight, slant)?,
+                line,
+                ligatures,
+            ));
             KEPT.with_borrow_mut(|kept| kept.put(style, line.into(), shaped.clone()));
             Some(shaped)
         })
@@ -415,7 +465,7 @@ pub(crate) fn shape(
         glyph(
             g.index,
             g.missing,
-            g.dx as f32 * factor,
+            (g.dx as f32 + slant.slope() * g.dy as f32) * factor,
             -(g.dy as f32) * factor,
             g.advance as f32 * factor,
         );
@@ -434,6 +484,7 @@ mod tests {
         shape(
             &face.data,
             face.weight,
+            face.slant,
             line,
             px,
             face.ligatures,
@@ -446,6 +497,34 @@ mod tests {
             let count = |lines: &Lines| lines.values().map(HashMap::len).sum::<usize>();
             (count(&k.now), count(&k.before))
         })
+    }
+
+    #[test]
+    fn synthetic_angles_resolve_marks_and_fallbacks_after_line_lookup() {
+        keep_shaped(KEPT_GLYPHS);
+        let primary = face();
+        let fallback = Typeface::new(crate::testfont::rectangle(320, 600, 700)).unwrap();
+        let mut scene = Scene::<()>::default();
+        let mut raster = crate::Raster::new();
+        let view = Rect::new(0., 0., 160., 80.);
+        let mut image = |degrees| {
+            scene.reset(view);
+            fallback.fallback(&mut scene);
+            let styled = primary.clone().slant(degrees);
+            styled.paint(&mut scene, view, 40., 0xffffff, "x\u{301} \u{e000}");
+            raster.prepare(&scene, 1.);
+            let mut p = vec![0; 160 * 80];
+            raster.software(&mut p, 160, 80);
+            p
+        };
+        let a = image(14.);
+        let b = image(-14.);
+        assert_ne!(a, b);
+        assert_eq!(image(14.), a);
+        assert_eq!(kept(), (1, 0));
+        keep_shaped(0);
+        assert_eq!(image(-14.), b);
+        keep_shaped(KEPT_GLYPHS);
     }
 
     #[test]
@@ -463,6 +542,8 @@ mod tests {
                 "{s} at 10 px against {l} at 30 px"
             );
         }
+        assert_eq!(advances(&face.clone().italic(true), "Offering", 10.), small);
+        assert_eq!(kept(), (1, 0), "shear leaves the shaped line alone");
         // Weight and ligature choice shape apart; the same text in each is still one line.
         advances(&face.clone().ligatures(false), "Offering", 10.);
         assert_eq!(kept(), (2, 0));
@@ -490,9 +571,15 @@ mod tests {
         let face = face();
         let missing = |line: &str| {
             let mut out = Vec::new();
-            shape(&face.data, 0, line, 14., true, |index, missing, _, _, _| {
-                out.push((index, missing))
-            });
+            shape(
+                &face.data,
+                0,
+                Slant::Original,
+                line,
+                14.,
+                true,
+                |index, missing, _, _, _| out.push((index, missing)),
+            );
             out
         };
         let first = missing("a\u{6f22}b");
@@ -522,7 +609,8 @@ mod tests {
             now + before <= 16,
             "{now} and {before} lines for a limit of 40 glyphs"
         );
-        let found = KEPT.with_borrow_mut(|k| k.find((face.data.id(), 0, true), "kept"));
+        let found =
+            KEPT.with_borrow_mut(|k| k.find((face.data.id(), 0, Slant::Original, true), "kept"));
         assert!(found.is_some(), "a line used all along was never dropped");
         // A line larger than the limit is shaped and given, never kept.
         keep_shaped(4);

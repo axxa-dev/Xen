@@ -169,7 +169,7 @@ impl ScrollAxis {
     }
 }
 
-pub(super) type ScrollRegion<A> = (Rect, Option<(A, ScrollAxis)>);
+pub(super) type ScrollRegion<A> = (crate::clip::Area, Option<(A, ScrollAxis)>);
 
 /// Positive distances advance towards the end of the document.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -202,8 +202,7 @@ impl<A: Copy> Scene<A> {
     }
     /// Like [`Self::on_scroll`], choosing the axis of drag and wheel motion.
     pub fn on_scroll_axis(&mut self, area: Rect, action: A, axis: ScrollAxis) {
-        let visible = self.clip.intersect(area);
-        if visible.w > 0. && visible.h > 0. {
+        if let Some(visible) = self.area(area) {
             self.scrolls.push((visible, Some((action, axis))));
         }
     }
@@ -218,11 +217,19 @@ impl<A: Copy> Scene<A> {
     /// All scroll registrations at the point, in reverse paint order up to the
     /// first shield. The first registration on each axis is a gesture candidate.
     pub fn scroll_targets_at(&self, x: f32, y: f32) -> impl Iterator<Item = (A, ScrollAxis)> + '_ {
+        self.scroll_regions_at(x, y).map(|(a, axis, _)| (a, axis))
+    }
+    /// Scroll candidates with their local-to-scene scales, for converting pixel travel.
+    pub fn scroll_regions_at(
+        &self,
+        x: f32,
+        y: f32,
+    ) -> impl Iterator<Item = (A, ScrollAxis, f32)> + '_ {
         self.scrolls
             .iter()
             .rev()
-            .filter(move |(r, _)| r.contains(x, y))
-            .map_while(|(_, target)| *target)
+            .filter(move |(r, _)| r.contains(&self.rounds, x, y))
+            .map_while(|(area, target)| target.map(|(a, axis)| (a, axis, area.scale)))
             .fuse()
     }
     // Cover one strip at a time with later shields. Each strip ends at the
@@ -230,6 +237,13 @@ impl<A: Copy> Scene<A> {
     fn scroll_visible(&self, index: usize) -> bool {
         let area = self.scrolls[index].0;
         let above = &self.scrolls[index + 1..];
+        let shields = above
+            .iter()
+            .filter_map(|(r, action)| action.is_none().then_some(*r));
+        if area.mask != 0 || shields.clone().any(|r| r.mask != 0) {
+            return self.curved_scroll_visible(area, shields);
+        }
+        let area = area.bounds;
         let mut y = area.y;
         while y < area.y + area.h {
             let mut x = area.x;
@@ -238,12 +252,12 @@ impl<A: Copy> Scene<A> {
                 let Some((r, _)) = above
                     .iter()
                     .rev()
-                    .find(|(r, a)| a.is_none() && r.contains(x, y))
+                    .find(|(r, a)| a.is_none() && r.bounds.contains(x, y))
                 else {
                     return true;
                 };
-                x = r.x + r.w;
-                bottom = bottom.min(r.y + r.h);
+                x = r.bounds.x + r.bounds.w;
+                bottom = bottom.min(r.bounds.y + r.bounds.h);
             }
             y = bottom;
         }

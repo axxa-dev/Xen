@@ -9,11 +9,11 @@ What each concept means and what the engine guarantees. The reasons are in `deci
 | State | Application model | Application | As long as the application runs |
 | Frame | One composition of the scene from state | Engine requests, application composes | Until the next composition |
 | Scene | Primitives + interaction map, in logical coordinates | Engine (reused memory) | One frame |
-| Primitive | A clipped `Quad`, `Gradient`, `Shadow`, `Text`, `Image`, `Surface`, `Shape` or `Goo`, or an ordered layer boundary | Scene | One frame |
+| Primitive | A clipped `Quad`, `Gradient`, `Shadow`, `Text`, `Image`, `Surface`, `Shape`, `Goo`, ordered `BackdropBlur`, transform or group boundary | Scene | One frame |
 | Element | Value that paints and declares its interactions | Whoever constructs it | Consumed at paint time |
 | Component | Function or structure that composes elements | Its author, in any crate | Composition takes place within a frame; the application chooses the structure’s lifetime |
 | Identity | `Copy + Eq` value naming a target | Application | Stable across frames |
-| Target | Spatial registration (visible rectangle, identity and kind), command binding (key and identity), or active editor identity | Scene or application | Current frame or editor session |
+| Target | Spatial registration (projected bounds, active rounded clips, identity and kind), command binding (key and identity), or active editor identity | Scene or application | Current frame or editor session |
 | Event | What happened, with its data | Engine | One delivery |
 | Feedback | Hovered control, pressed control and focus visible during keyboard navigation | Engine | Current input state |
 | Described region | Role, name, value and visible bounds of something painted, optionally tied to an identity | Scene | One frame |
@@ -34,8 +34,9 @@ What each concept means and what the engine guarantees. The reasons are in `deci
 ## Order and clipping
 
 - Paint order is call order. What is painted later is on top, for both pixels and interactions.
-- `clip` restricts both drawing and targets. An empty clip skips the entire block. The scene skips fully clipped quads, images and spatial targets but may retain text with its clip.
+- `clip` restricts both drawing and targets. Empty clips skip the entire block. Rectangular culling can omit quads and images, but may retain text with its clip. A rounded corner is masked at composition, not by moving or trimming each child.
 - Images scale relative to their full rectangle, not the visible portion.
+- `scene.clip_rounded(bounds, radii, paint)` intersects rectangular and rounded ancestors. The original, uncut clockwise corner geometry follows quad clamping. The mask applies once to the finished group, including overlapping children. Scrolls, pointer targets, cursor regions and shields exclude the corners; fully clipped descriptions and controls disappear. Descriptions and captured bounds are rectangles enclosing the visible part, not substitutes for the curved hit test. All-zero radii use `clip` directly.
 
 ## Elements and components
 
@@ -86,6 +87,8 @@ For standalone lines, manual scrolling starts at the displayed offset and stops 
 |---|---|---|
 | `scene.hit(rectangle, id)` | `press`, pointer only | no |
 | `scene.control(rectangle, id)` | `press`, pointer and keyboard | yes |
+| `scene.hit_with_drag(rectangle, id, offer)` | pointer-only target with a `DragOffer` policy | no |
+| `scene.control_with_drag(rectangle, id, offer)` | keyboard and pointer target with a `DragOffer` policy | yes |
 | `scene.on_scroll(rectangle, id)` | `scroll`, `swipe` | no |
 | `scene.on_scroll_axis(rectangle, id, axis)` | `scroll` and `swipe`; opt in to `ScrollAxis::Horizontal` | no |
 | `scene.on_key(key, id)` | `press` from a key | no |
@@ -125,7 +128,7 @@ A scene can say what a group of primitives *is* (D-0015). Describing never chang
 - The name defaults to the text painted inside the region, labels joined by one space in paint order. `name(..)` overrides it. A region that paints no text and has no explicit name has an empty name.
 - Text painted inside a `Role::TextField` region never contributes to a default name, its own or an enclosing region's. Field content is not recorded.
 - `Value` is `None`, `On(bool)`, `Selected(bool)` or `Number { value, min, max }`.
-- `bounds` is the visible rectangle after clipping; a fully clipped region is not recorded, but its closure still runs.
+- `bounds` encloses the region after projection and clipping in root scene coordinates; a fully clipped region is not recorded, but its own `describe` closure still runs.
 - `blocked` is true inside `Scene::inert` and for regions composed before a later `Scene::modal` in the same frame.
 - `scene.described()` lists the regions in composition order; `scene.name(&region)` returns the name and allocates only when it joins several labels. Both are valid until the next `reset`.
 - Hover, press and focus are not stored in a region: compare `region.target` with `scene.feedback`.
@@ -158,6 +161,8 @@ Both hosts deliver one `Event` to one application identity through `Render::even
 Match with a fallback because `Event` is non-exhaustive. A new targeted variant must meet **all** [D-0013 admission criteria](decisions/0013-event-vocabulary.md#admission-rule-for-a-new-targeted-event); component meanings belong in channel 4.
 
 Accepting `DragPhase::Start` captures the pointer for that target until `End` or `Cancel`. Declining it leaves press, scroll and swipe available. The visible rectangle captured at press and the pointer position are in system logical units (scene units times application zoom); cancellation uses the last known point. `Scene::target_with_bounds`, `has_target` and `has_scroll_target` answer the same questions the host asks.
+
+`Scene::target_with_drag(x, y)` returns the winning action, clipped bounds and offer together. `DragOffer::Any` is the immediate offer used by `hit` and `control`. `Axis(axis)` postpones first refusal until travel first passes the press-time slop on the requested axis. `Unclaimed(axis)` also requires that no scroll target on that axis covered the press. The original point, bounds, pointer and timestamp reach `Start`; accepting then delivers the crossing `Move` or a release-only `End`. Declining, or crossing on the other axis, leaves normal scroll routing and its initial delta intact. A turn never reopens refusal. A tap inside slop has no directional `Start`. `ScrollOnly` suppresses pointer activation and capture for the contact without suppressing scrolling or removing a control's keyboard stop. See [D-0027](decisions/0027-scroll-axis.md).
 
 ### 2. Interaction state
 
@@ -250,21 +255,32 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 - `Scene::shadow(rect, radii, Shadow { offset, blur, spread, color, opacity, inset })` draws only a shadow, never a fill or a target. Use zero offset for a glow. Offset and signed spread are logical distances. An outer shadow expands the translated caster by spread, softens it, then subtracts the original rounded coverage. An inset shadow shrinks the translated hole by spread and subtracts its softened coverage from the original. Negative spread reverses the expansion. A collapsed outer caster draws nothing; a collapsed hole covers the original silhouette.
 - Blur is a reach, not Gaussian sigma. At signed distance `d` from the translated edge (positive outside), coverage is `t²(3−2t)` where `t = clamp(0.5 − d/(2·blur), 0, 1)`. At or below half a physical pixel use a one-pixel antialiased edge. Negative blur becomes zero. Nonfinite shadow inputs are rejected. Shadow opacity is clamped to 0..=1. Clipping applies to the result: the halo of an offscreen caster can still be visible. The same layer opacity and damage rules apply to both effects.
 
+## Backdrop blur
+
+- `scene.backdrop_blur(bounds, sigma)` replaces only the visible region with a Gaussian-filtered copy of what the frame has painted so far, including previous filters. Open groups contribute at full strength against their ancestors until their own clip or opacity applies at close. Later siblings, other windows and previous frames are not sampled. A clip limits the result, not its halo. It registers no input.
+- Sigma is a logical standard deviation, transformed with the group and density. Pass a new value for each sample of an animation. Default sampling is full resolution. `Blur::new(sigma).downsample(d)` chooses 1, 2 or 4 physical pixels per grid side. Reduced grids box-average on a window-aligned grid then reconstruct bilinearly. Below one grid cell of sigma the reduced result mixes with the original by squared grid sigma to approach identity continuously. These quality levels intentionally differ.
+- Samples clamp at framebuffer edges. Use sRGB code values, 8-bit channels and two normalized passes with a support radius of ceil(5 × physical sigma / d) cells. Empty, nonpositive or nonfinite requests, invalid grid sizes and radii above 65,535 cells are omitted. Normal renderer texture limits apply. The cost per read scales with halo-inclusive area and support; see the engineering log for measured examples. No automatic downsampling.
+
+## Group scale and translation
+
+- `scene.transform(Transform { scale, translation }, paint)` maps each point to scale × point + translation. `scene.scale_about(origin, scale, paint)` fixes the supplied origin. Positive uniform scales nest; invalid, noninvertible and nonpositive transforms skip the closure. Identity paints directly. Child layout and `visible` stay local, `visible_bounds` and `current_transform` expose the projection into the root.
+- Hits, descriptions, cursor shapes, window-drag regions and point-bearing events use root geometry. Drag point and projected bounds retain their system-logical units and capture rule. Actual pixel scroll travel is divided by the destination scale (frozen on press for touch), not wheel notches or the initial raw wheel offer. Ordinary editors map selection back into local advances; provide custom `Placement` and `set_caret` in root coordinates. Window-level settings are not transformed.
+
 ## Layers
 
 - `scene.opacity(opacity, |scene| …)` paints its content as one layer and composes the finished layer over what was painted before it ([D-0023](decisions/0023-layers-are-composed.md)). Inside the layer everything keeps its strength against the rest of the layer; a card fades as a card. Any primitive can be inside, and layers nest.
 - At one or above it is plain painting and the frame holds no layer. At zero or below nothing is painted; targets, wheel regions and descriptions registered inside stay.
-- All presenters compose the same pixels. A layer that did not change damages nothing; a changed opacity damages the bounds of the layer's content.
+- All presenters use the same composition rule; quantization and blending can differ. An unchanged group with unchanged inputs damages nothing. A changed opacity damages the group’s bounds and may affect later backdrop reads.
 - Use `veil` for a single quad: it needs no layer.
 
 ## Live surfaces
 
 - A `Surface` shows pixels made elsewhere that change while it is on screen: the finished frame of another process, a video, a remote screen. `Surface::new(width, height, pixels)` takes packed premultiplied-alpha RGBA, top row first, from any owner that lends bytes (`AsRef<[u8]> + Send + Sync`, so a shared-memory mapping is shown without a copy); `replace` shows other pixels, of any size, under the same identity. Pixels the surface cannot show (no area, fewer than four bytes per pixel) are refused and it keeps what it had.
 - It paints like a `Picture`: the whole surface stretched to the destination, then clipped, nearest pixel. A `Picture` is for pixels that stay (straight alpha, kept in the atlas); a `Surface` is for pixels that change, and costs the atlas nothing however often they do.
-- Replacing the pixels changes the frame only where the surface is drawn: the same scene with the same pixels is not drawn again.
+- Replacing pixels damages the surface's visible destination and any dependent backdrop reads. With unchanged content the surface itself causes no new damage.
 - A GPU device that cannot hold a surface (wider or taller than its texture limit) leaves it out of the frame and keeps drawing the rest.
 - The application asks for the frame that shows new pixels (`Redraw::request`); a surface does not wake the window by itself.
-- `Scene::system_scale` is the system scale of the frame being composed (one outside a host). A destination of `w × h` scene units covers `w × h × system_scale × ui_scale` physical pixels: pixels made at that size are shown one to one.
+- `Scene::system_scale` is the system scale reported for the frame (one outside a host). Each local axis scales by `system_scale * ui_scale * scene.current_transform().scale`. Match the snapped physical destination size for one-to-one surface pixels.
 
 ## Vector shapes
 
@@ -282,7 +298,8 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 - The `bundled-font` feature of `xen-ui` is on by default. Without it, the first registered face supplies the metrics for unnamed text. With an empty chain, unnamed labels measure zero, unnamed text draws nothing and the engine logs the missing font once on the drawing path. Named faces still work.
 - Unnamed text uses character advances and pair kerning. `Typeface::label(text, size, color)` names an application face and uses OpenType shaping, like `Typeface::paint`. Missing glyphs use the registered fallbacks, not an implicit bundled substitute. `Label::bold()` selects only the bundled bold face; it does nothing on a named label or without the bundle.
 - `Typeface::weight(n)` selects a position on a variable face’s weight axis (`wght`, 1–1000; 400 regular, 700 bold) for the runs measured and drawn through that value; zero is the face’s own default. Weights of one face share its bytes and differ only in the run: `Primitive::Text` carries `weight`, and cached glyphs and runs are kept per weight. A face without the axis ignores the request, so a static face is never emboldened synthetically.
-- A line shaped with a named face is shaped once per face, weight and ligature choice and kept in font units, so the same line measured or painted again, at any size, scale or position, costs no shaping: scrolling or animating text that was already shown shapes nothing. Each thread keeps its own lines, in two generations of at most `Typeface::keep_shaped(glyphs)` glyphs (65 536 unless the application chooses; zero keeps nothing). A line found in the older generation moves to the newer; the older is dropped when the newer is full. Keeping changes cost only, never a measured width or a pixel.
+- `Typeface::slant(degrees)` leans right for positive angles. `italic(true)` requests 12°, `false` resets. Zero, nonfinite or magnitudes ≥90° select the original face. Prefer the clamped `slnt` axis (opposite sign), then `ital` (on, no angle choice), otherwise shear only upright outlines. A synthetic lean preserves advances; leave room for overhang in the clip. Missing glyphs use the same rule on the selected fallback.
+- A line shaped with a named face is shaped once per face, native variations and ligature choice and kept in font units, so the same line measured or painted again, at any size, scale or position, costs no shaping: scrolling or animating text that was already shown shapes nothing. Each thread keeps its own lines, in two generations of at most `Typeface::keep_shaped(glyphs)` glyphs (65 536 unless the application chooses; zero keeps nothing). A line found in the older generation moves to the newer; the older is dropped when the newer is full. Keeping changes cost only, never a measured width or a pixel.
 - Measure logical advances, not ink bounds. Each line is measured separately. Width is the widest line; height is the line count times the first face’s line step. `Typeface::width(text, size)` returns that width for independently shaped lines. It and `Typeface::measure(text, size)` use only the named face. `Label::measure()` returns the natural `TextSize` using only the label’s own face. With neither a named nor a bundled face, it returns zero even if the scene has fallbacks.
 - Text does not wrap by itself. `Typeface::wrap(text, size, width)` returns the text with a line break wherever its words would pass `width`: breaks already there are kept, a line breaks at a space, and a word wider than the column alone breaks between its letters. Text that fits comes back borrowed. It measures the face’s own advances, without the frame’s fallbacks; a label of the result is measured and painted like any text with line breaks.
 - Text is not cut by itself either. `Typeface::clamp(text, size, width, lines)` wraps as `wrap` does and keeps `lines` lines, at least one: where text is left over, the last line kept ends in an ellipsis and loses letters from its end until both stand in `width`. Text that stands in `lines` lines is returned as `wrap` returns it, borrowed when nothing was wrapped.
@@ -351,6 +368,8 @@ A background paints before its child and adds no target. Padding changes the bou
 
 At a target change, descriptions, labels’ semantic selection and model values update immediately. The picture retraces a return to the source; only the newest third target follows the active trip. At exactly the landing the current request wins, after it the queued trip has already advanced. A style or speed change retains linear phase, not necessarily geometry. The first target, invalidated endpoints, zero duration and reduced motion settle immediately. A hidden marker requests no frames and catches up on return.
 
-`Interaction::Press` is the ordinary pointer/keyboard switch. `Pull` accepts only an inward drag and is pointer-only. `Both` also accepts a press, tap and either arrow while focused. A scroll parent keeps drag ownership. Without carry, drag toward the opposite rest. `.labels([off,on])` supplies two captions; `.carry(Seat::Right)` or `Left` fixes the selected seat and transports the next word. `.free_only()` limits the target to the unselected half. These options work independently of the style, including `Snap`.
+`Interaction::Press` is the ordinary pointer/keyboard switch. `Pull` accepts only an inward drag and is pointer-only. `Both` also accepts a press, tap and either arrow while focused. Without carry, drag toward the opposite rest. `.labels([off,on])` supplies two captions; `.carry(Seat::Right)` or `Left` fixes the selected seat and transports the next word. `.activation_bounds(row)` gives the whole row the same activation identity and accessible bounds without changing the painted track or adding a tab stop. `.free_only()` intersects that area with the unselected half of the track. Ancestor clips apply to both. These options work independently of the style, including `Snap`.
 
-`Gesture` defaults to at least 24 units inward with horizontal displacement greater than vertical. In Both mode an inside release with both displacements below 24 counts as a tap. Set `tap_slop` separately for shorter drags. A captured start is consumed but makes no selection; cancellation never changes the value. Drag-capable input discards duplicate activation until composition. `settle` defaults to zero: an explicit nonzero window locks additional input after the change, discards gestures started while busy and snaps external corrections. The window does not depend on visual duration. Reduced motion clears it.
+Pull and Both request horizontal first refusal. The host uses `Render::gestures()` at press and `Gestures::scroll_axis` at the first travel beyond slop. Horizontal travel belongs to the switch; vertical travel stays with the page, including at a boundary or with no overflow. A horizontal parent competes on the same axis: the child wins by default because it is the directly operated control. Set `Gesture { yield_horizontal: true, ..Gesture::default() }` to let a horizontal viewport at the press origin win instead. A vertical parent alone never disables a pull.
+
+`Gesture` defaults to at least 24 units inward. `dominance` is now an optional additional ratio at release, zero by default: it does not reclassify the application's direction decision. In Both mode an inside release of a captured drag with both displacements below 24 counts as a tap. Set `tap_slop` separately for shorter drags. A captured start makes no selection; cancellation never changes the value. Drag-capable input discards duplicate activation until composition. `settle` defaults to zero: an explicit nonzero window locks additional input after the change, discards gestures started while busy and snaps external corrections. Scrolling remains available during the lock. The window does not depend on visual duration. Reduced motion clears it.

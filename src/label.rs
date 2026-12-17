@@ -98,9 +98,9 @@ struct Fonts<'a> {
     fallbacks: Fallbacks<'a>,
 }
 impl<'a> Fonts<'a> {
-    fn new(fallbacks: &'a [Resource]) -> Self {
+    fn new(fallbacks: &'a [Resource], face: Option<&Typeface>) -> Self {
         Self {
-            fallbacks: Fallbacks::new(fallbacks),
+            fallbacks: Fallbacks::styled(fallbacks, face.map_or(0., |f| f.degrees)),
         }
     }
 }
@@ -185,6 +185,7 @@ impl<'a> Label<'a> {
             typeface::shape(
                 &face.data,
                 face.weight,
+                face.slant,
                 line,
                 self.size,
                 face.ligatures,
@@ -250,7 +251,7 @@ impl<'a> Label<'a> {
         if self.text.is_empty() {
             return TextSize::default();
         }
-        let fonts = Fonts::new(fallbacks);
+        let fonts = Fonts::new(fallbacks, self.face);
         let step = self.step(&fonts.fallbacks);
         if step == 0. {
             return TextSize::default();
@@ -283,6 +284,7 @@ impl<'a> Label<'a> {
             typeface: self.face.map(|face| face.data.clone()),
             ligatures: self.face.is_none_or(|face| face.ligatures),
             weight: self.face.map_or(0, |face| face.weight),
+            slant: self.face.map_or(0., |face| face.degrees),
             range: start..buffer.len(),
             color: self.color,
             clip,
@@ -296,7 +298,7 @@ impl<A: Copy> Element<A> for Label<'_> {
         if clip.w <= 0. || clip.h <= 0. || self.text.is_empty() {
             return;
         }
-        let fonts = Fonts::new(&scene.fallback_fonts);
+        let fonts = Fonts::new(&scene.fallback_fonts, self.face);
         let mut step = self.step(&fonts.fallbacks);
         if step == 0. {
             #[cfg(not(feature = "bundled-font"))]

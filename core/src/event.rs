@@ -302,14 +302,15 @@ pub enum Input {
 pub struct Drag {
     /// Whether capture is being offered, updated or terminated.
     pub phase: DragPhase,
-    /// Current pointer position, or the last known position on cancellation.
+    /// Press origin for Start (even when deferred), current position for Move or End,
+    /// and the last known position on cancellation.
     pub point: (f32, f32),
     /// The target's visible, clipped rectangle in the same units as `point`.
     /// It is captured at press and does not change with layout or zoom.
     pub bounds: Rect,
     /// The device that owns the gesture, the same from `Start` to its end.
     pub pointer: Pointer,
-    /// Time of this update on the host's input clock: differences within one drag give its speed. A cancellation
+    /// Press time for Start, then the update time on the host's input clock. A cancellation
     /// that no input caused (focus loss, the target disappearing) keeps the time of the last update.
     pub time: Duration,
 }
@@ -331,7 +332,8 @@ impl Drag {
 /// A drag begins with an offer. Accepted gestures can move and finish by release or cancellation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragPhase {
-    /// The target can claim the gesture by accepting this event.
+    /// The target can claim the gesture by accepting this event. A directional
+    /// [crate::DragOffer] retains the original press data until the axis is known.
     Start,
     /// Pointer motion while the target owns capture.
     Move,

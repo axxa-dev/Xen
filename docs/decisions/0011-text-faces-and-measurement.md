@@ -23,7 +23,7 @@ Freya and Slint both resolve fonts through a font collection owned by the runtim
 | `Label` can name a face: `Typeface::label(text, size, color)` | Components and themes use application fonts without leaving the label path | — |
 | Measurement that must include fallback faces takes the frame: `Label::measure_in(&scene)` | Fallbacks are frame state (D-0001); a function without the frame cannot know them | Fallbacks become an application value outside the frame |
 | The bundled font is a Cargo feature, `bundled-font`, enabled by default | The engine stays usable out of the box; an application with its own faces pays nothing for ours | — |
-| No font discovery, families, weights or synthesized styles | Each needs a system database or a quality compromise; a face is a resource the application owns | A real request with a measurable design |
+| No font discovery, family selection or synthetic weight. A named resource supports the real weight axis and [D-0030 slant](0030-typeface-slant.md), including synthetic lean on upright outlines. | The application owns the face. Slant is an explicit run setting, not a system style lookup. | Revisit other styles only for a real request and measurable design |
 
 ## Semantics
 

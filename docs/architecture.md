@@ -4,7 +4,7 @@ Applications use the `xen-ui` Cargo package through `use xen::{Rect, Scene, Rend
 
 1. The host holds application state; the window and surface have shorter lifetimes. On Android, Pause and Stop halt frames; TerminateWindow, window replacement and Destroy release the surface. Resuming, resizing and surface loss do not reset the model.
 2. Render composes in logical coordinates. Action identities belong to the application. Hit testing uses content masks and reverse paint order; pressing is not yet activation.
-3. The scene reuses memory. An empty clip skips the entire block. The scene skips fully clipped quads, images and spatial targets but may retain text with its clip. Custom elements emit the same primitives as standard elements. Motion depends on time, not frame count.
+3. The scene reuses memory. An empty clip skips the entire block. Rectangular clipping culls quads and images and limits text; rounded masks apply to an entire group, so children in a cut corner may still be prepared. Spatial registrations skip fully clipped regions. Custom elements use the same primitives as standard elements. Motion depends on time, not frame count.
 4. Preparation resolves scale, text and the glyph atlas once. On desktop, software writes directly to the window buffer; on Android it presents the requested region of the retained image. OpenGL ES and Vulkan use instances and the same shader, not a CPU capture.
 5. Redraw requests coalesce. At idle the loop waits for events. Reduced motion reaches the destination without intermediate frames.
 
@@ -29,7 +29,7 @@ This document describes the mechanisms. See `semantics.md` for what each concept
 
 | Package | Owns | Does not touch |
 |---|---|---|
-| `xen-scene` (`core/`) | `Rect`, `RowFlow`, `Radii`, `Paint`, `Gradient`, `Shadow`, `Primitive`, `Scene`, `Element`, descriptions, targets, shields, `Feedback`, `ScrollAxis`, `ListState`, `Progress`, `Transition`, `Motion`, `Resource`, `Picture`, `Surface`. Primitives are `Quad`, `Gradient`, `Shadow`, `Text`, `Image`, `Surface`, `Shape`, `Goo` and layer boundaries. `reset_at` takes an explicit instant; `default` and `reset` read the monotonic clock. | windows, GPU, files, external dependencies |
+| `xen-scene` (`core/`) | `Rect`, `RowFlow`, `Radii`, `Paint`, `Gradient`, `Shadow`, `Transform`, `Blur`, `Primitive`, `Scene`, `Element`, descriptions, targets, shields, `Feedback`, `ScrollAxis`, `ListState`, `Progress`, `Transition`, `Motion`, `Resource`, `Picture`, `Surface`. Primitives are `Quad`, `Gradient`, `Shadow`, `Text`, `Image`, `Surface`, `Shape`, `Goo`, `BackdropBlur`, mapping and group boundaries. `reset_at` takes an explicit instant; `default` and `reset` read the monotonic clock. | windows, GPU, files, external dependencies |
 | `xen-ui` (root) | host, input translation, `Editor`, `Placement`, `Label`, `Typeface`, raster, backends, `Renderer`, `Redraw`, `Replies` | product modules or specific consumer layouts |
 | `xen-kit` (`kit/`, library `xen_kit`) | `Theme`, `Button`, `Switch`, `Slider`, `Tabs`, `TextField`, `List`, `Strip`, `OverflowLine`, `Glide`, `Dialog`, `PopupPlacement`, `Tooltip`. `SwitchState` separates input and word layout from `motion::Marker` playback; `motion::Style` supplies marker pixels. State belongs to the application. | engine internals, product state |
 | `xen-reach` (`extensions/reach/`) | A leading-edge marker style using public `xen-kit` and `xen-ui` APIs (D-0028) | input, timers, presenters |
@@ -54,6 +54,16 @@ A label’s identity is local to the ordering in the previous frame. Reuse requi
 
 When a label is shortened locally, up to eight freed slots (and at most one eighth of the remaining visible glyph count, rounded up) can stay in the same range with no coverage. Reinsertion into that space does not move intact rows. The limit is recalculated on each shortening, not accumulated. A large deletion, absence of glyphs or geometry change reclaims the space through recomposition. The instance count includes inactive slots sent to the device.
 
+## Backdrop reads
+
+`Primitive::BackdropBlur` (D-0033) interrupts the ordered instance ranges. `src/raster/blur.rs` prepares physical output and source footprints, including the reduction and reconstruction halo. It shares Gaussian generation with merged masks and stores half the symmetric kernel in the versioned integer paint table. Quantize cumulative weights and give the remainder to the centre: the sum is exactly 2²⁴. Both paths round channel values after each pass. `PrepareStats::backdrop_blurs` and `blur_taps` count reads and total one-dimensional kernel widths.
+
+Software takes a fresh snapshot in two reusable grids. After damage detection and again after buffer history merging, any touched footprint expands repaint to the full input, repeating until every affected read is covered. This also happens before Android requests its dirty rectangle. It can conservatively repaint through several filters or across the whole surface. Never read old final-frame pixels as an underlay.
+
+For frames with reads, `src/gpu/blur.rs` draws into a sampleable root. An open group resolves its prefix from root through each open premultiplied texture into a separate target. `src/blur.wgsl` reduces and filters between two reusable unorm grids, then composites into the interrupted target. A final root draw precedes the window outline. No swapchain read, CPU capture, compute shader or storage buffer is needed. The grids grow geometrically until resize. Run `cargo run --release --example parity -- gl` (or `software`, `vulkan`) for all four effects and `cargo run --release --example measure_effects` for software costs.
+
+In `parity`, click to switch the same three sheets between a positive sigma and zero, leaving their source and tint unchanged. The bottom-right marker changes after each toggle for window readback.
+
 ## Software buffer
 
 
@@ -73,6 +83,8 @@ Rect::at constructs a rectangle in the parent’s local coordinates, and band co
 
 Text takes one of two paths (D-0011). `Scene::label` and `Label::new` use character advances and pair kerning. Their frame chain starts with bundled Noto Sans when available, followed by `Typeface::fallback` registrations in order. `Typeface::paint` and `Typeface::label(text, size, color)` instead shape each line with the named OpenType face, then consult the same registered fallbacks for missing glyphs. `ligatures(false)` disables `liga` and `calt`. Shaped lines are kept per thread in font units (`src/typeface.rs`, bounded by `Typeface::keep_shaped`), shared by measurement and preparation; a line is shaped again only after it left both generations. `Label::bold()` selects the bundled bold face only; it neither changes a named face nor synthesizes weight.
 
+A named run carries the requested slant. The selected face and each fallback resolve it independently (D-0030). Native designs affect metrics, shaping and masks. A synthetic lean transforms unscaled outline points and positioned offsets about the baseline, before mask generation, so no presenter resamples glyphs. The kept-line key includes native variations; the mask key also distinguishes synthetic shears. Reusing an instance run requires the same requested slant.
+
 `xen-ui` enables `bundled-font` by default. Without it, the first registered face leads the frame chain and `bold()` has no effect. If the chain is empty, unnamed labels measure zero and unnamed text draws nothing; the drawing path reports the problem once through `log::error!`. Register fallbacks at the start of each frame, before layout, or name a face on each run.
 
 Measurement uses the widest logical line advance and the number of lines times the first face’s line step. `Typeface::width(text, size)` returns the width from `Typeface::measure(text, size)`. Both use only the named face, just as `Label::measure()` uses only the label’s own face. `Label::measure_in(&scene)` includes the fallback advances registered so far. Alignment and shrinking use that same rule. A start-aligned label that cannot shrink skips the width calculation.
@@ -91,9 +103,11 @@ Scroll targets register separately from activations. A child can accept a drag w
 
 ## Described regions
 
-`core/src/described.rs`. The scene keeps four reusable buffers, cleared by `reset` without releasing capacity: the region records, the index of the region currently open (the parent of the next one), a string arena for explicit names, and the primitive ranges painted inside `Role::TextField` regions.
+`core/src/described.rs` keeps a parent index and three reusable buffers: region records, names and the primitive ranges painted inside `Role::TextField` regions. Reset clears them without releasing capacity.
 
 `describe` clips the supplied bounds, pushes a record when something remains visible, runs the closure and then stores the range of primitive indices the closure produced. A default name is therefore two integers; `Scene::name` walks that primitive range, takes the text of each `Text` primitive that is not inside a recorded field range, and borrows when there is exactly one. An explicit name is copied once into the name arena, not into `Scene::text`, so primitive text ranges are unaffected.
+
+A zero-opacity group drops its primitives but keeps its registrations. Before reusing those slots, the scene copies default names from that group into the name arena, excluding field content, then drops the discarded field ranges too. Later siblings cannot supply or suppress an earlier name.
 
 `blocked` is set at record time inside `Scene::inert`. `Scene::modal`, when not itself inside inert content, marks every region recorded so far as blocked; this mirrors its truncation of the interaction map.
 
@@ -133,11 +147,19 @@ The wheel is offered to `wheel_target` first. A declined or unregistered wheel s
 
 A layer (`Scene::opacity`, D-0023) is two instances that draw nothing: one where it starts, one where it ends, both with the bounds of what lies between them and the second with the opacity. `Raster::prepare` reserves the first when the layer opens and fills it when the layer closes, comparing with what the slot held in the last frame so that an unchanged layer damages nothing. The software rasterizer keeps the pixels under an open layer in a per-thread buffer and mixes them back at its end. The GPU presenter splits its draw at those instances into passes: a layer is drawn on a clear texture of its depth, and the pass that continues the frame begins by composing that texture (`layer.wgsl`). `Raster::layers` lists the instances so that neither presenter searches for them.
 
+Rounded groups (D-0031) reuse these boundaries. The closing instance references the original physical box, four radii and an ancestor link in the paint table. Software saves the visible group underlay and skips unaffected interior spans when mixing; GLES and Vulkan apply the same distance at layer composition. Only fractional pixels need ancestor coverage. The hit map uses logical rounded-box chains in a separate reusable arena. For overlapping curved shields, horizontal spans change order only at circle and edge crossings. `PrepareStats::rounded_clips` counts visible groups; parameter changes damage their extents without requiring vertex changes.
+
 `Input` keeps one `Gestures` snapshot per owning press for hold, slop, swipe distance and scroll/swipe direction ratios. Wheel events and caption double presses use the current application measures independently.
 
 The window's outline is not a primitive. `Raster::prepare` keeps the radius the frame asked for in physical pixels and marks the whole frame damaged when it differs from the last one, so no stale cut survives a change. The Vulkan and OpenGL ES presenter configures its surface with the first alpha mode the compositor offers among premultiplied, inherited and straight when the window was opened transparent; if there is one, a second pass (`outline.wgsl`) draws four corner squares whose blend scales the opaque frame under them by the corner's coverage. The software presenter on X11 runs `Raster::cut` over the regions it just rasterized: the top byte becomes opaque alpha, and pixels in the corner bands are scaled the same way, premultiplied. Both use one coverage measure, so the presenters cut the same pixels. `Headless::pixels` never cuts.
 
 `src/clipboard.rs` keeps one store per thread: unopened, the system clipboard, or memory. A process-wide provider, when one was supplied, is used instead of the system clipboard by every thread that is not in memory.
+
+## Group transforms
+
+`Scene::transform` (D-0032) composes a uniform scale and displacement, inverse-projects the current clip, and emits absolute mappings at entry and restoration. List layout stays local. Spatial registrations store projected bounds and rounded ancestors. The winning scroll region supplies its scale for pixel travel and momentum. Ordinary editors retain the projected field, clip and local font scale, so selection, IME placement and the drawn caret agree.
+
+`Raster::prepare` projects local geometry into root coordinates in the same order as hit testing, then applies device density before snapping edges. Every presenter consumes the same destination instances. Translations can reuse glyph and shape masks; merged masks also depend on placement. New physical sizes can require new masks. Group opacity and rounded clipping each compose once. Damage compares destination bounds and parameter changes, then accounts for backdrop reads. `PrepareStats::transform_maps` counts nonidentity mapping records, including restorations into a transformed parent.
 
 ## Transitions
 

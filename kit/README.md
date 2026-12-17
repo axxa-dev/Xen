@@ -60,6 +60,8 @@ All style parameters are plain public fields with `Default` values. Start with `
 
 Override `SwitchLook` for thumb geometry, word scale and contrast; `SegmentLook` for the shared panel. `.gesture(Gesture { distance: 36., tap_slop: 8., ..Gesture::default() })` changes drag and tap acceptance without changing either appearance. A selection that moves wholly outside the viewport needs no ticks. If a visible trip is queued behind it, the kit wakes at the hidden trip’s landing.
 
+A pull inside a vertical page takes horizontal movement only, using the application's `Gestures` direction decision. Vertical travel scrolls the page. A horizontal parent competes on the same axis, so the switch gets first refusal unless `Gesture::yield_horizontal` is true. For a small switch beside a caption, use `Switch::new(id, on, t).named(label).activation_bounds(row).paint(s, track)`. The row is the target and accessible region; the track alone gets painted.
+
 ## Anchored panels
 
 Use `PopupPlacement { side, align, gap }.place(anchor, size, usable)` with a measured size and your inset room. It flips, shifts and shortens the panel without registering a target. Choose whether to use `Scene::modal` or ordinary controls separately.

@@ -1,5 +1,6 @@
 use crate::{
-    Feedback, Gestures, Key, KeyValue, Keystroke, Modifiers, NamedKey, Scene, Scroll, ScrollAxis,
+    Drag, DragOffer, Feedback, Gestures, Key, KeyValue, Keystroke, Modifiers, NamedKey, Scene,
+    Scroll, ScrollAxis,
 };
 use winit::event::PointerKind;
 #[cfg(any(test, not(target_os = "android")))]
@@ -16,8 +17,13 @@ struct Press<A> {
     // Both candidates belong to the origin, not to the point where slop is crossed.
     horizontal: Option<A>,
     vertical: Option<A>,
+    // Frozen with the two candidates, before direction is known.
+    scroll_scales: Point,
     axis: Option<ScrollAxis>,
     hit: Option<A>,
+    // The original offer lives exactly as long as this press. Cancellation,
+    // replacement and suppression must not leave a second capture path behind.
+    deferred: Option<(ScrollAxis, Drag)>,
     scrolled: bool,
 }
 
@@ -84,11 +90,19 @@ impl<A: Copy + Eq> Input<A> {
         self.focus = scene.control_at(pos.0, pos.1);
         self.keyboard = false;
         let (mut horizontal, mut vertical) = (None, None);
-        for (target, axis) in scene.scroll_targets_at(pos.0, pos.1) {
+        let mut scroll_scales = (1., 1.);
+        for (target, axis, scale) in scene.scroll_regions_at(pos.0, pos.1) {
             match axis {
-                ScrollAxis::Horizontal => horizontal.get_or_insert(target),
-                ScrollAxis::Vertical => vertical.get_or_insert(target),
-            };
+                ScrollAxis::Horizontal if horizontal.is_none() => {
+                    horizontal = Some(target);
+                    scroll_scales.0 = scale;
+                }
+                ScrollAxis::Vertical if vertical.is_none() => {
+                    vertical = Some(target);
+                    scroll_scales.1 = scale;
+                }
+                _ => {}
+            }
             if horizontal.is_some() && vertical.is_some() {
                 break;
             }
@@ -99,10 +113,42 @@ impl<A: Copy + Eq> Input<A> {
             position: pos,
             horizontal,
             vertical,
+            scroll_scales,
             axis: None,
             hit: scene.target(pos.0, pos.1),
+            deferred: None,
             scrolled: false,
         });
+    }
+    pub fn defer_drag(&mut self, policy: DragOffer, start: Drag) {
+        let Some(p) = self.down.as_mut() else {
+            return;
+        };
+        let axis = match policy {
+            DragOffer::Any => return,
+            DragOffer::ScrollOnly => {
+                p.hit = None;
+                return;
+            }
+            DragOffer::Unclaimed(ScrollAxis::Horizontal) if p.horizontal.is_some() => return,
+            DragOffer::Unclaimed(ScrollAxis::Vertical) if p.vertical.is_some() => return,
+            DragOffer::Axis(axis) | DragOffer::Unclaimed(axis) => axis,
+        };
+        p.deferred = Some((axis, start));
+    }
+    // Peek before motion updates the scroll position. Taking the offer even on
+    // mismatch or decline makes the axis decision final for this contact.
+    pub fn drag_offer(&mut self, kind: PointerKind, pos: Point) -> Option<(A, Drag)> {
+        let p = self.down.as_mut()?;
+        if p.owner != kind
+            || p.deferred.is_none()
+            || !displaced(p.origin, pos, self.tuning.travel())
+        {
+            return None;
+        }
+        let (axis, start) = p.deferred.take()?;
+        let travel = (pos.0 - p.origin.0, pos.1 - p.origin.1);
+        (self.tuning.scroll_axis(travel) == axis).then_some((p.hit?, start))
     }
     pub fn suppress_tap(&mut self, allow_scroll: bool) {
         if let Some(press) = &mut self.down {
@@ -119,7 +165,8 @@ impl<A: Copy + Eq> Input<A> {
             && let Some(axis) = p.axis
         {
             let travel = axis.coordinate(p.position) - axis.coordinate(p.origin);
-            self.kinetic.moved(at, travel, target);
+            self.kinetic
+                .moved(at, travel / axis.coordinate(p.scroll_scales), target);
         }
     }
     pub fn motion(&mut self, kind: PointerKind, pos: Point) -> Option<(A, Scroll)> {
@@ -152,7 +199,10 @@ impl<A: Copy + Eq> Input<A> {
         let target = press.locked_target()?;
         // Even a scroll declined at the edge has already been delivered.
         press.scrolled = true;
-        Some((target, Scroll::Pixels(delta)))
+        Some((
+            target,
+            Scroll::Pixels(delta / press.axis?.coordinate(press.scroll_scales)),
+        ))
     }
     pub fn swipe(&self, kind: PointerKind, pos: Point) -> Option<(A, f32)> {
         let p = self

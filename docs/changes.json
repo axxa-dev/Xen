@@ -1,6 +1,13 @@
 {
  "unreleased": {
   "Added": [
+   "`Scene::control_with_drag`, `hit_with_drag` and `target_with_drag` expose `DragOffer`: immediate, direction-gated, unclaimed-axis or scroll-only pointer handling (D-0027).",
+   "`Switch::activation_bounds(row)` makes the whole labelled row operable while preserving the original track dimensions and a single keyboard stop.",
+   "Named text supports `Typeface::italic` and signed `Typeface::slant`, using native variations or an upright outline shear (D-0030).",
+   "`Scene::clip_rounded` clips composed children, scrolling content and spatial registrations to four independent corners (D-0031).",
+   "`Scene::transform` and `Scene::scale_about` project a logical group and its interaction regions together (D-0032).",
+   "`Scene::backdrop_blur` filters earlier paint with animatable Gaussian sigma and an explicit `Blur` sampling grid (D-0033).",
+   "`PrepareStats` counts rounded groups, mapping records, backdrop reads and Gaussian taps.",
    "Linear and radial `Gradient` fills with alpha stops and ordered dithering in `Scene::quad` and `Scene::veil` (D-0029).",
    "`Scene::shadow` draws analytic outer shadows, coloured glows and inset rims for rounded rectangles.",
    "`PrepareStats` reports visible gradient and shadow counts and paint parameter upload bytes.",
@@ -111,7 +118,7 @@
    "Android 12 and later: a cancelled keyboard animation is no longer reported as a dismissal.",
    "Android: a password field also asks the keyboard for no suggestions.",
    "Selection markers do not request frames outside the clip and catch up from the scene clock on return.",
-   "`SwitchState::handle` rejects duplicate transfers during the caller’s optional `Gesture::settle` window, independent of style. A parent scroll region keeps drag ownership."
+   "Pull switches inside a page now take horizontal drags and leave vertical movement to scrolling. `Gesture::yield_horizontal` optionally gives a matching horizontal parent priority. `dominance` defaults to zero so the application's press-time axis measure decides. The optional `settle` window suppresses input independently of motion and permits scrolling."
   ],
   "Development": [
    "`sh tools/gate.sh [--demo] [--probes]` is the delivery gate; tests run with cargo-nextest in both font configurations.",

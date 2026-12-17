@@ -2,6 +2,7 @@
 #![warn(missing_docs)]
 #![doc = include_str!("../README.md")]
 pub use xen_scene::*;
+mod slant;
 mod typeface;
 mod vector;
 pub use typeface::Typeface;

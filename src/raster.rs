@@ -1,5 +1,6 @@
 use crate::damage::{Damage, Regions};
 use crate::label::Simple;
+use crate::slant::Slant;
 use crate::typeface::{self, Fallbacks, Outline};
 use crate::{Primitive, Rect, Scene, Surface};
 use ab_glyph::{Font as _, FontRef, GlyphId, VariableFont as _};
@@ -11,6 +12,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+mod blur;
 mod goo;
 mod paint;
 
@@ -39,8 +41,8 @@ struct Glyph {
 
 #[derive(Default)]
 pub(crate) struct Atlas {
-    /// By face, weight on its axis (zero: the face's default), glyph and size.
-    glyphs: HashMap<(usize, u16, u16, u32), Glyph>,
+    /// Face, weight, resolved outline style, glyph and physical size.
+    glyphs: HashMap<(usize, u16, Slant, u16, u32), Glyph>,
     images: HashMap<usize, u32>,
     /// Drawn vector shapes by identity and pixel size: byte offset of the coverage mask.
     shapes: HashMap<(usize, u32, u32), Option<u32>>,
@@ -51,8 +53,8 @@ pub(crate) struct Atlas {
 const RGBA: u32 = 1 << 31;
 // A live surface: `color` is its place in `Raster::surfaces`, the offset its version.
 const SURFACE: u32 = 1 << 30;
-// The start or the end of a layer, by the offset (zero or one): no pixels of its own. Both carry the bounds of
-// what the layer holds; the end carries, where a colour keeps its veil, how much of the layer does not show.
+// Nondrawing boundaries carry the group's bounds and veil. Offset zero opens;
+// one closes a plain layer; larger offsets also identify its rounded mask.
 const LAYER: u32 = 1 << 29;
 fn append(pixels: &mut Vec<u8>, cursor: &mut AtlasCursor, data: &[u8]) -> u32 {
     static NEXT: AtomicUsize = AtomicUsize::new(1);
@@ -74,7 +76,7 @@ fn append(pixels: &mut Vec<u8>, cursor: &mut AtlasCursor, data: &[u8]) -> u32 {
 impl Atlas {
     #[cfg(feature = "bundled-font")]
     fn glyph(&mut self, font: &Font, id: usize, index: u16, px: f32) -> Glyph {
-        let key = (id, 0, index, px.to_bits());
+        let key = (id, 0, Slant::Original, index, px.to_bits());
         *self.glyphs.entry(key).or_insert_with(|| {
             let (metrics, mask) = font.rasterize_indexed(index, px);
             Glyph {
@@ -94,6 +96,7 @@ impl Atlas {
             font,
             face.data.id(),
             0,
+            face.slant,
             index,
             font.height_unscaled() * factor,
         );
@@ -114,12 +117,13 @@ impl Atlas {
         font: &FontRef<'_>,
         id: usize,
         weight: u16,
+        slant: Slant,
         index: u16,
         size: f32,
     ) -> Glyph {
         *self
             .glyphs
-            .entry((id, weight, index, size.to_bits()))
+            .entry((id, weight, slant, index, size.to_bits()))
             .or_insert_with(|| {
                 let empty = Glyph {
                     offset: 0,
@@ -129,7 +133,7 @@ impl Atlas {
                     top: 0,
                     advance: 0.,
                 };
-                let Some(outline) = font.outline_glyph(GlyphId(index).with_scale(size)) else {
+                let Some(outline) = slant.outline(font, GlyphId(index).with_scale(size)) else {
                     return empty;
                 };
                 let bounds = outline.px_bounds();
@@ -202,7 +206,15 @@ pub struct PrepareStats {
     pub gradients: usize,
     /// Visible outer and inset shadows prepared for all presenters.
     pub shadows: usize,
-    /// Gradient and shadow parameter bytes to upload after the previous frame.
+    /// Visible groups using a rounded clip.
+    pub rounded_clips: usize,
+    /// Nonidentity mappings entered during preparation, including nested groups.
+    pub transform_maps: usize,
+    /// Visible backdrop reads in paint order.
+    pub backdrop_blurs: usize,
+    /// Sum of full one-dimensional Gaussian kernel widths, before symmetry packing.
+    pub blur_taps: usize,
+    /// Effect parameter bytes to upload after the previous frame.
     pub paint_bytes: usize,
     /// Atlas bytes to upload on a device that has the preceding frame.
     pub atlas_bytes: usize,
@@ -219,6 +231,7 @@ struct TextKey {
     face: usize,
     ligatures: bool,
     weight: u16,
+    slant: f32,
     color: u32,
     clip: [f32; 4],
 }
@@ -254,12 +267,42 @@ pub struct Raster {
     pub(crate) outline: Option<f32>,
     /// The colour of every pixel no instance covers, `0x00RRGGBB`.
     pub(crate) backdrop: u32,
-    /// The instances that start (`false`) and end (`true`) a layer, in paint order.
-    pub(crate) layers: Vec<(usize, bool)>,
+    /// Pass boundaries in paint order. Each refers to a nondrawing instance.
+    pub(crate) layers: Vec<(usize, Boundary)>,
+    kernel: Vec<f32>,
+    open: Vec<OpenLayer>,
 }
 
-fn edges(rect: Rect, scale: f32) -> [f32; 4] {
-    [rect.x, rect.y, rect.x + rect.w, rect.y + rect.h].map(|v| (v * scale).round())
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Boundary {
+    Start,
+    End,
+    Blur,
+}
+
+struct OpenLayer {
+    slot: usize,
+    before: Option<Instance>,
+    mark: usize,
+    mask: u32,
+    changed: bool,
+}
+
+// Match the scene's point operation order. Folding translation into the
+// local origin can move an edge across a half pixel before snapping.
+#[derive(Default, Copy, Clone, PartialEq)]
+struct Projection {
+    map: crate::Transform,
+    device: f32,
+}
+impl Projection {
+    fn density(self) -> f32 {
+        self.device * self.map.scale
+    }
+}
+fn edges(rect: Rect, projection: Projection) -> [f32; 4] {
+    let rect = projection.map.rect(rect);
+    [rect.x, rect.y, rect.x + rect.w, rect.y + rect.h].map(|v| (v * projection.device).round())
 }
 
 impl Raster {
@@ -333,8 +376,15 @@ impl Raster {
         Self::mark_upload(&mut self.dirty, slot);
     }
 
-    /// Close the layer opened at `slot`. A layer that would show whole, or holds nothing, leaves no layer.
-    fn close_layer(&mut self, (slot, before, mark): (usize, Option<Instance>, usize), shown: u32) {
+    /// Commit the group's true extent after all its content has been prepared.
+    fn close_layer(&mut self, layer: OpenLayer, shown: u32) {
+        let OpenLayer {
+            slot,
+            before,
+            mark,
+            mask,
+            changed,
+        } = layer;
         let bounds = self.instances[slot + 1..self.used]
             .iter()
             .map(|item| item.bounds)
@@ -347,8 +397,12 @@ impl Raster {
                     a[3].max(b[3]),
                 ]
             });
-        match bounds.filter(|_| shown < 255) {
+        match bounds.filter(|_| shown < 255 || mask > 1) {
             Some(bounds) => {
+                self.stats.rounded_clips += usize::from(mask > 1);
+                if changed {
+                    self.damage.include(bounds);
+                }
                 let start = Instance {
                     bounds,
                     rect: bounds,
@@ -357,9 +411,9 @@ impl Raster {
                     mask: [0, LAYER],
                 };
                 self.place(slot, before, start);
-                self.layers.push((self.used, true));
+                self.layers.push((self.used, Boundary::End));
                 self.emit(Instance {
-                    mask: [1, LAYER],
+                    mask: [mask, LAYER],
                     ..start
                 });
             }
@@ -459,18 +513,54 @@ impl Raster {
         let mut label = 0;
         let mut goo = 0;
         // The layers still open: the slot kept for the start, what it held, and its place in `layers`.
-        let mut open = Vec::new();
+        let mut open = std::mem::take(&mut self.open);
+        let mut projection = Projection {
+            map: crate::Transform::default(),
+            device: scale,
+        };
         for primitive in &scene.primitives {
+            let scale = projection.density();
             match *primitive {
-                Primitive::LayerStart => {
+                Primitive::BackdropBlur { bounds, blur } => {
+                    self.prepare_blur(bounds, blur, projection)
+                }
+                Primitive::Transform(map) => {
+                    if map.inverse().is_some() {
+                        projection.map = map;
+                        self.stats.transform_maps +=
+                            usize::from(map != crate::Transform::default());
+                    }
+                }
+                Primitive::LayerStart | Primitive::RoundedStart { .. } => {
                     let slot = self.used;
                     let before = self.instances.get(slot).copied();
                     if before.is_none() {
                         self.instances.push(Instance::zeroed());
                     }
                     self.used += 1;
-                    open.push((slot, before, self.layers.len()));
-                    self.layers.push((slot, false));
+                    let (mask, changed) =
+                        if let Primitive::RoundedStart { rect, radii } = *primitive {
+                            let parent = open
+                                .iter()
+                                .rev()
+                                .map(|l| l.mask)
+                                .find(|m| *m > 1)
+                                .unwrap_or(1);
+                            self.paints.round_clip(rect, radii, projection, parent)
+                        } else {
+                            (1, false)
+                        };
+                    if changed {
+                        self.paints.version = self.frame;
+                    }
+                    open.push(OpenLayer {
+                        slot,
+                        before,
+                        mark: self.layers.len(),
+                        mask,
+                        changed,
+                    });
+                    self.layers.push((slot, Boundary::Start));
                 }
                 Primitive::LayerEnd { opacity } => {
                     if let Some(layer) = open.pop() {
@@ -486,7 +576,7 @@ impl Raster {
                     ref range,
                 } => {
                     if let Some(shapes) = scene.goo_shapes.get(range.clone())
-                        && let Some(key) = goo::Key::new(rect, clip, soft, halo, scale)
+                        && let Some(key) = goo::Key::new(rect, clip, soft, halo, projection)
                         && !shapes.is_empty()
                     {
                         self.prepare_goo(goo, key, shapes, clip, color);
@@ -505,8 +595,8 @@ impl Raster {
                         append(&mut atlas.pixels, &mut atlas.cursor, asset.bytes())
                     });
                     self.push(
-                        edges(rect, scale),
-                        edges(clip, scale),
+                        edges(rect, projection),
+                        edges(clip, projection),
                         0,
                         h as f32,
                         [offset, RGBA | w],
@@ -520,8 +610,8 @@ impl Raster {
                     // Its pixels never enter the atlas: a new frame costs no cache and no rebuild.
                     let slot = self.used;
                     self.push(
-                        edges(rect, scale),
-                        edges(clip, scale),
+                        edges(rect, projection),
+                        edges(clip, projection),
                         self.surfaces.len() as u32,
                         0.,
                         [surface.version() as u32, SURFACE],
@@ -537,7 +627,7 @@ impl Raster {
                     color,
                 } => {
                     // Whole pixels: the mask is drawn once for this size and placed without resampling.
-                    let [x0, y0, x1, y1] = edges(rect, scale);
+                    let [x0, y0, x1, y1] = edges(rect, projection);
                     let (x, y) = (x0.round(), y0.round());
                     let (w, h) = ((x1 - x0).round() as u32, (y1 - y0).round() as u32);
                     if !typeface::mask_fits(w, h) {
@@ -551,7 +641,7 @@ impl Raster {
                     if let Some(offset) = offset {
                         self.push(
                             [x, y, x + w as f32, y + h as f32],
-                            edges(clip, scale),
+                            edges(clip, projection),
                             color,
                             0.,
                             [offset, w],
@@ -573,7 +663,7 @@ impl Raster {
                             radii,
                             crate::Gradient { geometry, stops },
                             opacity,
-                            scale,
+                            projection,
                         );
                     }
                 }
@@ -583,7 +673,7 @@ impl Raster {
                     radii,
                     shadow,
                 } => {
-                    self.prepare_shadow(rect, clip, radii, shadow, scale);
+                    self.prepare_shadow(rect, clip, radii, shadow, projection);
                 }
                 Primitive::Quad {
                     rect,
@@ -592,7 +682,7 @@ impl Raster {
                     opacity,
                     clip,
                 } => {
-                    let rect = edges(rect, scale);
+                    let rect = edges(rect, projection);
                     let [l, t, r, b] = rect;
                     let scaled = paint::scaled_radii(radii, scale, rect);
                     let shown = (opacity.clamp(0., 1.) * 255.).round() as u32;
@@ -600,7 +690,7 @@ impl Raster {
                         continue;
                     }
                     let color = (color & 0x00ff_ffff) | ((255 - shown) << 24);
-                    let [x0, y0, x1, y1] = edges(clip, scale);
+                    let [x0, y0, x1, y1] = edges(clip, projection);
                     if scaled == [scaled[0]; 4] {
                         self.push_veiled(rect, [x0, y0, x1, y1], color, scaled[0], [0; 2]);
                     } else {
@@ -627,6 +717,7 @@ impl Raster {
                     ref typeface,
                     ligatures,
                     weight,
+                    slant,
                     ref range,
                     color,
                     clip,
@@ -638,13 +729,23 @@ impl Raster {
                     if !px.is_finite() || px <= 0.0 || px > 4096.0 {
                         continue;
                     }
-                    let clip = edges(clip, scale);
+                    // Raw primitives need the same canonical angle as Typeface;
+                    // NaN must not defeat equality in a previously prepared run.
+                    let slant = if typeface.is_some() {
+                        Slant::angle(slant)
+                    } else {
+                        0.
+                    };
+                    let clip = edges(clip, projection);
+                    let (x, y) = projection.map.point((x, y));
+                    let (x, y) = (x * projection.device, y * projection.device);
                     let key = TextKey {
                         face: typeface.as_ref().map_or(bold as usize, |f| f.id()),
                         ligatures,
                         weight,
-                        x: x * scale,
-                        y: y * scale,
+                        slant,
+                        x,
+                        y,
                         px,
                         bold,
                         color,
@@ -672,29 +773,42 @@ impl Raster {
                             // False for a face without the axis: it is drawn as it is.
                             font.set_variation(typeface::WEIGHT_AXIS, f32::from(weight));
                         }
+                        let styled =
+                            (slant != 0.).then(|| Fallbacks::styled(&scene.fallback_fonts, slant));
+                        let selected = styled.as_ref().unwrap_or(&fonts);
+                        let resolved = if slant == 0. {
+                            Slant::Original
+                        } else {
+                            rustybuzz::ttf_parser::Face::parse(face.bytes(), 0)
+                                .map(|f| Slant::resolve(&f, slant))
+                                .unwrap_or_default()
+                        };
+                        resolved.apply_to_font(&mut font);
                         let factor = px / font.units_per_em().unwrap_or(1000.);
                         let size = font.height_unscaled() * factor;
                         // The same face and weight the shaper reads: one line step for measuring and painting.
                         let step = (font.ascent_unscaled() - font.descent_unscaled()
                             + font.line_gap_unscaled())
                             * factor;
-                        let mut baseline = y * scale + font.ascent_unscaled() * factor;
+                        let mut baseline = y + font.ascent_unscaled() * factor;
                         for line in text.lines() {
-                            let mut pen = x * scale;
+                            let mut pen = x;
                             typeface::shape(
                                 face,
                                 weight,
+                                resolved,
                                 line,
                                 px,
                                 ligatures,
                                 |index, missing, dx, dy, advance| {
                                     let glyph = missing
-                                        .and_then(|ch| self.atlas.fallback(&fonts, ch, px))
+                                        .and_then(|ch| self.atlas.fallback(selected, ch, px))
                                         .unwrap_or_else(|| {
                                             let mut glyph = self.atlas.shaped_glyph(
                                                 &font,
                                                 face.id(),
                                                 weight,
+                                                resolved,
                                                 index,
                                                 size,
                                             );
@@ -719,9 +833,9 @@ impl Raster {
                         }
                     } else if let Some(font) = Simple::new(bold, px, &fonts) {
                         let (ascent, step) = font.metrics();
-                        let mut baseline = y * scale + ascent;
+                        let mut baseline = y + ascent;
                         for line in text.lines() {
-                            let mut pen = x * scale;
+                            let mut pen = x;
                             let mut previous = None;
                             for ch in line.chars() {
                                 // Allow for negative bearings beyond the right edge.
@@ -794,6 +908,7 @@ impl Raster {
         while let Some(layer) = open.pop() {
             self.close_layer(layer, 255);
         }
+        self.open = open;
         self.runs.truncate(label);
         self.paints.data.truncate(self.paints.used);
         if self.paints.version == self.frame {
@@ -804,6 +919,7 @@ impl Raster {
             self.damage.include(removed.bounds);
         }
         self.instances.truncate(self.used);
+        self.damage = self.replay_regions(self.damage, u32::MAX, u32::MAX);
         self.stats.glyphs_rasterized = self.atlas.glyphs.len() - old_glyphs;
         self.stats.atlas_bytes = self
             .atlas
@@ -909,8 +1025,8 @@ impl Raster {
         // What was under each open layer, kept while the layer is painted over it: the pixels of its part of
         // this region, and where they start in `under`.
         let mut under = UNDER.take();
-        let mut open: Vec<([usize; 4], usize)> = Vec::new();
-        for item in &self.instances {
+        let mut open = OPEN.take();
+        for (slot, item) in self.instances.iter().enumerate() {
             let [left, top, right, bottom] = item.bounds.map(|v| v as usize);
             let left = left.max(x);
             let top = top.max(y);
@@ -926,15 +1042,15 @@ impl Raster {
                 } else if let Some(([left, top, right, bottom], start)) = open.pop() {
                     // Painted at full strength over what was there, the layer is now mixed with it.
                     let shown = 255 - (item.color >> 24) as u8;
-                    let mut kept = under[start..].iter();
                     for row in top..bottom {
-                        for (dst, &was) in pixels[row * w + left..row * w + right]
-                            .iter_mut()
-                            .zip(&mut kept)
-                        {
-                            let painted = std::mem::replace(dst, was);
-                            blend(dst, painted, shown);
-                        }
+                        let begin = start + (row - top) * (right - left);
+                        self.paints.close_row(
+                            offset,
+                            (left, row),
+                            shown,
+                            &mut pixels[row * w + left..row * w + right],
+                            &under[begin..begin + right - left],
+                        );
                     }
                     under.truncate(start);
                 }
@@ -943,7 +1059,9 @@ impl Raster {
             if left >= right || top >= bottom {
                 continue;
             }
-            if stride & SURFACE as usize != 0 {
+            if item.mask[1] == blur::BLUR {
+                self.software_blur(slot, pixels, width, height);
+            } else if stride & SURFACE as usize != 0 {
                 if let Some((_, surface)) = self.surfaces.get(item.color as usize) {
                     composite(pixels, w, item.rect, [left, top, right, bottom], surface);
                 }
@@ -987,12 +1105,14 @@ impl Raster {
         }
         under.clear();
         UNDER.set(under);
+        OPEN.set(open);
     }
 }
 
 thread_local! {
     /// The pixels under the layers being rasterized, kept between frames so that a fading layer allocates once.
     static UNDER: std::cell::Cell<Vec<u32>> = const { std::cell::Cell::new(Vec::new()) };
+    static OPEN: std::cell::Cell<Vec<([usize;4],usize)>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
 impl Instance {
@@ -1114,6 +1234,62 @@ fn outline_cover(radius: f32, dx: f32, dy: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn transformed_content_damages_old_and_new_destinations_only() {
+        let view = Rect::new(0., 0., 100., 60.);
+        let mut s = Scene::<()>::default();
+        let mut raster = Raster::new();
+        let mut retained = [0; 6000];
+        for (i, k) in [1., 0.5, 0.5, 0.].into_iter().enumerate() {
+            s.reset(view);
+            s.scale_about((60., 30.), k, |s| {
+                s.quad(view.at(10., 10., 20., 20.), 0., 0xffffff)
+            });
+            raster.prepare(&s, 1.);
+            if i == 1 {
+                assert_eq!(
+                    raster.damage.bounds(),
+                    crate::damage::Damage([10, 10, 45, 30])
+                );
+            }
+            if i == 2 {
+                assert_eq!(raster.damage.bounds(), crate::damage::Damage::default());
+            }
+            raster.software_regions(&mut retained, 100, 60, raster.damage);
+            let mut reference = [0; 6000];
+            raster.software(&mut reference, 100, 60);
+            assert_eq!(retained, reference);
+        }
+    }
+    #[test]
+    fn changing_only_the_clip_radii_damages_the_saved_layer() {
+        let view = Rect::new(0., 0., 80., 64.);
+        let mut scene = Scene::<()>::default();
+        let mut raster = Raster::new();
+        let mut retained = [0; 80 * 64];
+        for (i, radius) in [5., 5., 20.].into_iter().enumerate() {
+            scene.reset(view);
+            scene.clip_rounded(view.at(8., 8., 52., 48.), radius, |s| {
+                s.quad(view, 0., 0xffffff)
+            });
+            raster.prepare(&scene, 1.);
+            if i == 1 {
+                assert_eq!(raster.damage.bounds(), crate::damage::Damage::default());
+                assert_eq!(raster.stats().paint_bytes, 0);
+            }
+            if i == 2 {
+                assert_eq!(
+                    raster.damage.bounds(),
+                    crate::damage::Damage([8, 8, 60, 56])
+                );
+                assert_eq!(raster.stats().instance_bytes, 0);
+            }
+            raster.software_regions(&mut retained, 80, 64, raster.damage);
+            let mut reference = [0; 80 * 64];
+            raster.software(&mut reference, 80, 64);
+            assert_eq!(retained, reference);
+        }
+    }
     #[test]
     fn a_layer_fades_as_a_whole_and_leaves_what_is_under_it() {
         let (mut raster, mut scene) = (Raster::new(), Scene::<()>::default());
@@ -1357,9 +1533,11 @@ mod tests {
         let text = "\u{e000}\u{e000}";
         let mut scene = Scene::<()>::default();
         let mut raster = Raster::new();
+        let slanted = primary.clone().italic(true);
         for label in [
             Label::new(text, 32., 0xffffff),
             primary.label(text, 32., 0xffffff),
+            slanted.label(text, 32., 0xffffff),
         ] {
             scene.reset(view);
             primary.fallback(&mut scene);
@@ -1375,6 +1553,8 @@ mod tests {
             };
             assert_eq!(a.bounds[0], (2. * (view.w - measured.width)).round());
             assert_eq!(b.bounds[0] - a.bounds[0], measured.width.round());
+            let lean = label.face.is_some_and(|f| f.degrees != 0.);
+            assert_eq!(a.rect[2] - a.rect[0], if lean { 23. } else { 16. });
             label
                 .align(Align::Center)
                 .shrink_to_fit(10.)

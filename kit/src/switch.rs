@@ -3,7 +3,10 @@ use crate::{
     motion::{Brush, Exchange, Frame, Marker, Playback, Snap, Style, Word, shown},
 };
 use std::time::{Duration, Instant};
-use xen::{Align, Description, DragPhase, Element, Event, Key, Rect, Role, Scene, Value};
+use xen::{
+    Align, Description, DragOffer, DragPhase, Element, Event, Key, Rect, Role, Scene, ScrollAxis,
+    Value,
+};
 
 /// Which input can operate a switch. This does not select a painter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,8 +35,12 @@ pub struct Gesture {
     pub distance: f32,
     /// An inside release with both displacements below this is a tap in Both mode.
     pub tap_slop: f32,
-    /// Horizontal displacement must exceed this multiple of the vertical displacement.
+    /// Optional extra horizontal-to-vertical ratio at release. Zero (default)
+    /// relies on the host's press-time [xen::Gestures::scroll_axis] decision.
     pub dominance: f32,
+    /// Let a horizontal scroll region at the press origin win instead of pulling.
+    /// By default the switch has first refusal on its own axis.
+    pub yield_horizontal: bool,
     /// Optional input lock after a change, independent of style. Reduced motion clears it.
     pub settle: Duration,
 }
@@ -42,7 +49,8 @@ impl Default for Gesture {
         Self {
             distance: 24.,
             tap_slop: 24.,
-            dominance: 1.,
+            dominance: 0.,
+            yield_horizontal: false,
             settle: Duration::ZERO,
         }
     }
@@ -147,7 +155,8 @@ impl Input {
                         && dx.abs().max(dy.abs()) < self.gesture.tap_slop
                         && drag.bounds.contains(drag.point.0, drag.point.1);
                     let pull = dx * dir >= self.gesture.distance
-                        && dx.abs() > dy.abs() * self.gesture.dominance;
+                        && (self.gesture.dominance <= 0.
+                            || dx.abs() > dy.abs() * self.gesture.dominance);
                     if locked || !(tap || pull) {
                         return false;
                     }
@@ -210,6 +219,7 @@ pub struct Switch<'a, A: Copy, S = ()> {
     look: SwitchLook,
     seat: Option<Seat>,
     free_only: bool,
+    activation: Option<Rect>,
     reduced: bool,
     style: &'a dyn Style<A>,
 }
@@ -228,6 +238,7 @@ impl<'a, A: Copy> Switch<'a, A> {
             look: SwitchLook::default(),
             seat: None,
             free_only: false,
+            activation: None,
             reduced: false,
             style: &Snap,
         }
@@ -246,6 +257,7 @@ impl<'a, A: Copy> Switch<'a, A> {
             look: self.look,
             seat: self.seat,
             free_only: self.free_only,
+            activation: self.activation,
             reduced: self.reduced,
             style: self.style,
         }
@@ -273,6 +285,13 @@ impl<'a, A: Copy, S> Switch<'a, A, S> {
     /// Override dimensions and contrast without changing input or motion.
     pub fn appearance(mut self, look: SwitchLook) -> Self {
         self.look = look;
+        self
+    }
+    /// Use a separate activation and description rectangle in the track's coordinates,
+    /// e.g. the whole labelled row. The bounds passed to paint still size only the
+    /// track. Ancestor clips apply to both. [Self::free_only] narrows this to the free half.
+    pub fn activation_bounds(mut self, area: Rect) -> Self {
+        self.activation = Some(area);
         self
     }
     /// Let only the unselected half activate this switch.
@@ -326,22 +345,33 @@ impl<A: Copy + Eq> Element<A> for Switch<'_, A, &mut SwitchState> {
         let selected = usize::from(self.on);
         let right = self.seat.map_or(self.on, |seat| seat == Seat::Right);
         let free = bounds.at(if right { 0. } else { half }, 0., half, bounds.h);
-        let area = if self.free_only { free } else { bounds };
-        let visible = s.visible(area);
+        let area = self.activation.unwrap_or(bounds);
+        let area = if self.free_only {
+            area.intersect(free)
+        } else {
+            area
+        };
+        let visible = shown(s, area);
         let input = &mut self.state.input;
         input.mode = self.mode;
         input.gesture = self.gesture;
-        input.direction = if self.mode == Interaction::Press
-            || s.scroll_target(visible.x + visible.w / 2., visible.y + visible.h / 2.)
-                .is_some()
-        {
+        input.direction = if self.mode == Interaction::Press {
             None
         } else {
             // Pull a free word into its fixed seat, or move a thumb to its opposite rest.
             let toward_right = self.seat.map_or(!self.on, |seat| seat == Seat::Right);
             Some(if toward_right { 1. } else { -1. })
         };
-        let correction = input.sync(s, self.on, self.reduced, shown(s, bounds));
+        let correction = input.sync(s, self.on, self.reduced, visible);
+        let offer = if input.until.is_some() {
+            DragOffer::ScrollOnly
+        } else if self.mode == Interaction::Press {
+            DragOffer::Any
+        } else if input.gesture.yield_horizontal {
+            DragOffer::Unclaimed(ScrollAxis::Horizontal)
+        } else {
+            DragOffer::Axis(ScrollAxis::Horizontal)
+        };
         let pad = look.thumb_inset * t.stroke;
         let track = bounds.inset(pad, pad);
         let size = track.h.min(track.w);
@@ -393,8 +423,17 @@ impl<A: Copy + Eq> Element<A> for Switch<'_, A, &mut SwitchState> {
             .target(self.id)
             .value(Value::On(self.on))
             .name(self.name.unwrap_or(labels[selected]));
-        s.clip(bounds, |s| {
-            s.describe(region, |s| {
+        s.describe(region, |s| {
+            if self.mode == Interaction::Pull {
+                s.hit_with_drag(area, self.id, offer);
+            } else {
+                s.control_with_drag(area, self.id, offer);
+            }
+            if self.mode == Interaction::Both && s.feedback.focused == Some(self.id) && visible {
+                s.on_key(Key::Left, self.id);
+                s.on_key(Key::Right, self.id);
+            }
+            s.clip(bounds, |s| {
                 let focused = s.feedback.focused == Some(self.id);
                 if panel {
                     let border = if focused { t.focus } else { t.border };
@@ -413,15 +452,6 @@ impl<A: Copy + Eq> Element<A> for Switch<'_, A, &mut SwitchState> {
                         self.id,
                         self.on.then_some(t.accent),
                     );
-                }
-                if self.mode == Interaction::Pull {
-                    s.hit(area, self.id);
-                } else {
-                    s.control(area, self.id);
-                }
-                if self.mode == Interaction::Both && focused && visible.w > 0. {
-                    s.on_key(Key::Left, self.id);
-                    s.on_key(Key::Right, self.id);
                 }
                 let clip = if panel {
                     bounds.inset(t.stroke, t.stroke)

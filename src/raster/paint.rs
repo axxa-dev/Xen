@@ -21,7 +21,7 @@ pub(crate) struct PaintTable {
 }
 
 impl PaintTable {
-    fn put(&mut self, value: Record) -> bool {
+    pub(super) fn put(&mut self, value: Record) -> bool {
         let at = self.used;
         self.used += 1;
         if let Some(old) = self.data.get_mut(at) {
@@ -33,6 +33,67 @@ impl PaintTable {
             self.data.push(value);
         }
         true
+    }
+    // Offsets: 0 opens, 1 closes without a mask, 2+n closes with record n.
+    pub(super) fn round_clip(
+        &mut self,
+        rect: Rect,
+        radii: Radii,
+        projection: super::Projection,
+        parent: u32,
+    ) -> (u32, bool) {
+        let id = self.used as u32 + 2;
+        let rect = edges(rect, projection);
+        let scale = projection.density();
+        let changed = self.put(rect.map(f32::to_bits))
+            | self.put(scaled_radii(radii, scale, rect).map(f32::to_bits))
+            | self.put([parent, 0, 0, 0]);
+        (id, changed)
+    }
+    fn clip_coverage(&self, id: usize, x: f32, y: f32) -> f32 {
+        let d = &self.data[id - 2..];
+        coverage(
+            distance(d[0].map(f32::from_bits), d[1].map(f32::from_bits), x, y),
+            0.,
+        )
+    }
+    pub(super) fn close_row(
+        &self,
+        id: usize,
+        origin: (usize, usize),
+        shown: u8,
+        row: &mut [u32],
+        under: &[u32],
+    ) {
+        let (left, y) = origin;
+        let y = y as f32 + 0.5;
+        let inside = if id > 1 && shown == 255 {
+            let d = &self.data[id - 2..];
+            interior(d[0].map(f32::from_bits), d[1].map(f32::from_bits), y)
+        } else {
+            0..0
+        };
+        let end = left + row.len();
+        for column in (left..end.min(inside.start)).chain(left.max(inside.end)..end) {
+            let i = column - left;
+            let mut alpha = shown;
+            if id > 1 {
+                let x = column as f32 + 0.5;
+                let mut c = self.clip_coverage(id, x, y);
+                if c > 0. && c < 1. {
+                    let mut parent = self.data[id][0] as usize;
+                    let mut due = 1f32;
+                    while parent > 1 {
+                        due = due.min(self.clip_coverage(parent, x, y));
+                        parent = self.data[parent][0] as usize;
+                    }
+                    c = if due > 0. { c.min(due) / due } else { 0. };
+                }
+                alpha = (c * shown as f32).round() as u8;
+            }
+            let painted = std::mem::replace(&mut row[i], under[i]);
+            blend(&mut row[i], painted, alpha);
+        }
     }
 }
 
@@ -67,11 +128,12 @@ impl Raster {
         radii: Radii,
         gradient: Gradient<'_>,
         opacity: f32,
-        scale: f32,
+        projection: super::Projection,
     ) {
         let Gradient { geometry, stops } = gradient;
-        let rect = edges(rect, scale);
-        let Some(bounds) = clipped(rect, edges(clip, scale)) else {
+        let scale = projection.density();
+        let rect = edges(rect, projection);
+        let Some(bounds) = clipped(rect, edges(clip, projection)) else {
             return;
         };
         let shown = (opacity.clamp(0., 1.) * 255.).round() as u32;
@@ -127,9 +189,10 @@ impl Raster {
         clip: Rect,
         radii: Radii,
         shadow: Shadow,
-        scale: f32,
+        projection: super::Projection,
     ) {
-        let rect = edges(rect, scale);
+        let scale = projection.density();
+        let rect = edges(rect, projection);
         let [l, t, r, b] = rect;
         let shown = (shadow.opacity.clamp(0., 1.) * 255.).round() as u32;
         if shown == 0 || l >= r || t >= b {
@@ -165,7 +228,7 @@ impl Raster {
                 (cast[3] + blur).ceil(),
             ]
         };
-        let Some(bounds) = clipped(extent, edges(clip, scale)) else {
+        let Some(bounds) = clipped(extent, edges(clip, projection)) else {
             return;
         };
         let corners = scaled_radii(radii, scale, rect);

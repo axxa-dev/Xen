@@ -121,7 +121,7 @@ pub struct Described<A> {
 impl<A: Copy> Scene<A> {
     /// Describe a paint scope. Clipping affects the record, never the closure.
     pub fn describe(&mut self, description: Description<'_, A>, paint: impl FnOnce(&mut Self)) {
-        let bounds = self.visible(description.bounds);
+        let bounds = self.visible_bounds(description.bounds);
         let visible = bounds.w > 0. && bounds.h > 0.;
         let index = self.described.len();
         let parent = self.described_parent;
@@ -146,6 +146,12 @@ impl<A: Copy> Scene<A> {
             });
             self.described_parent = Some(index);
         }
+        // A nested zero-opacity group can freeze its names before this
+        // field closes. Exclude its contents even while it is being painted.
+        let field = self.field_contents.len();
+        if description.role == Role::TextField {
+            self.field_contents.push(start..usize::MAX);
+        }
         paint(self);
         let end = self.primitives.len();
         if visible {
@@ -154,9 +160,34 @@ impl<A: Copy> Scene<A> {
                 self.described[index].name = Name::Painted(start, end);
             }
         }
-        // A surrounding group must not implicitly collect the editor's contents.
-        if description.role == Role::TextField && start < end {
-            self.field_contents.push(start..end);
+        if description.role == Role::TextField {
+            if start == end {
+                self.field_contents.truncate(field);
+            } else {
+                self.field_contents[field].end = end;
+            }
+        }
+    }
+
+    /// Freeze only names that would otherwise point into discarded paint.
+    pub(super) fn preserve_names(&mut self, first: usize) {
+        for region in &mut self.described[first..] {
+            let Name::Painted(start, end) = region.name else {
+                continue;
+            };
+            let offset = self.described_names.len();
+            for label in labels(
+                &self.primitives,
+                &self.text,
+                &self.field_contents,
+                start..end,
+            ) {
+                if self.described_names.len() > offset {
+                    self.described_names.push(' ');
+                }
+                self.described_names.push_str(label);
+            }
+            region.name = Name::Explicit(offset, self.described_names.len());
         }
     }
 
@@ -174,16 +205,12 @@ impl<A: Copy> Scene<A> {
             }
             Name::Painted(start, end) => (start, end),
         };
-        let paint = self.primitives.get(start..end).unwrap_or_default();
-        let mut labels = paint.iter().enumerate().filter_map(|(i, primitive)| {
-            let Primitive::Text { range, .. } = primitive else {
-                return None;
-            };
-            if self.field_contents.iter().any(|r| r.contains(&(start + i))) {
-                return None;
-            }
-            self.text.get(range.clone())
-        });
+        let mut labels = labels(
+            &self.primitives,
+            &self.text,
+            &self.field_contents,
+            start..end,
+        );
         let mut name = Cow::Borrowed(labels.next().unwrap_or_default());
         for label in labels {
             let joined = name.to_mut();
@@ -192,4 +219,21 @@ impl<A: Copy> Scene<A> {
         }
         name
     }
+}
+
+fn labels<'a>(
+    primitives: &'a [Primitive],
+    text: &'a str,
+    fields: &'a [std::ops::Range<usize>],
+    range: std::ops::Range<usize>,
+) -> impl Iterator<Item = &'a str> {
+    range.filter_map(move |i| {
+        let Primitive::Text { range, .. } = primitives.get(i)? else {
+            return None;
+        };
+        if fields.iter().any(|r| r.contains(&i)) {
+            return None;
+        }
+        text.get(range.clone())
+    })
 }

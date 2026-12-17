@@ -70,6 +70,8 @@ pub struct Editor {
     owner: u64,
     pub(crate) unclipped: Rect,
     pub(crate) bounds: Rect,
+    field_scale: f32,
+    rounded: Vec<(Rect, crate::Radii)>,
     placement: Option<Box<dyn Placement>>,
     size: f32,
     /// Face used for text and pointer measurement, or `None` for the frame chain.
@@ -114,6 +116,8 @@ impl Editor {
             owner: generation(),
             unclipped: Rect::default(),
             bounds: Rect::default(),
+            field_scale: 1.,
+            rounded: Vec::new(),
             placement: None,
             size: 16.,
             typeface: None,
@@ -171,6 +175,8 @@ impl Editor {
     }
     /// Install the consumer's caret geometry, hit region and point-to-text mapping.
     pub fn place_with(&mut self, placement: Box<dyn Placement>) {
+        self.field_scale = 1.;
+        self.rounded.clear();
         self.placement = Some(placement);
     }
     /// Borrow the installed layout, for example to paint it without copying it.
@@ -183,6 +189,8 @@ impl Editor {
     }
     /// Set a painted editor's caret and hit rectangle when no layout is installed.
     pub fn set_caret(&mut self, caret: Rect) {
+        self.field_scale = 1.;
+        self.rounded.clear();
         self.unclipped = caret;
         self.bounds = caret;
     }
@@ -192,7 +200,13 @@ impl Editor {
     }
     pub(crate) fn contains(&self, (x, y): (f32, f32)) -> bool {
         self.placement().map_or_else(
-            || self.bounds.contains(x, y),
+            || {
+                self.bounds.contains(x, y)
+                    && self
+                        .rounded
+                        .iter()
+                        .all(|(r, radii)| r.contains_rounded(*radii, x, y))
+            },
             |layout| layout.contains(x, y),
         )
     }
@@ -248,7 +262,7 @@ impl Editor {
         let geometry = xen_android_ime::Geometry {
             owner: self.owner,
             rect: [r.x, r.y, r.w, r.h].map(|n| (n * scale).round() as i32),
-            size: (self.size * scale).round() as i32,
+            size: (self.size * self.field_scale * scale).round() as i32,
             ink: self.ink,
             fill: self.fill,
         };
@@ -299,7 +313,7 @@ impl Editor {
     /// last painted geometry and a logical scene x coordinate. Set `extend` to keep
     /// the anchor; otherwise collapse the selection.
     pub fn place(&mut self, x: f32, extend: bool) {
-        let at = x - self.bounds.x + self.scroll;
+        let at = (x - self.unclipped.x) / self.field_scale + self.scroll;
         // Binary search over grapheme boundaries rather than shaping every prefix.
         let boundaries: Vec<_> = self
             .text
@@ -331,8 +345,12 @@ impl Editor {
         fill: u32,
         highlight: u32,
     ) {
-        self.unclipped = rect;
-        self.bounds = s.visible(rect);
+        let map = s.current_transform();
+        self.field_scale = map.scale;
+        self.unclipped = map.rect(rect);
+        self.bounds = s.visible_bounds(rect);
+        self.rounded.clear();
+        self.rounded.extend(s.rounded_clips());
         self.size = size;
         self.ink = ink;
         self.fill = fill;
@@ -396,9 +414,9 @@ impl Editor {
             return self.bounds;
         }
         Rect::new(
-            self.bounds.x - self.scroll + self.width(self.cursor),
+            self.unclipped.x + (self.width(self.cursor) - self.scroll) * self.field_scale,
             self.bounds.y,
-            2.,
+            2. * self.field_scale,
             self.bounds.h,
         )
     }
@@ -566,6 +584,25 @@ mod tests {
         // Hidden again as soon as the flag is cleared.
         editor.reveal = false;
         assert!(!painted(&mut editor).contains("s3cret"));
+    }
+    #[test]
+    fn popup_editor_projects_caret_and_selects_in_local_units() {
+        let mut editor = Editor::new(InputKind::Text, "\u{e000}\u{e000}");
+        let mut scene = Scene::<()>::default();
+        let r = Rect::new(0., 0., 128., 64.);
+        scene.reset(r);
+        crate::Typeface::new(crate::testfont::rectangle(250, 500, 875))
+            .unwrap()
+            .fallback(&mut scene);
+        editor.select(3, 3);
+        scene.scale_about((64., 32.), 0.5, |s| {
+            s.clip_rounded(r, 18., |s| editor.paint(s, r, 32., 0xffffff, 0, 0xff0000))
+        });
+        assert_eq!(editor.caret(), Rect::new(46., 16., 1., 32.));
+        assert!(!editor.contains((32., 16.)));
+        assert!(editor.contains((46., 32.)));
+        editor.place(56., false);
+        assert_eq!(editor.selection(), (6, 6));
     }
     #[test]
     fn caret_and_hit_testing_follow_the_last_painted_font_chain() {

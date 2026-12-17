@@ -1,4 +1,6 @@
+mod blur;
 use crate::host::Win;
+use crate::raster::Boundary;
 use crate::{
     Backend, Raster,
     raster::{ATLAS_WIDTH, AtlasCursor, Instance},
@@ -39,6 +41,7 @@ pub(crate) struct Gpu {
     layer_size: (u32, u32),
     /// What composes a layer over the pass under it, with its viewport; made when the first layer is drawn.
     compose: Option<(wgpu::RenderPipeline, wgpu::BindGroup)>,
+    blur: Option<blur::BlurPasses>,
     #[cfg(windows)]
     presented_size: Option<(u32, u32)>,
 }
@@ -225,6 +228,7 @@ impl Gpu {
             layers: Vec::new(),
             layer_size: (0, 0),
             compose: None,
+            blur: None,
             #[cfg(windows)]
             presented_size: None,
         })
@@ -269,6 +273,7 @@ impl Gpu {
                     "Paint parameters",
                 );
                 rebind = true;
+                self.blur = None;
             }
             // Write the final partial row separately rather than allocating padding.
             let whole = data.len() / width;
@@ -308,6 +313,9 @@ impl Gpu {
                 &self.atlas,
                 &self.paints,
             );
+            if let Some((pipeline, bindings)) = &mut self.compose {
+                *bindings = layer_bindings(&self.device, pipeline, &self.viewport, &self.paints);
+            }
         }
         if let Some((y, pixels)) = raster.atlas.changes(&mut self.uploaded) {
             self.queue.write_texture(
@@ -355,12 +363,12 @@ impl Gpu {
     /// Have a texture for every depth of layer this frame draws, at the size of the window.
     fn prepare_layers(&mut self, raster: &Raster, width: u32, height: u32) -> Result<(), String> {
         let (mut depth, mut deepest) = (0_usize, 0);
-        for &(_, end) in &raster.layers {
-            depth = if end {
-                depth.saturating_sub(1)
-            } else {
-                depth + 1
-            };
+        for &(_, boundary) in &raster.layers {
+            match boundary {
+                Boundary::Start => depth += 1,
+                Boundary::End => depth -= 1,
+                Boundary::Blur => continue,
+            }
             deepest = deepest.max(depth);
         }
         if deepest == 0 {
@@ -369,19 +377,13 @@ impl Gpu {
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let (compose, _) = self.compose.get_or_insert_with(|| {
             let compose = compose_pipeline(&self.device, self.config.format);
-            let viewport = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Layer viewport"),
-                layout: &compose.get_bind_group_layout(0),
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.viewport.as_entire_binding(),
-                }],
-            });
+            let viewport = layer_bindings(&self.device, &compose, &self.viewport, &self.paints);
             (compose, viewport)
         });
         if self.layer_size != (width, height) {
             self.layer_size = (width, height);
             self.layers.clear();
+            self.blur = None;
         }
         while self.layers.len() < deepest {
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -538,6 +540,11 @@ impl Gpu {
         }
         let view = frame.texture.create_view(&Default::default());
         self.prepare_layers(raster, width, height)?;
+        self.prepare_blur(raster, width, height)?;
+        let blur = self
+            .blur
+            .as_ref()
+            .filter(|_| raster.stats().backdrop_blurs > 0);
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let (pipeline, bindings) = match &self.solid {
             Some((pipeline, bindings)) if solid => (pipeline, bindings),
@@ -572,7 +579,7 @@ impl Gpu {
         let (mut depth, mut from, mut fresh, mut composed) = (0, 0, true, None);
         for (to, mark) in marks.chain([(count, None)]) {
             let target = match depth {
-                0 => &view,
+                0 => blur.map_or(&view, blur::BlurPasses::root),
                 depth => &self.layers[depth - 1].0,
             };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -620,13 +627,28 @@ impl Gpu {
                     pass.draw(0..4, drawn..to);
                 }
             }
-            // The instance that starts or ends a layer draws nothing itself.
+            // End the attachment pass before using its pixels as a source.
+            drop(pass);
             from = to + 1;
             (depth, fresh, composed) = match mark {
-                Some(false) => (depth + 1, true, None),
-                Some(true) => (depth - 1, false, Some(to)),
+                Some(Boundary::Start) => (depth + 1, true, None),
+                Some(Boundary::End) => (depth - 1, false, Some(to)),
+                Some(Boundary::Blur) => {
+                    blur.expect("prepared backdrop").draw(
+                        self,
+                        &mut encoder,
+                        raster,
+                        to,
+                        depth,
+                        target,
+                    );
+                    (depth, false, None)
+                }
                 None => (depth, false, None),
             };
+        }
+        if let Some(blur) = blur {
+            blur.present(&mut encoder, &view);
         }
         if let (Some(cut), Some(radius)) = (&mut self.cut, raster.outline)
             && radius > 0.
@@ -749,6 +771,29 @@ impl Cut {
 }
 
 /// Composes a layer's texture over the target: premultiplied colour, scaled by the layer's opacity.
+fn layer_bindings(
+    device: &wgpu::Device,
+    pipeline: &wgpu::RenderPipeline,
+    viewport: &wgpu::Buffer,
+    table: &wgpu::Texture,
+) -> wgpu::BindGroup {
+    let view = table.create_view(&Default::default());
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("Layer viewport and masks"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: viewport.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+        ],
+    })
+}
+
 fn compose_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::include_wgsl!("layer.wgsl"));
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {

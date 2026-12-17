@@ -25,16 +25,24 @@ struct Run {
 #[derive(Default, Copy, Clone, PartialEq)]
 pub(super) struct Key {
     rect: [f32; 4],
-    scale: f32,
+    projection: super::Projection,
     soft: f32,
     halo: f32,
 }
 
 impl Key {
-    pub(super) fn new(rect: Rect, clip: Rect, soft: f32, halo: f32, scale: f32) -> Option<Self> {
-        let [l, t, r, b] = edges(clip, scale);
+    pub(super) fn new(
+        rect: Rect,
+        clip: Rect,
+        soft: f32,
+        halo: f32,
+        projection: super::Projection,
+    ) -> Option<Self> {
+        let [l, t, r, b] = edges(clip, projection);
+        let rect = projection.map.rect(rect);
+        let scale = projection.device;
         let (l, t) = (l.max(0.), t.max(0.));
-        let sigma = soft * scale;
+        let sigma = soft * projection.density();
         if l >= r || t >= b || !sigma.is_finite() || sigma < 0. || !halo.is_finite() {
             return None;
         }
@@ -55,7 +63,7 @@ impl Key {
         }
         Some(Self {
             rect: [x0, y0, x1, y1],
-            scale,
+            projection,
             soft,
             halo,
         })
@@ -94,7 +102,7 @@ impl Raster {
         run.slot = slot;
         let width = (key.rect[2] - key.rect[0]) as u32;
         let mask = [run.offset as u32, width];
-        self.push(key.rect, edges(clip, key.scale), color, 0., mask);
+        self.push(key.rect, edges(clip, key.projection), color, 0., mask);
         if damage {
             self.damage.include(self.instances[slot].bounds);
         }

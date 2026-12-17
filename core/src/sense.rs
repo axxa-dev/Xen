@@ -50,8 +50,7 @@ pub(super) enum Sense<A> {
 
 impl<A: Copy> Scene<A> {
     fn sense(&mut self, area: Rect, sense: Sense<A>) {
-        let visible = self.clip.intersect(area);
-        if visible.w > 0. && visible.h > 0. {
+        if let Some(visible) = self.area(area) {
             self.senses.push((visible, self.hits.len(), sense));
         }
     }
@@ -59,7 +58,7 @@ impl<A: Copy> Scene<A> {
     // The topmost region of one kind at a point, unless a shield painted after it covers the point.
     fn sensed<R>(&self, x: f32, y: f32, pick: impl Fn(&Sense<A>) -> Option<R>) -> Option<R> {
         let (_, stamp, found) = self.senses.iter().rev().find_map(|(r, stamp, s)| {
-            r.contains(x, y)
+            r.contains(&self.rounds, x, y)
                 .then(|| pick(s))
                 .flatten()
                 .map(|v| (r, *stamp, v))
@@ -67,7 +66,7 @@ impl<A: Copy> Scene<A> {
         let later = self.hits.get(stamp..).unwrap_or_default();
         (!later
             .iter()
-            .any(|(r, hit)| matches!(hit, Hit::Blocked) && r.contains(x, y)))
+            .any(|(r, hit)| matches!(hit, Hit::Blocked) && r.contains(&self.rounds, x, y)))
         .then_some(found)
     }
 
@@ -130,13 +129,13 @@ impl<A: Copy> Scene<A> {
     pub fn window_drag_at(&self, x: f32, y: f32) -> bool {
         self.senses.iter().rev().any(|(r, stamp, sense)| {
             matches!(sense, Sense::WindowDrag)
-                && r.contains(x, y)
+                && r.contains(&self.rounds, x, y)
                 && !self
                     .hits
                     .get(*stamp..)
                     .unwrap_or_default()
                     .iter()
-                    .any(|(r, _)| r.contains(x, y))
+                    .any(|(r, _)| r.contains(&self.rounds, x, y))
         })
     }
 

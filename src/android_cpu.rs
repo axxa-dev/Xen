@@ -80,6 +80,7 @@ mod surface {
             // The retained image is ours and is exactly one frame old. The
             // compositor's buffer age is accounted for by lock's output region.
             let update = self.history.advance(raster.damage, 1, width, height, scale);
+            let update = raster.replay_regions(update, width, height);
             // ANativeWindow accepts one dirty rectangle, even when the
             // retained CPU image only needs two small, separate updates.
             let mut request = update.bounds();

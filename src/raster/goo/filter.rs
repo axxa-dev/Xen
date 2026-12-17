@@ -1,5 +1,6 @@
 //! Filter the union into a device mask. The source and threshold are never
 //! point-sampled on a coarse grid: only the smooth Gaussian fields are.
+use super::super::blur::gaussian;
 use super::{Key, Rect};
 
 #[derive(Default)]
@@ -38,7 +39,9 @@ impl Scratch {
     pub(super) fn render(&mut self, key: Key, shapes: &[(Rect, f32)], mask: &mut Vec<u8>) {
         let [left, top, right, bottom] = key.rect;
         let (w, h) = ((right - left) as usize, (bottom - top) as usize);
-        let sigma = key.soft * key.scale;
+        let scale = key.projection.device;
+        let density = key.projection.density();
+        let sigma = key.soft * density;
         let step = ((sigma / 2.25) as usize).max(1);
         let grid = Grid {
             step,
@@ -48,12 +51,13 @@ impl Scratch {
         let mut extent = [w, h, 0, 0];
         self.shapes.clear();
         for &(r, radius) in shapes {
+            let r = key.projection.map.rect(r);
             let shape = RectRadius {
-                left: r.x * key.scale - left,
-                right: (r.x + r.w) * key.scale - left,
-                top: r.y * key.scale - top,
-                bottom: (r.y + r.h) * key.scale - top,
-                radius: radius * key.scale,
+                left: r.x * scale - left,
+                right: (r.x + r.w) * scale - left,
+                top: r.y * scale - top,
+                bottom: (r.y + r.h) * scale - top,
+                radius: radius * density,
             };
             if shape.left >= w as f32
                 || shape.top >= h as f32
@@ -295,20 +299,6 @@ fn interpolation(t: f32) -> [f32; 8] {
         }
         w
     })
-}
-
-fn gaussian(kernel: &mut Vec<f32>, sigma: f32) {
-    kernel.clear();
-    if sigma == 0. {
-        kernel.push(1.);
-        return;
-    }
-    let r = (5. * sigma).ceil() as usize;
-    kernel.extend((0..=2 * r).map(|i| (-0.5 * (i.abs_diff(r) as f32 / sigma).powi(2)).exp()));
-    let sum = kernel.iter().sum::<f32>();
-    for value in kernel {
-        *value /= sum;
-    }
 }
 
 fn add(dst: &mut [f32], src: &[f32], scale: f32) {
