@@ -2,7 +2,7 @@
  "unreleased": {
   "Added": [
    "`WindowOptions::present_unchanged(true)` requests a presentation even for an unchanged application frame (D-0039).",
-   "Kit `Scrollbar` and `ScrollbarState` display and adjust a caller-owned offset on either axis. Track presses page or jump; touch can pass through. The bar supports themed or explicit looks, marked tracks and reduced-motion-aware auto-hide. `StripState::scroll_to` accepts measured positions (D-0038).",
+   "Kit `Scrollbar` and `ScrollbarState` display and adjust a caller-owned offset on either axis. Track presses page or jump; touch can pass through. The bar supports themed or explicit looks (thickness, colour and coverage of track and thumb at rest, under the mouse and while dragged), marked tracks, `Scrollbar::track` for the track geometry without painting, and reduced-motion-aware auto-hide. `StripState::scroll_to` accepts measured positions (D-0038).",
    "`Scene::scroll_control` registers a focused wheel control without a second panning viewport. `pointer_target` returns a device-aware `PointerTarget`; `scroll_gestures_at` and `scroll_control_axis` expose the host's candidate and navigation lookups (D-0038).",
    "`Picture::sampling` and `Surface::sampling` select `Sampling::Area` or `Sampling::Nearest` independently. `Scene::sampling_cache_bytes` controls retention of reduced images (D-0035).",
    "`Render::observe_press(pointer, point, time)` observes primary pointer downs, including over inert space, after routing. Returning true requests paint only (D-0036).",

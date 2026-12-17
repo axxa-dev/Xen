@@ -66,6 +66,7 @@ impl Default for Page {
                 thumb: THUMB,
                 hover: HOVER,
                 pressed: PRESSED,
+                ..ScrollbarLook::from(&theme)
             },
             theme,
             bounds: LANE,
@@ -596,4 +597,80 @@ fn invalid_measurements_remove_the_live_target_and_cannot_poison_the_model() {
     h.release(Pointer::Mouse, f32::NAN, 90.);
     h.frame();
     assert_eq!(h.app().offset, 0.);
+}
+
+fn translucent(change: impl FnOnce(&mut ScrollbarLook)) -> Page {
+    let mut page = Page {
+        offset: 25.,
+        ..Page::default()
+    };
+    change(&mut page.look);
+    page
+}
+
+#[test]
+fn track_and_thumb_coverage_follow_the_look_per_state() {
+    // An absent track leaves the content under it; the thumb is unaffected.
+    let mut h = run(translucent(|l| l.track_opacity = 0.));
+    assert_eq!(pixel(&mut h, 27, 100), BLACK);
+    assert_eq!(pixel(&mut h, 27, 40), THUMB);
+    // Half coverage over black is half of each channel.
+    let mut h = run(translucent(|l| l.track_opacity = 0.5));
+    let p = pixel(&mut h, 27, 100);
+    for shift in [16, 8, 0] {
+        let (got, full) = ((p >> shift) & 0xff, (TRACK >> shift) & 0xff);
+        assert!(got.abs_diff(full / 2) <= 2, "{p:06x}");
+    }
+    // A transparent thumb shows the track; a value above one is opaque, not an error.
+    let mut h = run(translucent(|l| {
+        l.thumb_opacity = 0.;
+        l.track_opacity = 4.;
+    }));
+    assert_eq!(pixel(&mut h, 27, 40), TRACK);
+    // The hovered values replace the resting ones while the pointer is over the lane.
+    let mut h = run(translucent(|l| {
+        l.track_opacity = 0.;
+        l.hover_thumb_opacity = 0.;
+    }));
+    assert_eq!(pixel(&mut h, 27, 100), BLACK);
+    h.move_to(Pointer::Mouse, 28., 100.);
+    h.frame();
+    assert_eq!(pixel(&mut h, 27, 100), TRACK);
+    assert_eq!(pixel(&mut h, 27, 40), TRACK);
+    // A non-finite coverage is an invalid look: nothing is painted or registered.
+    let mut h = run(translucent(|l| l.drag_track_opacity = f32::NAN));
+    assert_eq!(pixel(&mut h, 27, 40), BLACK);
+    assert!(h.find(Role::Slider, "Position").is_none());
+}
+
+#[test]
+fn the_track_is_known_without_painting_even_while_the_bar_is_hidden() {
+    let h = run(Page {
+        offset: 25.,
+        ..Page::default()
+    });
+    let painted = h.app().painted.unwrap();
+    let theme = Theme::dark();
+    let look = h.app().look;
+    let mut state = ScrollbarState::default();
+    let known = Scrollbar::<u8>::new(BAR, &mut state, 25., 100., 25., &theme)
+        .look(look)
+        .track(LANE)
+        .unwrap();
+    assert_eq!((known.track, known.thumb), (painted.track, painted.thumb));
+    assert_eq!(known.position(50.), painted.position(50.));
+    assert!(
+        Scrollbar::<u8>::new(BAR, &mut state, 25., 100., 25., &theme)
+            .look(look)
+            .track(Rect::new(0., 0., 0., 100.))
+            .is_none()
+    );
+
+    let mut hidden = run(Page {
+        offset: 25.,
+        policy: ScrollbarVisibility::AutoHide(ms(500)),
+        ..Page::default()
+    });
+    assert!(hidden.app().painted.is_none());
+    assert_eq!(pixel(&mut hidden, 27, 40), BLACK);
 }

@@ -56,6 +56,18 @@ pub struct ScrollbarLook {
     pub hover: u32,
     /// Captured thumb fill.
     pub pressed: u32,
+    /// Track coverage at rest, from 0 (not painted) to 1 (opaque).
+    pub track_opacity: f32,
+    /// Track coverage under the mouse.
+    pub hover_track_opacity: f32,
+    /// Track coverage while the pointer is captured.
+    pub drag_track_opacity: f32,
+    /// Thumb coverage at rest, from 0 (not painted) to 1 (opaque).
+    pub thumb_opacity: f32,
+    /// Thumb coverage under the mouse.
+    pub hover_thumb_opacity: f32,
+    /// Thumb coverage while the pointer is captured.
+    pub drag_thumb_opacity: f32,
 }
 
 impl From<&Theme> for ScrollbarLook {
@@ -73,6 +85,12 @@ impl From<&Theme> for ScrollbarLook {
             thumb: t.muted,
             hover: t.accent_hover,
             pressed: t.accent_pressed,
+            track_opacity: 1.,
+            hover_track_opacity: 1.,
+            drag_track_opacity: 1.,
+            thumb_opacity: 1.,
+            hover_thumb_opacity: 1.,
+            drag_thumb_opacity: 1.,
         }
     }
 }
@@ -404,6 +422,13 @@ impl<A: Copy + Eq> Scrollbar<'_, A> {
         element(move |s, r| self.compose(s, r, paint))
     }
 
+    /// The resting track and thumb this bar would have in `bounds`, without painting or
+    /// registering anything: for content an application places along the track while the
+    /// bar itself is hidden. `None` for an empty or invalid measurement.
+    pub fn track(&self, bounds: Rect) -> Option<ScrollbarTrack> {
+        self.geometry(bounds, self.look.thickness)
+    }
+
     fn geometry(&self, r: Rect, thickness: f32) -> Option<ScrollbarTrack> {
         let l = self.look;
         if ![r.x, r.y, r.x + r.w, r.y + r.h, self.offset]
@@ -427,6 +452,12 @@ impl<A: Copy + Eq> Scrollbar<'_, A> {
                 l.minimum_thumb,
                 l.track_radius,
                 l.thumb_radius,
+                l.track_opacity,
+                l.hover_track_opacity,
+                l.drag_track_opacity,
+                l.thumb_opacity,
+                l.hover_thumb_opacity,
+                l.drag_thumb_opacity,
             ]
             .into_iter()
             .all(|n| n.is_finite() && n >= 0.)
@@ -471,12 +502,22 @@ impl<A: Copy + Eq> Scrollbar<'_, A> {
         let hovered = s.feedback.hovered == Some(self.id);
         let focused = s.feedback.focused == Some(self.id);
         let pressed = self.state.capture.is_some();
-        let (thickness, ink) = if pressed {
-            (l.drag_thickness, l.pressed)
+        let (thickness, ink, track_opacity, thumb_opacity) = if pressed {
+            (
+                l.drag_thickness,
+                l.pressed,
+                l.drag_track_opacity,
+                l.drag_thumb_opacity,
+            )
         } else if hovered {
-            (l.hover_thickness, l.hover)
+            (
+                l.hover_thickness,
+                l.hover,
+                l.hover_track_opacity,
+                l.hover_thumb_opacity,
+            )
         } else {
-            (l.thickness, l.thumb)
+            (l.thickness, l.thumb, l.track_opacity, l.thumb_opacity)
         };
         let Some(geometry) = self.geometry(bounds, thickness).filter(|_| {
             let visible = s.visible_bounds(bounds);
@@ -490,7 +531,7 @@ impl<A: Copy + Eq> Scrollbar<'_, A> {
             *self.state = ScrollbarState::default();
             if self.visibility == ScrollbarVisibility::Always {
                 s.clip(bounds, |s| {
-                    s.quad(track, l.track_radius, l.track);
+                    s.veil(track, l.track_radius, l.track, track_opacity.min(1.));
                     marks(s, geometry);
                 });
             }
@@ -539,8 +580,8 @@ impl<A: Copy + Eq> Scrollbar<'_, A> {
             if alpha > 0. {
                 s.clip(bounds, |s| {
                     s.opacity(alpha, |s| {
-                        s.quad(track, l.track_radius, l.track);
-                        s.quad(thumb, l.thumb_radius, ink);
+                        s.veil(track, l.track_radius, l.track, track_opacity.min(1.));
+                        s.veil(thumb, l.thumb_radius, ink, thumb_opacity.min(1.));
                         marks(s, geometry);
                         if focused {
                             focus_ring(s, bounds, self.theme);
