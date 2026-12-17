@@ -41,6 +41,7 @@ Fiecare rând are decizia sau nota unde este descris; semantica exactă este în
 | `28dd5e0` | `WindowOptions::presentation(Presentation::Latest \| Queued)`; funcția de cargo `wayland-frame` (implicită): fără ea nu se compilează nicio decorație Wayland și `winit` vine fără funcțiile lui implicite | semantics |
 | `8a99f67` | `FontProvider`: aplicația răspunde pentru un caracter pe care nicio față dată nu îl are (răspunsuri păstrate, mărginite, eventual „în așteptare”); extensia `xen-fonts`: fonturile sistemului, interogări după familie sau generic, rezervă care inspectează o față doar când ajunge la ea | D-0034 |
 | `dd30d44` | `Sampling::{Area, Nearest}` pe `Picture` și `Surface` (o imagine micșorată este mediată, nu eșantionată la întâmplare); `Render::observe_press` (orice apăsare primară, după rutarea obișnuită) | D-0035, D-0036, [migrarea 0006](migrations/0006-picture-sampling.md) |
+| D-0037 | HarfRust și read-fonts pentru text, măști de contur comune, titlu Wayland prin Skrifa; tipurile de interogare și de ordonare aparțin acum extensiei `xen-fonts` | [decizia](../decisions/0037-font-stack.md), [migrarea 0007](migrations/0007-font-types.md) |
 
 ## 4. Ce s-a măsurat
 
@@ -49,7 +50,7 @@ Toate numerele sunt din aceeași zi, pe aceleași mașini, cu aceeași aplicați
 - **Deschiderea și desenarea unui ecran, fără display (software, 5 ecrane, 30 de deschideri fiecare):** Freya 83–92 ms, Xen 2,3–4,0 ms pe ecran.
 - **Fereastră reală pe desktop, fără GPU (Xvfb), 5 s de tras + 300 de pași de rotiță:** Freya 1,5–2,0 s și 1,8–2,3 s de CPU, 101–132 MB PSS, 30 de fire; Xen (build intermediar) 10–60 ms și 60–70 ms, 67 MB, 6 fire.
 - **Telefon (Android 16, 120 Hz, GPU), mediana a cinci rulări pentru fiecare:** derulare pe pagina de trimitere 319 tick-uri de CPU pe Freya față de 174 pe Xen; derulare în Setări 394 față de 363; 20 s în repaus 117 față de 111; așteptarea unui cadru cerut până pe ecran 44 ms față de 29 ms; memoria ferestrei (PSS) 139 → 184 MB față de 133 → 164 MB; 65 de fire față de 47; pornirea la rece 374 ms față de 354 ms.
-- **Costul fonturilor de sistem:** `Fonts::system()` 15–21 ms pe o stație cu 978 de fețe; `into_fallback()` nu deschide nimic; prima căutare a unui caracter neacoperit 10–13 ms (include pornirea Fontconfig), a doua sub o microsecundă.
+- **Costul fonturilor de sistem înainte de D-0037:** `Fonts::system()` 15–21 ms pe o stație cu 978 de fețe; `into_fallback()` nu deschide nimic; prima căutare a unui caracter neacoperit 10–13 ms (include pornirea Fontconfig), a doua sub o microsecundă. Cu D-0037, pe Linux, catalogul a găsit tot 978 de fețe; interogările pentru un nume, sans-serif, monospace și rezerva pentru 漢 au reușit. Aceste măsurători nu descriu telefonul.
 - **Imagini micșorate:** 64 de imagini de 512² desenate la 40²: cadru cald 345 → 69 µs; primul cadru 7 → 32 ms (media se calculează o dată pe mărime). O imagine redimensionată continuu costă mai mult decât înainte (60 → 800 µs pe cadru pentru o sursă de 512²), fiindcă fiecare mărime nouă se mediază din sursă.
 
 Unelte: `examples/measure_*.rs`, `examples/text_frames.rs`, `bench/stages.py`, `xen-meter` într-o fereastră reală.
@@ -64,7 +65,7 @@ Unelte: `examples/measure_*.rs`, `examples/text_frames.rs`, `bench/stages.py`, `
 6. **Android și `winit`:** două corecturi de ciclu de viață (ieșirea din buclă când `NativeActivity` este distrusă; o activitate nouă își poate porni bucla) trăiesc în copia `winit-android` a lui Peersus, nu aici. Un consumator care ia `winit` neschimbat de pe crates.io nu le are. De dus în amonte sau de documentat ca cerință.
 7. **Android, R8:** aplicația trebuie să păstreze `dev.xen.ui.XenActivity` cu `xenEditor`, `xenBack`, `xenFinish` și metodele native. Regula există în consumator; locul ei este în documentația de împachetare a motorului.
 8. Cereri mai mici venite din conversie: apăsarea Înapoi fără marcaj de timp (`take_back() -> Option<Instant>`), `Outline::rect` fără colțuri separate, `Replies::try_take`, un mod pasiv pentru `OverflowLine`, o dezvăluire „o singură dată” pentru `Strip`, o dezvăluire circulară păstrată pentru contururi, un contur inelar (`scene.ring`).
-9. `xen-fonts` pe Android nu a fost măsurat separat pe un telefon (pornirea la rece a aplicației cu el a rămas neschimbată, 326–368 ms); descoperirea pe Windows și macOS este neverificată.
+9. **Fonturi după D-0037:** verifică din nou descoperirea pe Android, Windows și macOS. XML-ul Android se testează cu fișiere de probă; asta nu confirmă lista producătorului pe un telefon. Pornirea de 326–368 ms fusese măsurată înainte de schimbarea bibliotecilor. Rezerva rămâne o substituție de contur pe caracter, nu compunere pe grupe de scriere.
 
 ## 6. Publicarea pe crates.io
 
@@ -88,7 +89,7 @@ Numele libere pot fi luate de altcineva oricând; rezervarea se face doar prin p
 1. **Redenumește `xen-svg`** (pachetul, dependențele din exemple și din consumatori, documentația) și notează schimbarea în `docs/changes.json`.
 2. **Completează manifestele:** lipsesc `repository`, `homepage` și `documentation` (cargo avertizează la împachetare). Pune-le o dată în `[workspace.package]` și moștenește-le.
 3. **Hotărăște versiunea de `winit`.** Motorul cere `0.31.0-beta.5`, o versiune preliminară. O cerință scrisă așa acceptă și beta-urile următoare, care pot schimba API-ul; fixeaz-o exact (`=0.31.0-beta.5`) cât timp `winit` 0.31 nu este stabil și spune asta în README.
-4. **Verifică fiecare pachet:** `cargo package -p <nume> --list` (ce intră în arhivă) și `cargo publish -p <nume> --dry-run`. Toate pachetele au deja `README.md`, `LICENSE-APACHE` și `NOTICE` în arhivă; `xen-ui` are 86 de fișiere, 3,6 MB necomprimat (limita crates.io este 10 MB comprimat). `xen-scene` se împachetează curat. Verificarea completă a celorlalte cere ca dependențele lor din workspace să fie deja publicate, deci se face în ordinea de mai jos.
+4. **Verifică fiecare pachet:** `cargo package -p <nume> --list` (ce intră în arhivă) și `cargo publish -p <nume> --dry-run`. Fiecare arhivă trebuie să includă `README.md`, `LICENSE-APACHE` și `NOTICE`, inclusiv textele de licență pentru noile dependențe de fonturi. Rulează `cargo audit --deny warnings` și pe fișierul de blocare al fiecărui consumator: funcțiile `winit` se cumulează, iar o dependență separată poate reactiva vechiul desenator de titluri. Verificarea completă a pachetelor cere ca dependențele lor din workspace să fie deja publicate, deci se face în ordinea de mai jos.
 5. **docs.rs:** adaugă `[package.metadata.docs.rs]` (funcțiile de documentat; ținta Android pentru `xen-android-ime`), altfel paginile pentru codul specific platformei rămân goale.
 6. **Scoate `publish=false`** din pachetele care se publică și lasă-l pe cele interne (`bench/…`).
 7. **Treci poarta** și compilează cei doi consumatori față de arhivele împachetate, nu față de căi.

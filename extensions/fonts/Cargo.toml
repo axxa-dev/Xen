@@ -13,9 +13,7 @@ categories=["gui"]
 name="xen_fonts"
 [dependencies]
 xen={package="xen-ui",path="../..",version="0.1.0",default-features=false}
-fontdb="0.24.0"
-ttf-parser="0.25"
-self_cell="1.3"
+read-fonts.workspace=true
 [target.'cfg(target_os = "linux")'.dependencies]
 fontconfig={version="0.11",features=["dlopen"]}
 [target.'cfg(target_os = "android")'.dependencies]

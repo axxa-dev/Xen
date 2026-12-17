@@ -12,10 +12,10 @@ Start with [the architecture](architecture.md) and [the semantics](semantics.md)
 | [Frame](flows/frame.md), [press](flows/input.md), [text edit](flows/text.md) | How an operation crosses crate boundaries | Runtime behavior changes |
 | [Development](development.md) | Commands, probes and reproducible measurements | A tool or probe changes |
 | [Change history](changes.json) | What changed for consumers | Each visible change |
-| [Input migration](user/migrations/0001-d0010.md) · [Android migration](user/migrations/0002-d0017.md) · [Interface helpers](user/migrations/0003-upstreamed-components.md) · [Selection motion](user/migrations/0004-motion-styles.md) · [Slant, clip, scale and blur](user/migrations/0005-text-slant-clip-scale-blur.md) | API migration guides | A breaking contract changes |
+| [Input migration](user/migrations/0001-d0010.md) · [Android migration](user/migrations/0002-d0017.md) · [Interface helpers](user/migrations/0003-upstreamed-components.md) · [Selection motion](user/migrations/0004-motion-styles.md) · [Slant, clip, scale and blur](user/migrations/0005-text-slant-clip-scale-blur.md) · [Font discovery types](user/migrations/0007-font-types.md) | API migration guides | A breaking contract changes |
 | [Extensions](user/extensions.md) | Using, writing and checking an extension package | An extension port or the scaffold changes |
 
-Workspace: `xen-scene` (`core/`) defines the scene and event vocabulary; `xen-ui` (root, library `xen`) hosts and renders it, using `xen-android-ime` (`android/ime/`) on Android. `xen-kit` (`kit/`, library `xen_kit`) provides the standard components and selection motion. The packages under `extensions/` (`xen-terminal`, `xen-svg`, `xen-meter`, `xen-reach`) are extensions (D-0024). All of them depend on public APIs, not the other way around.
+Workspace: `xen-scene` (`core/`) defines the scene and event vocabulary; `xen-ui` (root, library `xen`) hosts and renders it, using `xen-android-ime` (`android/ime/`) on Android. `xen-kit` (`kit/`, library `xen_kit`) provides the standard components and selection motion. The packages under `extensions/` (`xen-terminal`, `xen-svg`, `xen-meter`, `xen-reach`, `xen-fonts`) are extensions (D-0024). All of them depend on public APIs, not the other way around.
 
 ## Source of truth
 
@@ -62,5 +62,6 @@ Workspace: `xen-scene` (`core/`) defines the scene and event vocabulary; `xen-ui
 | D-0034 | [An application may supply the last face](decisions/0034-font-provider.md) |
 | D-0035 | [Sampling belongs to the picture](decisions/0035-picture-sampling.md) |
 | D-0036 | [Observe a primary down without routing it again](decisions/0036-press-observation.md) |
+| D-0037 | [Keep text policy in Xen, share one font model](decisions/0037-font-stack.md) |
 
 A new decision gets the next number. A superseded decision stays in the directory with the status “Superseded by D-NNNN”.

@@ -75,6 +75,28 @@ fn application_order_and_veto_apply_before_loading() {
     assert!(matches!(fonts.into_fallback()('A'), Poll::Ready(None)));
 }
 
+#[test]
+fn localized_rank_metadata_selects_the_same_design_on_both_paths() {
+    let mut fonts = pair();
+    fonts.set_rank(|face: &FaceInfo| {
+        (face.weight == Weight::BOLD
+            && face.style == Style::Normal
+            && face.stretch == Stretch::Normal
+            && matches!(face.source, Source::Binary(_))
+            && face
+                .families
+                .iter()
+                .any(|(name, tag)| name == "Noto Sans" && *tag == "en-US"))
+        .then_some(0)
+    });
+    let named = fonts
+        .query(&[Family::Name("Noto Sans")], 400, false)
+        .unwrap();
+    let expected = pixels(&Typeface::new(BOLD).unwrap());
+    assert_eq!(pixels(&named), expected);
+    assert_eq!(pixels(&ready(fonts.into_fallback()('Ж'))), expected);
+}
+
 // Package two existing test faces into a collection. SFNT offsets are absolute
 // from the start of the collection, not from an individual directory.
 fn collection() -> Arc<[u8]> {
@@ -125,12 +147,12 @@ fn empty_and_system_collections_need_no_particular_installed_font() {
     let mut fonts = Fonts::system();
     if let Some(mono) = fonts.query(&[Family::Monospace], 400, false) {
         let face: Resource = mono.into();
-        let data = ttf_parser::Face::parse(face.bytes(), face.index()).unwrap();
-        if data.glyph_index('W').is_some() && data.glyph_index('i').is_some() {
-            assert_eq!(
-                data.glyph_hor_advance(data.glyph_index('W').unwrap()),
-                data.glyph_hor_advance(data.glyph_index('i').unwrap())
-            );
+        let data = read_fonts::FontRef::from_index(face.bytes(), face.index()).unwrap();
+        use read_fonts::TableProvider;
+        let cmap = data.cmap().unwrap();
+        if let (Some(w), Some(i)) = (cmap.map_codepoint('W'), cmap.map_codepoint('i')) {
+            let metrics = data.hmtx().unwrap();
+            assert_eq!(metrics.advance(w), metrics.advance(i));
         }
     }
 }

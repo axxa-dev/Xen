@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 #![doc = include_str!("../README.md")]
-use fontdb::{Database, ID, Source};
-pub use fontdb::{FaceInfo, Family, Style, Weight};
+mod catalog;
+pub use catalog::{FaceInfo, Family, ID, Source, Stretch, Style, Weight};
 use std::{
     collections::HashMap,
     fs::File,
@@ -48,7 +48,7 @@ impl From<&FaceInfo> for Member {
 /// the provider rather than rediscovering fonts each frame.
 #[derive(Default)]
 pub struct Fonts {
-    db: Database,
+    faces: Vec<FaceInfo>,
     aliases: HashMap<String, (String, Option<u16>)>,
     named: HashMap<String, Vec<Member>>,
     order: HashMap<ID, usize>,
@@ -64,13 +64,13 @@ pub struct Fonts {
 }
 
 impl Fonts {
-    /// Discover system and user fonts with fontdb (including Linux fontconfig).
+    /// Discover system and user fonts, including Linux Fontconfig sources.
     /// On Android read the platform family lists and scan the system and product
     /// font directories. Inaccessible directories simply contribute no faces.
     pub fn system() -> Self {
         let mut fonts = Self::default();
         #[cfg(not(target_os = "android"))]
-        fonts.db.load_system_fonts();
+        catalog::system(&mut fonts.faces);
         #[cfg(target_os = "linux")]
         {
             fonts.system = true;
@@ -83,9 +83,9 @@ impl Fonts {
     /// Scan another directory recursively. Returns the number of face records
     /// added. A missing or unreadable directory, like an empty one, adds zero.
     pub fn add_dir(&mut self, path: impl AsRef<Path>) -> usize {
-        let before = self.db.len();
-        self.db.load_fonts_dir(path);
-        self.db.len() - before
+        let before = self.faces.len();
+        catalog::scan(&mut self.faces, [path.as_ref().to_owned()]);
+        self.faces.len() - before
     }
 
     /// Register the usable members of an in-memory font or collection. Pass an
@@ -93,19 +93,16 @@ impl Fonts {
     /// Returns an error if no member has both metadata and a readable face.
     pub fn add_font(&mut self, bytes: impl Into<Arc<[u8]>>) -> Result<usize, &'static str> {
         let bytes = bytes.into();
-        let mut count = 0;
-        for id in self
-            .db
-            .load_font_source(Source::Binary(Arc::new(bytes.clone())))
-        {
-            let index = self.db.face(id).expect("newly registered face").index;
-            if let Ok(face) = Typeface::from_index(bytes.clone(), index) {
-                self.loaded.insert(id, Some(face));
-                count += 1;
-            } else {
-                self.db.remove_face(id);
-            }
-        }
+        let before = self.faces.len();
+        let source = Source::Binary(Arc::new(bytes.clone()));
+        catalog::register(&mut self.faces, &bytes, source, |id, index| {
+            let Ok(face) = Typeface::from_index(bytes.clone(), index) else {
+                return false;
+            };
+            self.loaded.insert(id, Some(face));
+            true
+        });
+        let count = self.faces.len() - before;
         if count == 0 {
             Err("no usable OpenType face")
         } else {
@@ -164,8 +161,8 @@ impl Fonts {
                 && !self.aliases.contains_key(key)
                 && let Some(name) = linux::generic(key)
                 && self
-                    .db
-                    .faces()
+                    .faces
+                    .iter()
                     .any(|f| f.families.iter().any(|(s, _)| s == &name))
             {
                 self.alias(key, &name);
@@ -179,11 +176,11 @@ impl Fonts {
                 let requested = if alias.is_some() {
                     name
                 } else {
-                    self.db.family_name(&family)
+                    family.default_name()
                 };
                 let mut matches: Vec<Member> = self
-                    .db
-                    .faces()
+                    .faces
+                    .iter()
                     .filter(|face| {
                         face.families
                             .iter()
@@ -195,8 +192,8 @@ impl Fonts {
                 // silently substitute a proportional face for a fixed pitch one.
                 if matches.is_empty() && alias.is_none() && family == Family::Monospace {
                     matches.extend(
-                        self.db
-                            .faces()
+                        self.faces
+                            .iter()
                             .filter(|face| face.monospaced)
                             .map(Member::from),
                     );
@@ -206,11 +203,11 @@ impl Fonts {
             let mut eligible: Vec<_> = candidates
                 .into_iter()
                 .filter_map(|m| {
-                    let face = self.db.face(m.id)?;
+                    let face = self.faces.get(m.id.0)?;
                     Some((
                         (
                             self.rank(face)?,
-                            face.stretch != fontdb::Stretch::Normal,
+                            face.stretch != Stretch::Normal,
                             m.italic != italic,
                             m.weight.abs_diff(weight),
                         ),
@@ -234,27 +231,17 @@ impl Fonts {
             .or_insert_with(|| {
                 // In-memory faces were installed directly by add_font. Collection
                 // members from disk have separate identities but share one read.
-                let (Source::File(path), index) = self.db.face_source(id)? else {
+                let info = self.faces.get(id.0)?;
+                let Source::File(path) = &info.source else {
                     return None;
                 };
                 let limit = self.file_limit.unwrap_or(DEFAULT_FILE_LIMIT);
                 let bytes = self
                     .files
-                    .entry(path)
-                    .or_insert_with_key(|path| {
-                        let file = File::open(path).ok()?;
-                        let meta = file.metadata().ok()?;
-                        if !meta.is_file() || meta.len() > limit {
-                            return None;
-                        }
-                        let mut bytes = Vec::with_capacity(meta.len().try_into().ok()?);
-                        file.take(limit.saturating_add(1))
-                            .read_to_end(&mut bytes)
-                            .ok()?;
-                        (bytes.len() as u64 <= limit).then(|| Arc::from(bytes))
-                    })
+                    .entry(path.clone())
+                    .or_insert_with_key(|path| read_file(path, limit).map(Arc::from))
                     .as_ref()?;
-                Typeface::from_index(bytes.clone(), index).ok()
+                Typeface::from_index(bytes.clone(), info.index).ok()
             })
             .clone()
     }
@@ -288,28 +275,46 @@ impl Fonts {
         }
     }
 
-    fn coverage(&self, id: ID) -> Coverage {
-        let Some(face) = self.db.face(id) else {
+    fn coverage(&mut self, id: ID, ch: char) -> Coverage {
+        let Some(face) = self.faces.get(id.0) else {
             return Coverage::default();
         };
-        if let Source::File(path) = &face.source {
-            if let Some(previous) = self.files.get(path) {
-                return previous
-                    .as_ref()
-                    .map_or_else(Coverage::default, |bytes| Coverage::read(bytes, face.index));
-            }
-            let limit = self.file_limit.unwrap_or(DEFAULT_FILE_LIMIT);
-            if !path
-                .metadata()
-                .is_ok_and(|m| m.is_file() && m.len() <= limit)
-            {
-                return Coverage::default();
+        match &face.source {
+            Source::Binary(shared) => Coverage::read(shared.as_ref().as_ref(), face.index),
+            Source::File(path) => {
+                if let Some(previous) = self.files.get(path) {
+                    return previous
+                        .as_ref()
+                        .map_or_else(Coverage::default, |bytes| Coverage::read(bytes, face.index));
+                }
+                let Some(file) = read_file(path, self.file_limit.unwrap_or(DEFAULT_FILE_LIMIT))
+                else {
+                    self.files.insert(path.clone(), None);
+                    return Coverage::default();
+                };
+                let coverage = Coverage::read(&file, face.index);
+                if coverage.contains(ch) {
+                    // The next operation is load(). Keep this exact snapshot,
+                    // not a second read of a potentially different collection.
+                    self.files.insert(path.clone(), Some(file.into()));
+                }
+                coverage
             }
         }
-        self.db
-            .with_face_data(id, Coverage::read)
-            .unwrap_or_default()
     }
+}
+
+fn read_file(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let file = File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > limit {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(meta.len().try_into().ok()?);
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= limit).then_some(bytes)
 }
 
 struct Candidate {
@@ -326,13 +331,13 @@ struct Walk {
 impl Walk {
     fn new(fonts: &Fonts) -> Self {
         let mut candidates: Vec<_> = fonts
-            .db
-            .faces()
+            .faces
+            .iter()
             .filter_map(|face| {
                 let key = (
                     fonts.rank(face)?,
                     fonts.order.get(&face.id).copied().unwrap_or(usize::MAX),
-                    face.stretch != fontdb::Stretch::Normal,
+                    face.stretch != Stretch::Normal,
                     face.style != Style::Normal,
                     face.weight.0.abs_diff(400),
                 );
@@ -346,7 +351,7 @@ impl Walk {
             .collect();
         #[cfg(target_os = "linux")]
         let filter = if fonts.system && !fonts.skip_charset_filter {
-            linux::Filter::new(&fonts.db, &ordered)
+            linux::Filter::new(&fonts.faces, &ordered)
         } else {
             None
         };
@@ -381,7 +386,7 @@ impl Walk {
                     return Poll::Pending;
                 }
                 left -= 1;
-                candidate.coverage.insert(fonts.coverage(candidate.id))
+                candidate.coverage.insert(fonts.coverage(candidate.id, ch))
             };
             if coverage.contains(ch)
                 && let Some(face) = fonts.load(candidate.id)

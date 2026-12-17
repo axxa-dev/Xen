@@ -1,20 +1,26 @@
-use crate::typeface::{self, Fallbacks};
+use crate::typeface::{self, Fallbacks, Outline};
 use crate::{Element, Primitive, Rect, Resource, Scene, Typeface};
-#[cfg(feature = "bundled-font")]
-use fontdue::Font;
+use read_fonts::{
+    TableProvider,
+    tables::kern::{Kern, SubtableKind},
+};
 #[cfg(feature = "bundled-font")]
 use std::sync::OnceLock;
 
 #[cfg(feature = "bundled-font")]
-fn font(bold: bool) -> &'static Font {
-    static FONTS: [OnceLock<Font>; 2] = [const { OnceLock::new() }; 2];
+struct Bundled {
+    face: Outline,
+    // The label path rebuilds every edited character. Avoid walking cmap
+    // for the common single-byte range without indexing the rest of Unicode.
+    ascii: [u16; 128],
+}
+#[cfg(feature = "bundled-font")]
+fn bundled(bold: bool) -> &'static Bundled {
+    static FONTS: [OnceLock<Bundled>; 2] = [const { OnceLock::new() }; 2];
     FONTS[bold as usize].get_or_init(|| {
-        let bytes = if bold {
-            ttf_noto_sans::BOLD
-        } else {
-            ttf_noto_sans::REGULAR
-        };
-        Font::from_bytes(bytes, Default::default()).expect("embedded Noto Sans")
+        let face = Outline::bundled(bold);
+        let ascii = std::array::from_fn(|i| face.index(i as u8 as char));
+        Bundled { face, ascii }
     })
 }
 
@@ -27,67 +33,60 @@ pub(crate) fn missing_font() {
 }
 
 // Simple text uses per-character advances and pair kerning, never shaping.
-pub(crate) struct Simple<F> {
-    pub(crate) font: F,
+pub(crate) struct Simple<'a> {
+    pub(crate) font: &'a Outline,
+    #[cfg(feature = "bundled-font")]
+    ascii: &'static [u16; 128],
+    kern: Option<Kern<'a>>,
     size: f32,
 }
-#[cfg(feature = "bundled-font")]
-impl Simple<&'static Font> {
-    pub(crate) fn new(bold: bool, size: f32, _: &Fallbacks<'_>) -> Option<Self> {
+impl<'a> Simple<'a> {
+    pub(crate) fn new(_bold: bool, size: f32, _faces: &'a Fallbacks<'_>) -> Option<Self> {
+        #[cfg(feature = "bundled-font")]
+        let Bundled { face: font, ascii } = bundled(_bold);
+        #[cfg(not(feature = "bundled-font"))]
+        let font = _faces.first()?;
         Some(Self {
-            font: font(bold),
+            font,
+            #[cfg(feature = "bundled-font")]
+            ascii,
+            kern: font.data.font.tables().kern().ok(),
             size,
         })
     }
     pub(crate) fn metrics(&self) -> (f32, f32) {
-        let m = self
-            .font
-            .horizontal_line_metrics(self.size)
-            .expect("horizontal Noto Sans");
-        (m.ascent, m.new_line_size)
+        let m = &self.font.metrics;
+        let scale = self.size / m.units;
+        #[cfg(feature = "bundled-font")]
+        let step = m.line * scale;
+        #[cfg(not(feature = "bundled-font"))]
+        let step = (m.line / m.units) * self.size;
+        (m.ascent * scale, step)
     }
     #[inline]
     pub(crate) fn index(&self, ch: char, previous: &mut Option<u16>, pen: &mut f32) -> u16 {
-        let index = self.font.lookup_glyph_index(ch);
-        if let Some(left) = previous.replace(index) {
-            *pen += self
-                .font
-                .horizontal_kern_indexed(left, index, self.size)
-                .unwrap_or_default();
-        }
-        index
-    }
-    fn advance(&self, index: u16) -> f32 {
-        self.font.metrics_indexed(index, self.size).advance_width
-    }
-}
-#[cfg(not(feature = "bundled-font"))]
-impl<'a, 'b> Simple<&'a typeface::Outline<'b>> {
-    pub(crate) fn new(_: bool, size: f32, faces: &'a Fallbacks<'b>) -> Option<Self> {
-        Some(Self {
-            font: faces.first()?,
-            size,
-        })
-    }
-    pub(crate) fn metrics(&self) -> (f32, f32) {
-        let face = &self.font.face;
-        let ascent = face.ascender() as f32 * (self.size / face.units_per_em() as f32);
-        (ascent, typeface::line_step(face) * self.size)
-    }
-    #[inline]
-    pub(crate) fn index(&self, ch: char, previous: &mut Option<u16>, pen: &mut f32) -> u16 {
-        use rustybuzz::ttf_parser::GlyphId;
-        let face = &self.font.face;
-        let index = face.glyph_index(ch).map_or(0, |id| id.0);
-        if let Some(left) = previous.replace(index)
-            && let Some(table) = face.tables().kern
+        #[cfg(feature = "bundled-font")]
+        let index = self
+            .ascii
+            .get(ch as usize)
+            .copied()
+            .unwrap_or_else(|| self.font.index(ch));
+        #[cfg(not(feature = "bundled-font"))]
+        let index = self.font.index(ch);
+        if let Some(table) = &self.kern
+            && let Some(left) = previous.replace(index)
         {
             let kern = table
-                .subtables
-                .into_iter()
-                .filter(|s| s.horizontal && !s.variable)
-                .find_map(|s| s.glyphs_kerning(GlyphId(left), GlyphId(index)));
-            *pen += kern.unwrap_or_default() as f32 * (self.size / face.units_per_em() as f32);
+                .subtables()
+                .flatten()
+                .filter(|s| s.is_horizontal() && !s.is_variable())
+                .find_map(|s| match s.kind().ok()? {
+                    SubtableKind::Format0(t) => t.kerning(left.into(), index.into()),
+                    SubtableKind::Format2(t) => t.kerning(left.into(), index.into()),
+                    SubtableKind::Format3(t) => t.kerning(left.into(), index.into()),
+                    _ => None,
+                });
+            *pen += kern.unwrap_or_default() as f32 * (self.size / self.font.metrics.units);
         }
         index
     }
@@ -291,7 +290,7 @@ impl<'a> Label<'a> {
             y,
             size: self.size,
             bold: self.bold,
-            typeface: self.face.map(|face| face.data.clone()),
+            typeface: self.face.map(|face| face.resource.clone()),
             ligatures: self.face.is_none_or(|face| face.ligatures),
             weight: self.face.map_or(0, |face| face.weight),
             slant: self.face.map_or(0., |face| face.degrees),

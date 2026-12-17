@@ -84,6 +84,7 @@
    "`tools/new-extension.py`: starts an Element, motion style, resource or companion with a passing test. Guide: `docs/user/extensions.md`."
   ],
   "Changed": [
+   "Text uses HarfRust and read-fonts, with one unhinted coverage rasterizer for bundled and named faces. Wayland titles use Skrifa. Engine and provider calls are unchanged; edge antialiasing may differ. BREAKING for direct fontdb type users: xen-fonts owns its family and rank types; localized names carry BCP 47 tags. See docs/user/migrations/0007-font-types.md (D-0037).",
    "Minified pictures and surfaces now average covered pixels by default on software, GL and Vulkan. For code grids or pixel art choose `Sampling::Nearest`. Natural size and enlargement stay nearest. See `docs/user/migrations/0006-picture-sampling.md`.",
    "Exhaustive `Primitive` matches must handle `Gradient` and `Shadow`. Existing RGB rectangle calls remain valid. See `docs/user/migrations/0003-upstreamed-components.md`.",
    "BREAKING (D-0028): use `motion::Marker` instead of `Drip`, `Tabs::segmented` instead of `Segments`, and a state-bound `Switch` with `SwitchState` instead of `PullSwitch` and `PullState`. Input, captions, fixed seat, lock and motion are independent. See `docs/user/migrations/0004-motion-styles.md`.",

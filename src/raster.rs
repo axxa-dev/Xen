@@ -3,10 +3,9 @@ use crate::label::Simple;
 use crate::slant::Slant;
 use crate::typeface::{self, Fallbacks, Outline};
 use crate::{Primitive, Rect, Scene, Surface};
-use ab_glyph::{Font as _, FontRef, GlyphId, VariableFont as _};
+use ab_glyph_rasterizer::{Point, Rasterizer, point};
 use bytemuck::{Pod, Zeroable};
-#[cfg(feature = "bundled-font")]
-use fontdue::Font;
+use read_fonts::model::glyph::outline::{DrawMemory, DrawOptions, PathSink};
 use std::{
     collections::HashMap,
     sync::atomic::{AtomicUsize, Ordering},
@@ -57,52 +56,124 @@ const SURFACE: u32 = 1 << 30;
 // Nondrawing boundaries carry the group's bounds and veil. Offset zero opens;
 // one closes a plain layer; larger offsets also identify its rounded mask.
 const LAYER: u32 = 1 << 29;
-fn append(pixels: &mut Vec<u8>, cursor: &mut AtlasCursor, data: &[u8]) -> u32 {
+fn reserve(pixels: &mut Vec<u8>, cursor: &mut AtlasCursor, len: usize) -> usize {
     static NEXT: AtomicUsize = AtomicUsize::new(1);
     let offset = cursor.used;
-    if !data.is_empty() {
+    if len != 0 {
         if offset == 0 {
             cursor.generation = NEXT.fetch_add(1, Ordering::Relaxed);
         }
-        cursor.used += data.len();
+        cursor.used += len;
         // A still-live mask may follow these bytes at its previous address.
         // Only the final packing pass may truncate the transient suffix.
         if cursor.used > pixels.len() {
             pixels.resize(cursor.used.next_multiple_of(ATLAS_WIDTH), 0);
         }
-        pixels[offset..cursor.used].copy_from_slice(data);
     }
+    offset
+}
+fn append(pixels: &mut Vec<u8>, cursor: &mut AtlasCursor, data: &[u8]) -> u32 {
+    let offset = reserve(pixels, cursor, data.len());
+    pixels[offset..cursor.used].copy_from_slice(data);
     offset as u32
 }
+// Feed the same area-coverage rasterizer as before, but stream the unhinted
+// path directly into it. Only a cache miss reaches this sink.
+struct Pen {
+    raster: Rasterizer,
+    scale: f32,
+    slope: f32,
+    origin: Point,
+    first: Point,
+    last: Point,
+}
+impl Pen {
+    fn map(&self, x: f32, y: f32) -> Point {
+        point((x + self.slope * y) * self.scale, -y * self.scale) - self.origin
+    }
+}
+impl PathSink for Pen {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.first = self.map(x, y);
+        self.last = self.first;
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        let end = self.map(x, y);
+        self.raster.draw_line(self.last, end);
+        self.last = end;
+    }
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        let end = self.map(x, y);
+        self.raster.draw_quad(self.last, self.map(x1, y1), end);
+        self.last = end;
+    }
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        let end = self.map(x, y);
+        self.raster
+            .draw_cubic(self.last, self.map(x1, y1), self.map(x2, y2), end);
+        self.last = end;
+    }
+    fn close(&mut self) {
+        self.raster.draw_line(self.last, self.first);
+        self.last = self.first;
+    }
+}
 impl Atlas {
-    #[cfg(feature = "bundled-font")]
-    fn glyph(&mut self, font: &Font, id: usize, index: u16, px: f32) -> Glyph {
-        let key = (id, 0, Slant::Original, index, px.to_bits());
+    fn outline(&mut self, face: &Outline, index: u16, px: f32) -> Glyph {
+        let key = (face.data.id(), face.weight, face.slant, index, px.to_bits());
         *self.glyphs.entry(key).or_insert_with(|| {
-            let (metrics, mask) = font.rasterize_indexed(index, px);
+            let empty = Glyph {
+                offset: 0,
+                width: 0,
+                height: 0,
+                left: 0,
+                top: 0,
+                advance: face.advance(index, px),
+            };
+            let Some(bounds) = face.mask(index, px) else {
+                return empty;
+            };
+            let Some(outline) = face.data.font.outline_glyphs().get(index.into()) else {
+                return empty;
+            };
+            let typeface::Mask {
+                left,
+                top,
+                width,
+                height,
+                scale,
+            } = bounds;
+            let mut pen = Pen {
+                raster: Rasterizer::new(width as usize, height as usize),
+                scale,
+                slope: face.slant.slope(),
+                origin: point(left as f32, top as f32),
+                first: point(0., 0.),
+                last: point(0., 0.),
+            };
+            if outline
+                .draw(&DrawOptions::new(), DrawMemory::Scratch, &mut pen)
+                .is_err()
+            {
+                return empty;
+            }
+            let offset = reserve(
+                &mut self.pixels,
+                &mut self.cursor,
+                (width * height) as usize,
+            );
+            let mask = &mut self.pixels[offset..self.cursor.used];
+            pen.raster
+                .for_each_pixel(|i, coverage| mask[i] = (coverage * 255.).round() as u8);
             Glyph {
-                offset: append(&mut self.pixels, &mut self.cursor, &mask),
-                width: metrics.width as u32,
-                height: metrics.height as u32,
-                left: metrics.xmin,
-                top: -metrics.ymin - metrics.height as i32,
-                advance: metrics.advance_width,
+                offset: offset as u32,
+                width,
+                height,
+                left,
+                top,
+                ..empty
             }
         })
-    }
-    fn outline(&mut self, face: &Outline<'_>, index: u16, px: f32) -> Glyph {
-        let font = face.raster();
-        let factor = px / face.face.units_per_em() as f32;
-        let mut glyph = self.shaped_glyph(
-            font,
-            face.data.id(),
-            0,
-            face.slant,
-            index,
-            font.height_unscaled() * factor,
-        );
-        glyph.advance = face.advance(index, px);
-        glyph
     }
     #[cold]
     fn fallback(&mut self, faces: &Fallbacks<'_>, ch: char, px: f32) -> Option<Glyph> {
@@ -111,53 +182,6 @@ impl Atlas {
             typeface::mask_fits(glyph.width, glyph.height).then_some(glyph)
         })
     }
-
-    // User fonts may contain tens of thousands of complex icons. Borrow their
-    // bytes and rasterize only glyphs that actually make it to the atlas.
-    fn shaped_glyph(
-        &mut self,
-        font: &FontRef<'_>,
-        id: usize,
-        weight: u16,
-        slant: Slant,
-        index: u16,
-        size: f32,
-    ) -> Glyph {
-        *self
-            .glyphs
-            .entry((id, weight, slant, index, size.to_bits()))
-            .or_insert_with(|| {
-                let empty = Glyph {
-                    offset: 0,
-                    width: 0,
-                    height: 0,
-                    left: 0,
-                    top: 0,
-                    advance: 0.,
-                };
-                let Some(outline) = slant.outline(font, GlyphId(index).with_scale(size)) else {
-                    return empty;
-                };
-                let bounds = outline.px_bounds();
-                let (width, height) = (bounds.width() as u32, bounds.height() as u32);
-                if !typeface::mask_fits(width, height) {
-                    return empty;
-                }
-                let mut mask = vec![0; (width * height) as usize];
-                outline.draw(|x, y, coverage| {
-                    mask[(y * width + x) as usize] = (coverage * 255.).round() as u8
-                });
-                Glyph {
-                    offset: append(&mut self.pixels, &mut self.cursor, &mask),
-                    width,
-                    height,
-                    left: bounds.min.x as i32,
-                    top: bounds.min.y as i32,
-                    advance: 0.,
-                }
-            })
-    }
-
     pub(crate) fn rows(&self) -> u32 {
         (self.pixels.len() / ATLAS_WIDTH) as u32
     }
@@ -757,38 +781,21 @@ impl Raster {
                     let start = self.used;
                     let mut pending = false;
                     if let Some(face) = typeface {
-                        let Ok(mut font) =
-                            FontRef::try_from_slice_and_index(face.bytes(), face.index())
-                        else {
+                        let Some(font) = Outline::new(face, weight, slant) else {
                             label -= 1;
                             continue;
                         };
-                        if weight != 0 {
-                            // False for a face without the axis: it is drawn as it is.
-                            font.set_variation(typeface::WEIGHT_AXIS, f32::from(weight));
-                        }
                         let styled = (slant != 0.)
                             .then(|| Fallbacks::styled(&scene.fallback_fonts, provider, slant));
                         let selected = styled.as_ref().unwrap_or(&fonts);
-                        let resolved = if slant == 0. {
-                            Slant::Original
-                        } else {
-                            rustybuzz::ttf_parser::Face::parse(face.bytes(), face.index())
-                                .map(|f| Slant::resolve(&f, slant))
-                                .unwrap_or_default()
-                        };
-                        resolved.apply_to_font(&mut font);
-                        let factor = px / font.units_per_em().unwrap_or(1000.);
-                        let size = font.height_unscaled() * factor;
-                        // The same face and weight the shaper reads: one line step for measuring and painting.
-                        let step = (font.ascent_unscaled() - font.descent_unscaled()
-                            + font.line_gap_unscaled())
-                            * factor;
-                        let mut baseline = y + font.ascent_unscaled() * factor;
+                        let resolved = font.slant;
+                        let factor = px / font.metrics.units;
+                        let step = font.metrics.line * factor;
+                        let mut baseline = y + font.metrics.ascent * factor;
                         for line in text.lines() {
                             let mut pen = x;
                             typeface::shape(
-                                face,
+                                &font.data,
                                 weight,
                                 resolved,
                                 line,
@@ -798,14 +805,7 @@ impl Raster {
                                     let glyph = missing
                                         .and_then(|ch| self.atlas.fallback(selected, ch, px))
                                         .unwrap_or_else(|| {
-                                            let mut glyph = self.atlas.shaped_glyph(
-                                                &font,
-                                                face.id(),
-                                                weight,
-                                                resolved,
-                                                index,
-                                                size,
-                                            );
+                                            let mut glyph = self.atlas.outline(&font, index, px);
                                             glyph.advance = advance;
                                             glyph
                                         });
@@ -843,16 +843,7 @@ impl Raster {
                                 } else {
                                     None
                                 }
-                                .unwrap_or_else(|| {
-                                    #[cfg(feature = "bundled-font")]
-                                    {
-                                        self.atlas.glyph(font.font, bold as usize, index, px)
-                                    }
-                                    #[cfg(not(feature = "bundled-font"))]
-                                    {
-                                        self.atlas.outline(font.font, index, px)
-                                    }
-                                });
+                                .unwrap_or_else(|| self.atlas.outline(font.font, index, px));
                                 let x = pen.round() + glyph.left as f32;
                                 let y = baseline.round() + glyph.top as f32;
                                 pen += glyph.advance;

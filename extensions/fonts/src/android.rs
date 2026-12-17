@@ -38,8 +38,8 @@ pub(super) fn configure(fonts: &mut Fonts, dir: &Path, xml: &str) -> bool {
         return false;
     }
     let files: HashMap<_, _> = fonts
-        .db
-        .faces()
+        .faces
+        .iter()
         .filter_map(|face| {
             let Source::File(path) = &face.source else {
                 return None;

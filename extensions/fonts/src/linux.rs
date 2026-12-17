@@ -39,20 +39,38 @@ fn visit(ch: Option<char>, mut visit: impl FnMut(FileMember)) -> Option<()> {
     Some(())
 }
 
+// Fontconfig may report several named instances or collection members
+// for one file. Read each directory of font tables only once.
+pub(super) fn discover(faces: &mut Vec<super::FaceInfo>) -> bool {
+    let mut paths = std::collections::BTreeSet::new();
+    if visit(None, |(path, _)| {
+        paths.insert(path);
+    })
+    .is_none()
+    {
+        return false;
+    }
+    for path in paths {
+        super::catalog::file(faces, path);
+    }
+    !faces.is_empty()
+}
+
 pub(super) struct Filter {
     positions: HashMap<FileMember, Option<usize>>,
     other: Vec<usize>,
 }
 impl Filter {
-    pub(super) fn new(db: &fontdb::Database, ordered: &[super::Candidate]) -> Option<Self> {
+    pub(super) fn new(faces: &[super::FaceInfo], ordered: &[super::Candidate]) -> Option<Self> {
         let mut positions = HashMap::new();
         visit(None, |key| {
             positions.insert(key, None);
         })?;
         let mut other = Vec::new();
         for (i, candidate) in ordered.iter().enumerate() {
-            if let Some((fontdb::Source::File(path), index)) = db.face_source(candidate.id)
-                && let Some(slot @ None) = positions.get_mut(&(path, index))
+            let info = &faces[candidate.id.0];
+            if let super::Source::File(path) = &info.source
+                && let Some(slot @ None) = positions.get_mut(&(path.clone(), info.index))
             {
                 *slot = Some(i);
             } else {

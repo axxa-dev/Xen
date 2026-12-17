@@ -9,6 +9,7 @@ winit={version="0.31.0-beta.5",default-features=false,features=["android-native-
 android-activity={version="0.6.1",features=["native-activity"]}
 unicode-segmentation="1.13"
 ttf-noto-sans={version="0.1.2",features=["bold"]}
+read-fonts="0.47"
 [package]
 name="xen-ui"
 version="0.1.0"
@@ -25,20 +26,20 @@ categories=["gui","rendering","graphics"]
 name="xen"
 [features]
 default=["bundled-font","wayland-frame"]
-bundled-font=["dep:ttf-noto-sans","dep:fontdue"]
+bundled-font=["dep:ttf-noto-sans"]
 frame-metrics=[]
 # The title bar and borders drawn for a decorated window on Wayland compositors that draw none themselves.
 # An application that paints its own frame leaves it out.
-wayland-frame=["winit/wayland-csd-adwaita"]
+wayland-frame=["winit/wayland-csd-adwaita-skrifa"]
 [dependencies]
 xen-scene={path="core",version="0.1.0"}
 winit.workspace=true
 wgpu={version="31.0.1",default-features=false,features=["std","wgsl","gles","vulkan"]}
 bytemuck={version="1",features=["derive"]}
 pollster="1.0.3"
-fontdue={version="0.9",optional=true}
-ab_glyph={version="0.2.33",features=["variable-fonts"]}
-rustybuzz="0.20.1"
+read-fonts.workspace=true
+harfrust="0.16"
+ab_glyph_rasterizer="0.1.10"
 tiny-skia={version="0.12.0",default-features=false,features=["std","simd"]}
 unicode-segmentation.workspace=true
 log="0.4"
