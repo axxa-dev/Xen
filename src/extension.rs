@@ -67,7 +67,7 @@ pub trait Extension<A: Copy + Eq> {
     fn renderer_changed(&mut self, _status: &RendererStatus) {}
     /// A frame is about to be composed. Called before the application's [`Render::frame_started`].
     fn frame_started(&mut self) {}
-    /// A draw attempt returned, even on failure. Called after the application's [`Render::frame_finished`].
+    /// A draw attempt returned, even on failure or reuse. Called after [`Render::frame_finished`].
     fn frame_finished(&mut self) {}
 }
 

@@ -464,15 +464,16 @@ impl Gpu {
         self.surfaces.retain(|_, live| live.frame == raster.frame);
     }
 
+    /// True only when the submitted image is a valid base for the next application frame.
     pub(crate) fn draw(
         &mut self,
         raster: &Raster,
         width: u32,
         height: u32,
         mut clock: crate::timing::Frame,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         if width == 0 || height == 0 {
-            return Ok(());
+            return Ok(false);
         }
         if (width, height) != (self.config.width, self.config.height) {
             if width.max(height) > self.device.limits().max_texture_dimension_2d {
@@ -507,10 +508,10 @@ impl Gpu {
                 self.config.width = 0;
                 frame
             }
-            Frame::Occluded => return Ok(()),
+            Frame::Occluded => return Ok(false),
             Frame::Timeout => {
                 self.window.request_redraw();
-                return Ok(());
+                return Ok(false);
             }
             error => return Err(format!("Acquiring surface: {error:?}")),
         };
@@ -694,7 +695,8 @@ impl Gpu {
         if self.presented_size.replace((width, height)) != Some((width, height)) {
             self.window.request_redraw();
         }
-        Ok(())
+        // A suboptimal image was presented but the next acquisition must reconfigure.
+        Ok(self.config.width != 0)
     }
 }
 

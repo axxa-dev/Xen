@@ -1,6 +1,6 @@
 # xen-kit
 
-Standard components for the XEN UI engine: buttons, switches, sliders, tabs, text fields, lists, variable-width strips, overflowing lines, dialogs and tooltips. Appearance comes from an explicit `Theme` or caller-painted content. Selection motion is an independent, extensible painter.
+Standard components for the XEN UI engine: buttons, switches, sliders, tabs, text fields, lists, variable-width strips, scrollbars, overflowing lines, dialogs and tooltips. Appearance comes from an explicit `Theme` or caller-painted content. Selection motion is an independent, extensible painter.
 
 The kit is written only against the public API of [`xen-ui`](https://crates.io/crates/xen-ui); the engine does not depend on it. Components are values built and consumed inside one frame. The application owns the model and the action identities, and reads a component's meaning from the engine event with functions such as `Switch::toggled` or `Slider::changed`. Every control describes its role, name and value in the scene.
 
@@ -71,6 +71,44 @@ For a tooltip, keep one `TooltipState` in the application. Call `offer` beside e
 ## Variable-width strips
 
 The gallery's preset shortcuts use `Strip::new(scroll_id, &mut state, &widths, gap, line_step).selected(Some(index)).item(paint)`. Paint child controls with stable actions inside the callback. Forward the scroll identity's events to `Strip::scrolled`. Selected controls are revealed when their position changes, but a manual scroll is not undone by the next frame.
+
+## Scrollbars
+
+Keep one `ScrollbarState` per bar, but only one offset for the bar and its content. Use a distinct action for each. Here the bar overlays the right edge; to reserve space instead, paint the content in a rectangle narrower by the lane width. The lane is the hit area, independent of the thickness of the ink.
+
+```rust
+use std::time::Duration;
+use xen::{Element, Event, Rect, Scene};
+use xen_kit::{Scrollbar, ScrollbarState, ScrollbarVisibility, Theme};
+
+#[derive(Default)]
+struct Page { offset: f32, bar: ScrollbarState }
+
+impl Page {
+    fn paint_bar(&mut self, s: &mut Scene<u8>, view: Rect, height: f32, t: &Theme) {
+        let lane = view.at(view.w - 18., 0., 18., view.h);
+        Scrollbar::new(2, &mut self.bar, view.h, height, self.offset, t)
+            .named("Document position")
+            .line_step(24.)
+            .touch(false)
+            .visibility(ScrollbarVisibility::AutoHide(Duration::from_millis(900)))
+            .marks(|s, bar| {
+                if let Some(y) = bar.position(height * 0.5) {
+                    s.quad(Rect::new(lane.x, y - 1., 4., 2.), 0., t.accent);
+                }
+            })
+            .paint(s, lane);
+    }
+
+    fn bar_event(&mut self, event: &Event) -> bool {
+        self.bar.handle(event, &mut self.offset)
+    }
+}
+```
+
+Return `bar_event`'s result for action 2, **even if a grab did not move the offset**. For a fitted list or strip, take its current offset, call `handle` on that copy and pass it back to `scroll_to`. Wheel and focused navigation commands arrive as `Event::Scroll`, so they can also use the existing content reader directly. The gallery demonstrates a vertical list with page presses and a horizontal strip with `.axis(ScrollAxis::Horizontal).track_press(TrackPress::Jump)`. Marks map the whole content, not just the portion the thumb travels.
+
+Touch is interactive by default; `.touch(false)` passes fingers through to underlying content. The default visibility is `Scrollable`; `Always` keeps a track when everything fits. `AutoHide(delay)` reveals on scroll, hover, capture and keyboard focus. Set `.fade(motion::Timing)` for duration and cadence; `.reduced_motion(true)` skips the fade, not the delay. Replace any field of `ScrollbarLook::from(t)` and pass it to `.look(...)` for different thicknesses, minimum thumb length, margins, radii or colours.
 
 ## Overflowing text
 

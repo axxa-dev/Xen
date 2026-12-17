@@ -24,6 +24,12 @@ impl StripState {
     pub fn range(&self) -> &ListState {
         &self.range
     }
+
+    /// Move to a measured offset, clamped to the last fitted range. Like
+    /// manual scrolling, this does not change the selection or re-reveal it.
+    pub fn scroll_to(&mut self, offset: f32) -> bool {
+        self.range.scroll_to(offset)
+    }
 }
 
 /// A visible item in a [`Strip`]. Its contents own any activation targets.

@@ -1,6 +1,6 @@
 use crate::{
-    Drag, DragOffer, Feedback, Gestures, Key, KeyValue, Keystroke, Modifiers, NamedKey, Scene,
-    Scroll, ScrollAxis,
+    Drag, DragOffer, Feedback, Gestures, Key, KeyValue, Keystroke, Modifiers, NamedKey, Pointer,
+    Scene, Scroll, ScrollAxis,
 };
 use winit::event::PointerKind;
 #[cfg(any(test, not(target_os = "android")))]
@@ -8,6 +8,16 @@ use winit::{
     event::{ButtonSource, MouseButton, MouseScrollDelta, TabletToolButton},
     keyboard::{KeyCode, PhysicalKey},
 };
+
+/// The public name of a platform pointer.
+pub(super) fn pointer(kind: PointerKind) -> Pointer {
+    match kind {
+        PointerKind::Touch(id) => Pointer::Touch(id.into_raw()),
+        PointerKind::TabletTool(_) => Pointer::Pen,
+        // A device this host cannot name moves the one cursor, as a mouse does.
+        _ => Pointer::Mouse,
+    }
+}
 
 pub(crate) type Point = (f32, f32);
 struct Press<A> {
@@ -87,11 +97,12 @@ impl<A: Copy + Eq> Input<A> {
             return;
         }
         self.mouse = (kind == PointerKind::Mouse).then_some(pos);
-        self.focus = scene.control_at(pos.0, pos.1);
+        let hit = scene.pointer_target(pointer(kind), pos.0, pos.1);
+        self.focus = hit.filter(|p| p.control).map(|p| p.action);
         self.keyboard = false;
         let (mut horizontal, mut vertical) = (None, None);
         let mut scroll_scales = (1., 1.);
-        for (target, axis, scale) in scene.scroll_regions_at(pos.0, pos.1) {
+        for (target, axis, scale) in scene.scroll_gestures_at(pos.0, pos.1) {
             match axis {
                 ScrollAxis::Horizontal if horizontal.is_none() => {
                     horizontal = Some(target);
@@ -115,7 +126,7 @@ impl<A: Copy + Eq> Input<A> {
             vertical,
             scroll_scales,
             axis: None,
-            hit: scene.target(pos.0, pos.1),
+            hit: hit.map(|p| p.action),
             deferred: None,
             scrolled: false,
         });
@@ -225,7 +236,11 @@ impl<A: Copy + Eq> Input<A> {
         if press.axis.is_some() || displaced(press.origin, pos, slop) {
             return None;
         }
-        press.hit.filter(|a| Some(*a) == scene.target(pos.0, pos.1))
+        press.hit.filter(|a| {
+            scene
+                .pointer_target(pointer(kind), pos.0, pos.1)
+                .is_some_and(|p| *a == p.action)
+        })
     }
     pub fn leave(&mut self, kind: PointerKind) {
         self.down.take_if(|p| p.owner == kind);
@@ -241,8 +256,12 @@ impl<A: Copy + Eq> Input<A> {
         let hovered = self.mouse.and_then(|(x, y)| scene.control_at(x, y));
         let pressed = self.down.as_ref().and_then(|p| {
             let (x, y) = p.position;
-            p.hit
-                .filter(|a| p.axis.is_none() && Some(*a) == scene.control_at(x, y))
+            p.hit.filter(|a| {
+                p.axis.is_none()
+                    && scene
+                        .pointer_target(pointer(p.owner), x, y)
+                        .is_some_and(|hit| hit.control && hit.action == *a)
+            })
         });
         Feedback {
             hovered,
@@ -268,7 +287,11 @@ impl<A: Copy + Eq> Input<A> {
         if let Some(p) = &mut self.down {
             let targeted = p.hit.is_some() || p.horizontal.is_some() || p.vertical.is_some();
             let locked = p.locked_target().is_some();
-            if p.hit != scene.target(p.origin.0, p.origin.1) {
+            if p.hit
+                != scene
+                    .pointer_target(pointer(p.owner), p.origin.0, p.origin.1)
+                    .map(|hit| hit.action)
+            {
                 p.hit = None;
             }
             p.horizontal = p.horizontal.filter(|id| scene.has_scroll_target(*id));
@@ -317,10 +340,21 @@ impl<A: Copy + Eq> Input<A> {
             Key::BackTab => return self.advance(scene.controls().rev()),
             _ => {}
         }
-        let target = self.hovered(scene).or_else(|| scene.only_scroll_target())?;
+        // A focused scroll control is explicit about its axis. It works even
+        // when the cursor is over another viewport (or not present at all).
+        let focused = self
+            .focus
+            .and_then(|id| scene.scroll_control_axis(id).map(|axis| (id, axis)));
+        let target = focused
+            .map(|(id, _)| id)
+            .or_else(|| self.hovered(scene))
+            .or_else(|| scene.only_scroll_target())?;
+        let horizontal = matches!(focused, Some((_, ScrollAxis::Horizontal)));
         let delta = match key {
-            Key::Down => Scroll::Lines(1.),
-            Key::Up => Scroll::Lines(-1.),
+            Key::Down if !horizontal => Scroll::Lines(1.),
+            Key::Up if !horizontal => Scroll::Lines(-1.),
+            Key::Right if horizontal => Scroll::Lines(1.),
+            Key::Left if horizontal => Scroll::Lines(-1.),
             Key::PageDown => Scroll::Pages(1.),
             Key::PageUp => Scroll::Pages(-1.),
             Key::Home => Scroll::Home,

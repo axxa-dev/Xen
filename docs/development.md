@@ -61,7 +61,7 @@ Patterns that work: assert on the application's own state after input; assert on
 
 ### Kit gallery
 
-Run `target/release/examples/gallery [software|gl|vulkan] [--demo]` after the gate build. With no backend argument the desktop examples try Vulkan, OpenGL ES and software in order. A backend argument is strict. Without `--demo` the gallery is interactive. The two automated checks share the nine entries in `kit/examples/gallery/pieces.txt`:
+Run `target/release/examples/gallery [software|gl|vulkan] [--demo]` after the gate build. With no backend argument the desktop examples try Vulkan, OpenGL ES and software in order. A backend argument is strict. Without `--demo` the gallery is interactive. The two automated checks share the ten entries in `kit/examples/gallery/pieces.txt`:
 
 - `APP_ONLY=1 sh bench/run.sh target/release/examples/gallery software --demo` runs the application under the private compositor, skips compiling and starting the external input probe and returns the application’s exit status under a timeout. The gallery resolves targets from the scene, scripts events through its own `Render::event` and checks model changes on a real backend. It does not inject desktop input or inspect pixels.
 - `KIT_PROBE=1 sh bench/run.sh target/release/examples/gallery software` runs the interactive gallery. The external probe injects synthetic pointer and keyboard input into the private display and reads pixels to check the visible result, including text ink after submission.
@@ -134,6 +134,14 @@ Add PULSE_ACCELERATED=1 to replace Xvfb with a private headless Weston + rootful
     PULSE_ACCELERATED=1 PULSE_GRID=1 python3 bench/compare.py --all-backends
     PULSE_ACCELERATED=1 PULSE_GRID=cells python3 bench/compare.py --all-backends
     cargo run --release --example text_frames
+
+## Unchanged frames
+
+Build the default-featured Pulse example with `cargo build --release --example pulse --features frame-metrics`. On Linux, run `python3 bench/repaint.py target/release/examples/pulse target/window-check` with a fresh output directory. It needs Python Xlib and Pillow, Xvfb, xdotool, ImageMagick `import`, Weston's desktop shell with output mirroring and `weston-screenshooter` (tested with Weston 15). To reproduce a software-driver run, set `LIBGL_ALWAYS_SOFTWARE=1`, `GALLIUM_DRIVER=llvmpipe` and `VK_DRIVER_FILES` to the installed lavapipe ICD manifest. Use `PULSE_QUEUED=1` to request queued presentation.
+
+The probe runs all three exact backends. It verifies there is no X11 compositor, moves the pointer through uncover and after it, and compares client pixels before and after exposure, resize, minimize/restore and an edit/revert. On Wayland, a private Weston runs both X11 and headless outputs: Xvfb supplies a seat for real input, and the headless output mirrors the scene. The script compares both native framebuffers to the root capture below the panel clock. Capture is enabled only on the private compositor. Clients have no `DISPLAY`. Shell fades are disabled, not masked out of the comparison. The X11 check additionally requires zero presents for stationary-content hover.
+
+For CPU, build the same instrumented example against the baseline host and pass its saved executable with `--before path/to/baseline`, again with a fresh output directory. The script alternates the order of five pairs per backend and workload (`--rounds` overrides). `PULSE_REPAINT=hover` consumes each of 300 moves over five seconds without changing the 36 text rows; `animate` toggles row 17 on frame deadlines targeting 60 Hz. Each JSON line records elapsed time, process CPU milliseconds including driver workers, and presentations, not scanout. Compare medians and ranges; software-driver CPU is not hardware-GPU timing.
 
 ## The same interactive scene on desktop and Android
 

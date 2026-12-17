@@ -1,4 +1,4 @@
-use crate::input::{Command, Input as InputState, Point};
+use crate::input::{Command, Input as InputState, Point, pointer};
 #[cfg(not(target_os = "android"))]
 use crate::input::{logical_key, primary_pointer, wheel};
 use crate::{gpu::Gpu, *};
@@ -150,6 +150,50 @@ enum Surface {
     Cpu(softbuffer::Surface<Win, Win>, crate::damage::History, bool),
     Gpu(Box<Gpu>),
 }
+/// A prepared frame is compared with the previous *preparation*. It is safe to reuse it
+/// only while that preparation still represents this window's last successful presentation.
+#[derive(Default)]
+struct Repaint {
+    /// X11 alone dispatches application work separately, without bypassing frame callbacks.
+    local: bool,
+    pending: std::cell::Cell<bool>,
+    always: bool,
+    presented: Option<(u32, u32, f32)>,
+}
+
+impl Repaint {
+    #[cfg(not(target_os = "android"))]
+    fn window_event(&mut self, event: &WindowEvent) {
+        // Never infer provenance from an outstanding application request. winit folds
+        // Expose and request_redraw into the very same notification.
+        match event {
+            WindowEvent::RedrawRequested if self.local => self.presented = None,
+            WindowEvent::SurfaceResized(_)
+            | WindowEvent::ScaleFactorChanged { .. }
+            | WindowEvent::Occluded(_) => self.presented = None,
+            _ => {}
+        }
+    }
+
+    fn present(
+        &mut self,
+        viewport: (u32, u32, f32),
+        damage: crate::damage::Regions,
+        submit: impl FnOnce(bool) -> Result<bool, String>,
+    ) -> Result<(), String> {
+        let full = self.presented != Some(viewport);
+        if self.local && !self.always && !full && damage.is_empty() {
+            return Ok(());
+        }
+        // A timeout, occlusion, fallback or failed acquisition must not bless these pixels.
+        self.presented = None;
+        if submit(full)? {
+            self.presented = Some(viewport);
+        }
+        Ok(())
+    }
+}
+
 struct Capture<A> {
     owner: PointerKind,
     target: A,
@@ -193,6 +237,7 @@ struct Host<T: Render> {
     plan: renderer::Plan,
     /// How a GPU renderer's frames reach the screen, on every platform.
     presentation: crate::Presentation,
+    repaint: Repaint,
     active: Option<(Win, Surface)>,
     focused: Option<bool>,
     scene: Scene<T::Action>,
@@ -214,6 +259,10 @@ impl<T: Render> Host<T> {
     fn new(options: WindowOptions, app: T) -> Self {
         let preference = options.renderer;
         let presentation = options.presentation;
+        let repaint = Repaint {
+            always: options.present_unchanged,
+            ..Default::default()
+        };
         // Android has one surface the system sizes, and takes the Activity label from the manifest.
         #[cfg(target_os = "android")]
         drop(options);
@@ -241,6 +290,7 @@ impl<T: Render> Host<T> {
             senses: Default::default(),
             plan: renderer::Plan::new(preference),
             presentation,
+            repaint,
             active: None,
             focused: None,
             scene,
@@ -329,6 +379,14 @@ impl<T: Render> Host<T> {
     }
 
     fn attach(&mut self, win: Win) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        {
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle as Raw};
+            self.repaint.local = win
+                .window_handle()
+                .is_ok_and(|handle| matches!(handle.as_raw(), Raw::Xlib(_) | Raw::Xcb(_)));
+        }
+        self.repaint.presented = None;
         let surface = loop {
             match self.plan.status.active {
                 #[cfg(target_os = "android")]
@@ -422,7 +480,11 @@ impl<T: Render> Host<T> {
             return;
         }
         if let Some((win, _)) = &self.active {
-            win.request_redraw();
+            if self.repaint.local {
+                self.repaint.pending.set(true);
+            } else {
+                win.request_redraw();
+            }
         }
     }
 
@@ -507,6 +569,8 @@ impl<T: Render> Host<T> {
     }
 
     fn detach(&mut self) {
+        self.repaint.presented = None;
+        self.repaint.pending.set(false);
         self.active = None;
         #[cfg(not(target_os = "android"))]
         {
@@ -523,6 +587,7 @@ impl<T: Render> Host<T> {
         let size = win.surface_size();
         let (w, h) = (size.width, size.height);
         if w == 0 || h == 0 {
+            self.repaint.presented = None;
             return None;
         }
         let dpi = win.scale_factor() as f32;
@@ -616,6 +681,7 @@ impl<T: Render> Host<T> {
             self.request_redraw();
             return Ok(());
         }
+        self.repaint.pending.set(false);
         self.in_frame(Self::draw_frame)
     }
 
@@ -708,46 +774,59 @@ impl<T: Render> Host<T> {
             self.due = Self::frame_deadline(&self.scene);
         }
         clock.lap();
-        match surface {
-            #[cfg(target_os = "android")]
-            Surface::AndroidCpu(s) => s.draw(&win.native, &self.raster, w, h, scale, clock),
-            #[cfg(not(target_os = "android"))]
-            Surface::Cpu(s, history, alpha) => {
-                s.resize(w.try_into().unwrap(), h.try_into().unwrap())
-                    .map_err(|e| e.to_string())?;
-                let mut buf = s.buffer_mut().map_err(|e| e.to_string())?;
-                clock.lap();
-                let regions = history.advance(self.raster.damage, buf.age(), w, h, scale);
-                let regions = self.raster.replay_regions(regions, w, h);
-                self.raster.software_regions(&mut buf, w, h, regions);
-                if *alpha {
-                    self.raster.cut(&mut buf, w, h, regions);
-                }
-                clock.lap();
-                win.pre_present_notify();
-                // Expose requests can require a present even without scene changes.
-                match regions.0.map(crate::damage::Damage::rect) {
-                    [Some(a), Some(b)] => buf.present_with_damage(&[a, b]),
-                    [Some(rect), None] | [None, Some(rect)] => buf.present_with_damage(&[rect]),
-                    [None, None] => buf.present(),
-                }
-                .map_err(|e| e.to_string())?;
-                clock.presented(false);
-                Ok(())
-            }
-            Surface::Gpu(g) => match g.draw(&self.raster, w, h, clock) {
-                Ok(()) => Ok(()),
-                Err(error) => {
-                    log::warn!("{:?} presentation failed: {error}", self.plan.status.active);
-                    if !self.plan.advance(RendererFailure::Presentation) {
-                        return Err(error);
+        let result =
+            self.repaint
+                .present((w, h, scale), self.raster.damage, |full| match surface {
+                    #[cfg(target_os = "android")]
+                    Surface::AndroidCpu(s) => {
+                        // Android always posts; its native buffer owns the repair region.
+                        let _ = full;
+                        s.draw(&win.native, &self.raster, w, h, scale, clock)
+                            .map(|()| true)
                     }
-                    let win = win.clone();
-                    self.detach();
-                    self.attach(win)
-                }
-            },
+                    #[cfg(not(target_os = "android"))]
+                    Surface::Cpu(s, history, alpha) => {
+                        s.resize(w.try_into().unwrap(), h.try_into().unwrap())
+                            .map_err(|e| e.to_string())?;
+                        let mut buf = s.buffer_mut().map_err(|e| e.to_string())?;
+                        clock.lap();
+                        let regions = history.advance(self.raster.damage, buf.age(), w, h, scale);
+                        let regions = self.raster.replay_regions(regions, w, h);
+                        self.raster.software_regions(&mut buf, w, h, regions);
+                        if *alpha {
+                            self.raster.cut(&mut buf, w, h, regions);
+                        }
+                        clock.lap();
+                        win.pre_present_notify();
+                        // X11 Expose can coincide with a tiny edit elsewhere. Transfer the whole
+                        // retained buffer to the server even when we repainted only that edit.
+                        match (full, regions.0.map(crate::damage::Damage::rect)) {
+                            (true, _) => buf.present(),
+                            (_, [Some(a), Some(b)]) => buf.present_with_damage(&[a, b]),
+                            (_, [Some(rect), None] | [None, Some(rect)]) => {
+                                buf.present_with_damage(&[rect])
+                            }
+                            (_, [None, None]) => buf.present(),
+                        }
+                        .map_err(|e| e.to_string())?;
+                        clock.presented(false);
+                        Ok(true)
+                    }
+                    Surface::Gpu(g) => g.draw(&self.raster, w, h, clock),
+                });
+        if let Err(error) = result {
+            if !matches!(surface, Surface::Gpu(_)) {
+                return Err(error);
+            }
+            log::warn!("{:?} presentation failed: {error}", self.plan.status.active);
+            if !self.plan.advance(RendererFailure::Presentation) {
+                return Err(error);
+            }
+            let win = win.clone();
+            self.detach();
+            self.attach(win)?;
         }
+        Ok(())
     }
 
     #[cfg(not(target_os = "android"))]
@@ -970,7 +1049,7 @@ impl<T: Render> Host<T> {
         // The down has already been routed, even if it hit nothing. Observing it
         // cannot change the offer, capture or hold decision for this gesture.
         if let Some((kind, pos)) = pressed
-            && self.app.observe_press(sense::pointer(kind), pos, at)
+            && self.app.observe_press(pointer(kind), pos, at)
         {
             self.request_redraw();
         }
@@ -1020,6 +1099,11 @@ impl<T: Render> Host<T> {
             };
             let handled = self.app.event(capture.target, Event::Drag(capture.drag));
             if released {
+                // Captured motion bypasses Input::motion. Reconcile hover at
+                // release, even if the pointer never moves again.
+                if capture.owner == PointerKind::Mouse {
+                    self.input.mouse = Some(pos);
+                }
                 self.captured = None;
             }
             return if handled || started {
@@ -1038,7 +1122,10 @@ impl<T: Render> Host<T> {
                 }
                 // Direction is not known yet. Record the time at zero travel,
                 // and arrest a fling even through a strip over the moving page.
-                let under = self.scene.scroll_targets_at(pos.0, pos.1).map(|(id, _)| id);
+                let under = self
+                    .scene
+                    .scroll_gestures_at(pos.0, pos.1)
+                    .map(|(id, _, _)| id);
                 let stop = self.input.kinetic.begin(at, 0., under);
                 if stop && matches!(kind, PointerKind::Touch(_)) {
                     // A touch arrests a fling; it must not activate a control
@@ -1061,11 +1148,12 @@ impl<T: Render> Host<T> {
                     self.blur(target);
                 }
                 let mut deferred = None;
-                if let Some((target, bounds, policy)) = self.scene.target_with_drag(pos.0, pos.1) {
+                if let Some(hit) = self.scene.pointer_target(pointer(kind), pos.0, pos.1) {
+                    let (target, bounds, policy) = (hit.action, hit.bounds, hit.offer);
                     let z = self.scene.ui_scale;
                     let drag = Drag {
                         phase: DragPhase::Start,
-                        pointer: sense::pointer(kind),
+                        pointer: pointer(kind),
                         time: at,
                         point: (pos.0 * z, pos.1 * z),
                         bounds: Rect::new(bounds.x * z, bounds.y * z, bounds.w * z, bounds.h * z),
@@ -1517,6 +1605,7 @@ impl<T: Render> Host<T> {
     }
 
     fn window_input(&mut self, el: &dyn ActiveEventLoop, event: WindowEvent) -> Result<(), String> {
+        self.repaint.window_event(&event);
         let Some(w) = self.active.as_ref().map(|(w, _)| w.clone()) else {
             return Ok(());
         };
@@ -1577,6 +1666,9 @@ impl<T: Render> Host<T> {
             }
             WindowEvent::Occluded(occluded) => {
                 self.occluded = occluded;
+                if !occluded {
+                    w.request_redraw();
+                }
                 self.sync_window();
                 Ok(())
             }
@@ -1606,21 +1698,21 @@ impl<T: Render> Host<T> {
             }
             WindowEvent::PinchGesture { delta, phase, .. } => {
                 if self.pad_gesture(false, gesture_phase(phase), delta as f32) {
-                    w.request_redraw();
+                    self.request_redraw();
                 }
                 Ok(())
             }
             // The platform counts degrees anticlockwise; a scene turns clockwise, in radians.
             WindowEvent::RotationGesture { delta, phase, .. } => {
                 if self.pad_gesture(true, gesture_phase(phase), -delta.to_radians()) {
-                    w.request_redraw();
+                    self.request_redraw();
                 }
                 Ok(())
             }
             WindowEvent::ModifiersChanged(mods) => {
                 self.input.modifiers = modifiers(mods.state());
                 if self.app.modifiers_changed(self.input.modifiers) {
-                    w.request_redraw();
+                    self.request_redraw();
                 }
                 Ok(())
             }
@@ -1709,19 +1801,24 @@ impl<T: Render> ApplicationHandler for Host<T> {
         self.detach();
     }
     fn proxy_wake_up(&mut self, _: &dyn ActiveEventLoop) {
-        if let Some((window, _)) = &self.active {
-            window.request_redraw();
-        }
+        self.request_redraw();
     }
     fn about_to_wait(&mut self, el: &dyn ActiveEventLoop) {
-        // Only flush wheel input queued in this dispatch. Drag and animation
-        // frames still follow the window's redraw notifications.
-        if self.pending_scroll == PendingScroll::Wheel
+        // X11 delivers all queued Exposes before this point. Only work not already
+        // consumed by a real RedrawRequested remains. Other systems retain native pacing.
+        // A timer wake is already our turn to draw. Do not send an elapsed deadline
+        // through a second event-loop iteration before starting the animation frame.
+        let local = self.repaint.pending.get()
+            || (self.repaint.local && self.due.is_some_and(|due| due <= self.now()));
+        if (local || self.pending_scroll == PendingScroll::Wheel)
             && let Err(e) = self.draw()
         {
             self.error.replace(Some(e));
             el.exit();
             return;
+        }
+        if local {
+            self.sync_after_event(el);
         }
         // A press that rested long enough becomes a hold here, where no input is waiting to contradict it.
         if self.poll_hold()
@@ -1731,14 +1828,16 @@ impl<T: Render> ApplicationHandler for Host<T> {
             el.exit();
             return;
         }
-        if self.due.is_some_and(|due| due <= self.now())
-            && let Some((w, _)) = &self.active
+        if !self.repaint.local
+            && self.due.is_some_and(|due| due <= self.now())
+            && self.active.is_some()
         {
             self.due = None;
-            w.request_redraw();
+            self.request_redraw();
         }
         let next = [self.due, self.hold_due()].into_iter().flatten().min();
         el.set_control_flow(match next {
+            _ if self.repaint.pending.get() => ControlFlow::Poll,
             Some(at) if self.active.is_some() => ControlFlow::WaitUntil(at),
             _ => ControlFlow::Wait,
         });
@@ -1748,6 +1847,17 @@ impl<T: Render> ApplicationHandler for Host<T> {
             return;
         }
         let result = self.window_input(el, event);
+        self.sync_after_event(el);
+        if let Err(e) = result {
+            self.error.replace(Some(e));
+            el.exit();
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+impl<T: Render> Host<T> {
+    fn sync_after_event(&mut self, el: &dyn ActiveEventLoop) {
         self.sync_cursor();
         // A frame may ask for several things of its window; an application that never stops asking is not let
         // to hold the loop.
@@ -1766,10 +1876,6 @@ impl<T: Render> ApplicationHandler for Host<T> {
         }
         if commanded {
             self.sync_window();
-        }
-        if let Err(e) = result {
-            self.error.replace(Some(e));
-            el.exit();
         }
     }
 }

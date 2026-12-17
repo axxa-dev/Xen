@@ -201,11 +201,11 @@ pub trait Render {
     /// Report the selected backend and preceding failures after surface attachment
     /// or reuse for a renderer change.
     fn renderer_changed(&mut self, _status: RendererStatus) {}
-    /// Called on the event-loop thread before a frame is composed and after it was presented or failed, so a
-    /// watchdog can tell a frame that never completes (a stuck driver call, a blocked present) from an idle loop.
+    /// Called on the event-loop thread before composition. Together with [`Self::frame_finished`],
+    /// lets a watchdog tell a stuck driver or blocked present from an idle loop.
     fn frame_started(&mut self) {}
-    /// Called when a draw attempt returns, even on failure. This does not imply
-    /// that the display has shown the frame.
+    /// Called when a draw attempt returns, even on failure or when unchanged pixels were reused.
+    /// This does not imply that the display has shown the frame.
     fn frame_finished(&mut self) {}
     /// Zoom requested for the viewport in system logical units (not zoomed units).
     /// The host clamps finite results to 0.25–4 and uses one for non-finite results.

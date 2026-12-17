@@ -7,3 +7,4 @@ list
 dialog
 segments
 pull switch
+scrollbar

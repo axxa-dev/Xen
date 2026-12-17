@@ -4,12 +4,12 @@ use demo::Demo;
 use std::{cell::Cell, process::ExitCode, rc::Rc, time::Duration};
 use xen::{
     Align, Backend, Editor, Element, Event, Input, InputKind, ListState, Rect, Render, Renderer,
-    Scene, WindowCommand, element, run_with_renderer,
+    Scene, ScrollAxis, WindowCommand, element, run_with_renderer,
 };
 use xen_kit::{
     Button, Dialog, Gesture, Glide, GlideState, Interaction, List, OverflowLine, PopupPlacement,
-    PopupSide, Seat, Slider, Strip, StripState, Switch, SwitchState, Tabs, TextField, Theme,
-    Tooltip, TooltipState,
+    PopupSide, Scrollbar, ScrollbarState, Seat, Slider, Strip, StripState, Switch, SwitchState,
+    Tabs, TextField, Theme, Tooltip, TooltipState, TrackPress,
     motion::{Marker, Pull, Slide, Slime, Snap, Style},
 };
 
@@ -59,6 +59,8 @@ enum Action {
     Hint,
     Bank,
     Shortcuts,
+    BankBar,
+    ShortcutsBar,
     Shortcut(usize),
     Preset(usize),
     Review,
@@ -94,6 +96,8 @@ struct Gallery {
     hint: GlideState,
     list: ListState,
     shortcuts: StripState,
+    bank_bar: ScrollbarState,
+    shortcuts_bar: ScrollbarState,
     preset: usize,
     review: bool,
     tips: TooltipState<Action>,
@@ -109,6 +113,9 @@ struct Layout {
     level: Rect,
     name: Rect,
     bank: Rect,
+    bank_bar: Rect,
+    shortcuts: Rect,
+    shortcuts_bar: Rect,
     review: Rect,
     panel: Rect,
     segments: Rect,
@@ -128,6 +135,9 @@ impl Layout {
             level: r.at(80., 377., 384., 24.),
             name: r.at(80., 481., 384., 48.),
             bank: r.at(516., 186., 384., ROW * 6.),
+            bank_bar: r.at(900., 186., 22., ROW * 6.),
+            shortcuts: r.at(516., 116., 384., 28.),
+            shortcuts_bar: r.at(516., 144., 384., 16.),
             review: r.at(80., 600., 384., 52.),
             panel: r.at(306., 216., 368., 288.),
             segments: r.at(80., 658., 384., 52.),
@@ -216,6 +226,20 @@ impl Render for Gallery {
             (Action::Hint, _) => return OverflowLine::changed(&event, &mut self.hint),
             (Action::Bank, _) => return List::scrolled(&event, &mut self.list),
             (Action::Shortcuts, _) => return Strip::scrolled(&event, &mut self.shortcuts),
+            (Action::BankBar, _) => {
+                let mut offset = self.list.offset();
+                if !self.bank_bar.handle(&event, &mut offset) {
+                    return false;
+                }
+                self.list.scroll_to(offset);
+            }
+            (Action::ShortcutsBar, _) => {
+                let mut offset = self.shortcuts.range().offset();
+                if !self.shortcuts_bar.handle(&event, &mut offset) {
+                    return false;
+                }
+                self.shortcuts.scroll_to(offset);
+            }
             (Action::Preset(index) | Action::Shortcut(index), Event::Press) => self.preset = index,
             (Action::Review, Event::Press) => {
                 self.editing = false;
@@ -290,7 +314,8 @@ impl Render for Gallery {
         self.tips
             .offer(s, Action::Pin, layout.pin, "Keep this mix on the console");
         let widths = PRESETS.map(|name| t.label(name, t.text).measure_in(s).width + 24.);
-        Strip::new(Action::Shortcuts, &mut self.shortcuts, &widths, 8., 32.)
+        let gap = 8.;
+        Strip::new(Action::Shortcuts, &mut self.shortcuts, &widths, gap, 32.)
             .named("Preset shortcuts")
             .selected(Some(self.preset))
             .item(|s, item| {
@@ -307,7 +332,35 @@ impl Render for Gallery {
                 })
                 .paint(s, item.bounds);
             })
-            .paint(s, r.at(516., 116., 384., 28.));
+            .paint(s, layout.shortcuts);
+        let range = self.shortcuts.range();
+        Scrollbar::new(
+            Action::ShortcutsBar,
+            &mut self.shortcuts_bar,
+            layout.shortcuts.w,
+            layout.shortcuts.w + range.limit(),
+            range.offset(),
+            t,
+        )
+        .named("Shortcut position")
+        .axis(ScrollAxis::Horizontal)
+        .track_press(TrackPress::Jump)
+        .line_step(32.)
+        .marks(|s, bar| {
+            let mut start = 0.;
+            for (i, width) in widths.into_iter().enumerate() {
+                if let Some(x) = bar.position(start + width * 0.5) {
+                    let ink = if i == self.preset {
+                        t.focus
+                    } else {
+                        t.background
+                    };
+                    s.quad(Rect::new(x - 1., bar.track.y, 2., bar.track.h), 0., ink);
+                }
+                start += width + gap;
+            }
+        })
+        .paint(s, layout.shortcuts_bar);
 
         let left = |y| r.at(80., y, 384., 30.);
         t.strong_label("Output", t.text).paint(s, left(146.));
@@ -386,10 +439,10 @@ impl Render for Gallery {
         .paint(s, layout.review);
 
         t.strong_label("Preset bank", t.text)
-            .paint(s, r.at(516., 146., 384., 30.));
+            .paint(s, r.at(516., 158., 384., 28.));
         t.label("Scroll to explore", t.muted)
             .align(Align::End)
-            .paint(s, r.at(516., 146., 384., 30.));
+            .paint(s, r.at(516., 158., 384., 28.));
         List::new(Action::Bank, &mut self.list, PRESETS.len(), ROW, t)
             .named("Preset bank")
             .selected(Some(self.preset))
@@ -405,6 +458,25 @@ impl Render for Gallery {
                 }
             })
             .paint(s, layout.bank);
+        Scrollbar::new(
+            Action::BankBar,
+            &mut self.bank_bar,
+            layout.bank.h,
+            PRESETS.len() as f32 * ROW,
+            self.list.offset(),
+            t,
+        )
+        .named("Bank position")
+        .line_step(ROW)
+        .marks(|s, bar| {
+            for i in 0..PRESETS.len() {
+                if let Some(y) = bar.position((i as f32 + 0.5) * ROW) {
+                    let ink = if i == self.preset { t.focus } else { t.muted };
+                    s.quad(Rect::new(layout.bank_bar.x + 3., y - 2., 4., 4.), 2., ink);
+                }
+            }
+        })
+        .paint(s, layout.bank_bar);
         let status = r.at(516., 600., 384., 52.);
         t.label(OUTPUTS[self.output], t.muted).paint(s, status);
         t.strong_label(PRESETS[self.preset], t.accent)
@@ -529,6 +601,8 @@ fn main() -> Result<ExitCode, String> {
         hint: GlideState::default(),
         list: ListState::default(),
         shortcuts: StripState::default(),
+        bank_bar: ScrollbarState::default(),
+        shortcuts_bar: ScrollbarState::default(),
         preset: 0,
         review: false,
         tips: TooltipState::default(),

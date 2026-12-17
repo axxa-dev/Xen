@@ -503,12 +503,13 @@ impl Raster {
         self.stats = PrepareStats::default();
         self.damage = Regions::default();
         self.dirty.clear();
-        self.surfaces.clear();
+        let mut surfaces = 0;
         self.reductions.set_limit(scene.sampling_cache_bytes);
         self.layers.clear();
         if !scale.is_finite() || scale <= 0.0 {
             self.damage = Regions::FULL;
             self.instances.clear();
+            self.surfaces.clear();
             self.paints.data.clear();
             self.runs.clear();
             self.pack_goos(0);
@@ -520,9 +521,9 @@ impl Raster {
         let outline = scene.window_outline_radius().map(|radius| radius * scale);
         // The corners are no primitive: a changed outline repaints the frame so that no stale cut is presented.
         let backdrop = scene.window_backdrop_color();
-        let recut = std::mem::replace(&mut self.outline, outline) != outline
-            || std::mem::replace(&mut self.backdrop, backdrop) != backdrop;
-        if rebuild || recut {
+        let outline_changed = std::mem::replace(&mut self.outline, outline) != outline;
+        let backdrop_changed = std::mem::replace(&mut self.backdrop, backdrop) != backdrop;
+        if rebuild || outline_changed || backdrop_changed {
             self.damage = Regions::FULL;
         }
         if rebuild {
@@ -625,6 +626,7 @@ impl Raster {
                     sampling::Source::Picture(image),
                     edges(rect, projection),
                     edges(clip, projection),
+                    &mut surfaces,
                 ),
                 Primitive::Surface {
                     rect,
@@ -634,6 +636,7 @@ impl Raster {
                     sampling::Source::Surface(surface),
                     edges(rect, projection),
                     edges(clip, projection),
+                    &mut surfaces,
                 ),
                 Primitive::Shape {
                     rect,
@@ -900,6 +903,7 @@ impl Raster {
         }
         self.open = open;
         self.runs.truncate(label);
+        self.surfaces.truncate(surfaces);
         self.paints.data.truncate(self.paints.used);
         if self.paints.version == self.frame {
             self.stats.paint_bytes = std::mem::size_of_val(self.paints.data.as_slice());
@@ -1466,6 +1470,102 @@ mod tests {
             FONT.get_or_init(|| Typeface::new(ttf_noto_sans::REGULAR).unwrap())
                 .fallback(scene);
         }
+    }
+
+    #[test]
+    fn empty_damage_preserves_gpu_inputs_and_the_next_upload_survives_skips() {
+        let mut scene = Scene::default();
+        let mut raster = Raster::new();
+        let mut live = crate::Surface::new(1, 1, [255, 0, 0, 255]).unwrap();
+        let mut picture = crate::Picture::rgba(1, 1, [0, 0, 255, 255]).unwrap();
+        let mut submitted = 0;
+        let mut vertices = Vec::new();
+        let mut texture = Vec::new();
+        let mut uploaded = AtlasCursor::default();
+        let mut prior = [0; 96 * 40];
+        for step in 0..6 {
+            reset_text(&mut scene, Rect::new(0., 0., 96., 40.));
+            if step == 1 {
+                assert!(live.replace(1, 1, [0, 255, 0, 255]));
+            }
+            if step == 2 {
+                picture = crate::Picture::rgba(1, 1, [255, 255, 0, 255]).unwrap();
+            }
+            if step >= 5 {
+                scene.window_outline(6.);
+                scene.window_backdrop(0x123456);
+            }
+            (&live).paint(&mut scene, Rect::new(4., 4., 20., 24.));
+            (&picture).paint(&mut scene, Rect::new(24., 4., 20., 24.));
+            scene.backdrop_blur(Rect::new(14., 2., 22., 26.), if step < 3 { 1. } else { 2. });
+            scene.label(
+                48.,
+                5.,
+                19.,
+                false,
+                0xffffff,
+                if step < 4 { "A" } else { "B" },
+            );
+            raster.prepare(&scene, 1.);
+            assert!(!raster.damage.is_empty(), "missed edit {step}");
+            let mut pixels = [0; 96 * 40];
+            raster.software(&mut pixels, 96, 40);
+            assert!(pixels != prior, "no visible change at {step}");
+            prior = pixels;
+            if step == 5 {
+                assert_eq!(pixels[0], 0x123456, "backdrop and outline changed together");
+            }
+
+            // Use the GPU's upload cursors. No device saw the preceding idle prepare.
+            vertices.resize(raster.instances.len(), Instance::zeroed());
+            raster.visit_uploads(submitted, |range| {
+                vertices[range.clone()].copy_from_slice(&raster.instances[range]);
+            });
+            if let Some((y, bytes)) = raster.atlas.changes(&mut uploaded) {
+                texture.truncate(y as usize * ATLAS_WIDTH);
+                texture.extend_from_slice(bytes);
+            }
+            submitted = raster.frame;
+            let layers = raster.layers.clone();
+            let paints = raster.paints.data.clone();
+            let samples = raster.surfaces[0].1.bytes().to_vec();
+            let window = (raster.outline, raster.backdrop);
+            raster.prepare(&scene, 1.);
+            assert!(raster.damage.is_empty());
+            assert!(vertices == raster.instances && layers == raster.layers);
+            assert_eq!(texture, raster.atlas.pixels);
+            assert_eq!(paints, raster.paints.data);
+            assert_eq!(samples, raster.surfaces[0].1.bytes());
+            assert_eq!(window, (raster.outline, raster.backdrop));
+        }
+    }
+
+    #[test]
+    fn recycling_a_glyph_atlas_forces_a_transfer_even_if_the_quad_matches() {
+        let mut scene = Scene::default();
+        let mut raster = Raster::new();
+        reset_text(&mut scene, Rect::new(0., 0., 64., 64.));
+        scene.label(0., 0., 22., false, 0xffffff, "A");
+        raster.prepare(&scene, 1.);
+        let mut uploaded = AtlasCursor::default();
+        raster.atlas.changes(&mut uploaded).unwrap();
+        let vertices = raster.instances.clone();
+        // Force normal budget reclamation on the next prepare.
+        reserve(
+            &mut raster.atlas.pixels,
+            &mut raster.atlas.cursor,
+            2 * 1024 * 1024,
+        );
+        raster.prepare(&scene, 1.);
+        assert!(vertices == raster.instances);
+        assert_eq!(raster.atlas.changes(&mut uploaded).unwrap().0, 0);
+        assert_eq!(
+            raster.damage.clipped(64, 64).bounds(),
+            Damage([0, 0, 64, 64])
+        );
+        raster.prepare(&scene, 1.);
+        assert!(raster.damage.is_empty());
+        assert!(raster.atlas.changes(&mut uploaded).is_none());
     }
 
     #[test]

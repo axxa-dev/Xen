@@ -4,8 +4,8 @@ Scris pentru cine preia Xen de aici. Spune ce s-a schimbat în această rundă, 
 
 ## 1. Unde suntem
 
-- `main` local este cu 23 de commit-uri înaintea `origin/main` (`d9b33ff`). **Nimic nu a fost împins.** Ultimul commit este cel care adaugă acest document și repararea pentru macOS de la punctul 5.3.
-- Poarta completă (`tools/gate.sh`: format, teste cu și fără fontul inclus, doctest, rustdoc strict, clippy pe workspace, fără funcții implicite și pe ținta Android, exemple release) trece pe ultimul commit: 353 de teste în workspace, 293 fără funcțiile implicite.
+- La D-0039, baza locală este `main` la `3708af4`, cu 25 de commit-uri înaintea `origin/main` (`d9b33ff`). Modificările pentru bară și pentru prezentare sunt în arborele de lucru; **nimic nu a fost împins**.
+- Poarta completă pentru D-0038 și D-0039 a trecut: 377 de teste în workspace și 313 fără funcțiile implicite pentru motor și kit, inclusiv 14 teste de bară și 6 de prezentare sau invalidare în ambele configurații. Au trecut și formatul, doctest, rustdoc strict, clippy (inclusiv ținta Android) și exemplele release. Vezi §7 pentru proba de interfață, separată de poarta obișnuită.
 - În arborele de lucru există fișiere ale altcuiva, necomise și neatinse de această rundă: `site/`, `worker/`, `.github/`, `AGENTS.md`, `docs/todo/`, `docs/website.md`, `PULL_REQUEST_TEMPLATE.md`, `WATCHDOG.yml`. Două exemple din `site/examples/` (`pull.rs`, `segments.rs`) folosesc API-ul de comutatoare scos în `2691133` și trebuie trecute pe `Switch`/`Tabs` cu stil de mișcare ([migrarea 0004](migrations/0004-motion-styles.md)).
 - Consumatorul de referință este Peersus: toată interfața lui (desktop și Android) rulează acum pe Xen, fără Freya. Peersus ține un instantaneu al surselor în `vendor/xen`, adus cu `scripts/vendor-xen.py` din depozitul lui; o schimbare de motor se face aici, trece poarta, apoi se readuce instantaneul acolo.
 - Al doilea consumator, Athena, **nu a putut fi verificat** nici măcar la compilare în această rundă (copia lui urmărită de git nu conține `vendor/vtcore`). Înainte de o publicare, compilează-l față de `main`.
@@ -19,7 +19,7 @@ Xen rămâne agnostic și configurabil. Orice politică este un mecanism plus o 
 - un lucru folositor mai multor aplicații intră în motor, în `xen-kit` sau într-o extensie din `extensions/`; ce este al unui produs rămâne în produs;
 - o capabilitate nouă vine cu test de comportament, cu `docs/semantics.md`, `docs/architecture.md`, `docs/changes.json` și, dacă adaugă o regulă, cu o decizie în `docs/decisions/` și rândul ei în `docs/README.md`; o schimbare de API vine cu o notă în `docs/user/migrations/`.
 
-Valori fixe cunoscute, rămase fără cale de schimbare (de deschis când atingi codul respectiv): raportul 2:1 care decide direcția unei glisări (`src/input.rs`), culoarea de curățare a GPU-ului (negru), `WindowKind::Popup` pe X11 (override-redirect și tipul „notification”), întârzierea minimă între cadre de 8 ms, cel mult 8 comenzi de fereastră pe eveniment, fereastra implicită de 980×720 cu minim 340×560.
+Valori fixe cunoscute, rămase fără cale de schimbare (de deschis când atingi codul respectiv): culoarea de curățare a GPU-ului (negru), `WindowKind::Popup` pe X11 (override-redirect și tipul „notification”), întârzierea minimă între cadre de 8 ms, cel mult 8 comenzi de fereastră pe eveniment, fereastra implicită de 980×720 cu minim 340×560. Raportul pentru glisare se poate alege prin `Gestures::swipe_ratio`.
 
 ## 3. Ce s-a adăugat în această rundă
 
@@ -42,6 +42,12 @@ Fiecare rând are decizia sau nota unde este descris; semantica exactă este în
 | `8a99f67` | `FontProvider`: aplicația răspunde pentru un caracter pe care nicio față dată nu îl are (răspunsuri păstrate, mărginite, eventual „în așteptare”); extensia `xen-fonts`: fonturile sistemului, interogări după familie sau generic, rezervă care inspectează o față doar când ajunge la ea | D-0034 |
 | `dd30d44` | `Sampling::{Area, Nearest}` pe `Picture` și `Surface` (o imagine micșorată este mediată, nu eșantionată la întâmplare); `Render::observe_press` (orice apăsare primară, după rutarea obișnuită) | D-0035, D-0036, [migrarea 0006](migrations/0006-picture-sampling.md) |
 | D-0037 | HarfRust și read-fonts pentru text, măști de contur comune, titlu Wayland prin Skrifa; tipurile de interogare și de ordonare aparțin acum extensiei `xen-fonts` | [decizia](../decisions/0037-font-stack.md), [migrarea 0007](migrations/0007-font-types.md) |
+| D-0038 | `Scrollbar` pe ambele axe, cu repere desenate de aplicație, apăsare cu o pagină sau salt, ascundere automată și trecerea opțională a atingerilor spre conținut; `StripState::scroll_to` | [decizia](../decisions/0038-scrollbar.md), [exemplul](../semantics.md#scrollbars) |
+| D-0039 | Pe X11 în Linux, un cadru cerut de aplicație poate păstra imaginea precedentă. `WindowOptions::present_unchanged(true)` cere prezentare la fiecare cadru. | [decizia](../decisions/0039-presentation-reuse.md), [proba](../development.md#unchanged-frames) |
+
+La D-0038 păstrează o singură poziție, în aplicație. Bara are identitate și stare proprii, nu este încă o zonă de derulare prin gesturi. `Scene::scroll_control` îi dă rotița și navigarea când are focus; `.touch(false)` lasă și apăsarea, și gestul rândului de dedesubt. Folosește `Role::Slider` și `Value::Number`, fără rol nou. La ascundere, întârzierea se cere o singură dată de la scenă; `Progress` și `motion::Timing` controlează estomparea. Nicio semnătură existentă nu s-a schimbat.
+
+La D-0039 nu deduce originea unui `RedrawRequested` din faptul că aplicația a cerut un cadru. Pe X11 ținem cererile locale separat, până la sfârșitul lotului de evenimente. Orice expunere cere imaginea întreagă, chiar dacă scena a modificat numai un rând. Refolosirea se decide după pregătire și verificarea fonturilor, numai dacă prezentarea precedentă a reușit pe aceeași suprafață, la aceeași mărime și scară. Ceasul scenei, IME și notificările de cadru rămân active. Pe Wayland păstrează ritmul dictat de compositor; pe celelalte platforme nu se sare peste prezentare. Nu s-au schimbat semnături existente.
 
 ## 4. Ce s-a măsurat
 
@@ -128,4 +134,10 @@ sh tools/gate.sh --demo             # în plus: galeria pe software, GL și Vulk
 python3 tools/new-extension.py …    # schelet de extensie: element, resursă sau companion
 ```
 
-Un comportament de interfață se consideră verificat doar după ce a fost văzut: poze din `Headless` pentru cele trei prezentatoare, apoi o fereastră reală. Un test trecut nu este o acceptare vizuală.
+Un comportament de interfață se consideră verificat doar după ce a fost văzut. `xen::Headless::pixels` produce numai imagini software. Pentru GL și Vulkan se verifică separat ferestre cu prezentatorul cerut explicit, de exemplu într-un compositor privat fără ecran. Galeria are 10 piese: poziția listei și cea a benzii de scurtături se verifică în aceeași piesă, `scrollbar`. Un test trecut nu este o acceptare vizuală.
+
+Pentru D-0038 au fost văzute ambele axe, reperele, poziția de repaus, cea de sub cursor și prinderea în timpul tragerii: în `Headless` și în fereastra galeriei pe software, GL și Vulkan, pe Linux. Atât `--demo`, cât și proba externă `KIT_PROBE=1` au trecut 10/10 pe fiecare prezentator. Atingerea a fost verificată în `Headless`, nu pe un telefon. Nu s-au verificat prezentatoarele pe plăci grafice fizice.
+
+Pentru D-0039, pe Xvfb fără compositor, cele 300 de mișcări fără schimbare de pixeli au trecut de la 300 de prezentări la zero pe fiecare dintre software, GL și Vulkan. Mediana numărului de cadre în animația de cinci secunde nu a scăzut. Verificarea vizuală și comparația exactă după descoperire, redimensionare, minimizare și restaurare au trecut pe toate trei, atât pe X11, cât și pe ieșirea headless a Weston cu modul implicit. GL și Vulkan au rulat pe CPU (llvmpipe și lavapipe), nu pe o placă fizică.
+
+Limită observată separat: cu `PULSE_QUEUED=1`, Vulkan pe Wayland s-a oprit după două sau trei prezentări, atât înainte cât și după D-0039. În urma de protocol lipsește răspunsul la cererea de cadru după operațiile `wp_fifo_v1`, deși continuă evenimentele de pointer. Cauza exactă nu este confirmată. Nu activa reutilizarea pe Wayland și nu schimba modul de prezentare ca să ascunzi această problemă.

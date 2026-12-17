@@ -48,6 +48,10 @@ pub(crate) struct Regions(pub [Damage; 2]);
 impl Regions {
     pub const FULL: Self = Self([Damage([0, 0, u32::MAX, u32::MAX]), Damage([0; 4])]);
 
+    pub fn is_empty(self) -> bool {
+        self.0.into_iter().all(Damage::empty)
+    }
+
     #[inline]
     pub fn include(&mut self, edges: [f32; 4]) {
         self.add(Damage(edges.map(|v| v as u32)));

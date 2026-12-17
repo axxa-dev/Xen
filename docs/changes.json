@@ -1,6 +1,9 @@
 {
  "unreleased": {
   "Added": [
+   "`WindowOptions::present_unchanged(true)` requests a presentation even for an unchanged application frame (D-0039).",
+   "Kit `Scrollbar` and `ScrollbarState` display and adjust a caller-owned offset on either axis. Track presses page or jump; touch can pass through. The bar supports themed or explicit looks, marked tracks and reduced-motion-aware auto-hide. `StripState::scroll_to` accepts measured positions (D-0038).",
+   "`Scene::scroll_control` registers a focused wheel control without a second panning viewport. `pointer_target` returns a device-aware `PointerTarget`; `scroll_gestures_at` and `scroll_control_axis` expose the host's candidate and navigation lookups (D-0038).",
    "`Picture::sampling` and `Surface::sampling` select `Sampling::Area` or `Sampling::Nearest` independently. `Scene::sampling_cache_bytes` controls retention of reduced images (D-0035).",
    "`Render::observe_press(pointer, point, time)` observes primary pointer downs, including over inert space, after routing. Returning true requests paint only (D-0036).",
    "Optional per-frame `FontProvider` for missing outlines, shared by measurement, editors and painting. `Typeface::from_index` selects an OpenType collection member. The separate `xen-fonts` package discovers and queries fonts. Its lazy, bounded coverage walk can return `Poll::Pending` to resume on another frame without caching a miss (D-0034).",
@@ -84,6 +87,7 @@
    "`tools/new-extension.py`: starts an Element, motion style, resource or companion with a passing test. Guide: `docs/user/extensions.md`."
   ],
   "Changed": [
+   "Linux X11 skips the GPU or software transfer for an unchanged application frame, while still composing, scheduling and running frame hooks. Native redraws always present (D-0039).",
    "Text uses HarfRust and read-fonts, with one unhinted coverage rasterizer for bundled and named faces. Wayland titles use Skrifa. Engine and provider calls are unchanged; edge antialiasing may differ. BREAKING for direct fontdb type users: xen-fonts owns its family and rank types; localized names carry BCP 47 tags. See docs/user/migrations/0007-font-types.md (D-0037).",
    "Minified pictures and surfaces now average covered pixels by default on software, GL and Vulkan. For code grids or pixel art choose `Sampling::Nearest`. Natural size and enlargement stay nearest. See `docs/user/migrations/0006-picture-sampling.md`.",
    "Exhaustive `Primitive` matches must handle `Gradient` and `Shadow`. Existing RGB rectangle calls remain valid. See `docs/user/migrations/0003-upstreamed-components.md`.",
@@ -117,6 +121,8 @@
    "`Typeface::clamp` fills the line it cuts: the last line kept goes on with the word the wrap carried below it and loses letters until the ellipsis fits, so `update available` in a narrow column reads `update avai…` instead of `update…`. A line its own paragraph ends is unchanged."
   ],
   "Fixed": [
+   "An X11 exposure restores the whole software image even alongside a partial edit. A simultaneous outline and backdrop change updates both, and live surface damage compares the full pixel generation (D-0039).",
+   "A captured mouse drag now resolves hover at release even when there is no later movement. Releasing outside a control no longer leaves it highlighted at the original position.",
    "macOS: a window without a title bar or a resizable frame is drawn. Asking the system whether it is maximized resized it for a moment, and the report of that resize asked again without end; for such a window the answer is now what the host last set.",
    "Scroll target, momentum and drag capture are dropped when their target is absent from the newly composed scene; a captured drag receives exactly one cancellation.",
    "Resize, surface detach, suspension and focus loss cancel the gesture completely on desktop and Android, including drag capture and editor selection dragging.",

@@ -85,6 +85,7 @@ pub struct WindowOptions {
     pub(crate) maximized: bool,
     pub(crate) renderer: Renderer,
     pub(crate) presentation: Presentation,
+    pub(crate) present_unchanged: bool,
 }
 
 impl Default for WindowOptions {
@@ -105,6 +106,7 @@ impl Default for WindowOptions {
             maximized: false,
             renderer: Renderer::Auto,
             presentation: Presentation::Latest,
+            present_unchanged: false,
         }
     }
 }
@@ -127,6 +129,7 @@ impl std::fmt::Debug for WindowOptions {
             .field("maximized", &self.maximized)
             .field("renderer", &self.renderer)
             .field("presentation", &self.presentation)
+            .field("present_unchanged", &self.present_unchanged)
             .finish()
     }
 }
@@ -223,6 +226,13 @@ impl WindowOptions {
     /// fewest surface buffers ([`Presentation::Queued`]).
     pub fn presentation(mut self, presentation: Presentation) -> Self {
         self.presentation = presentation;
+        self
+    }
+    /// Present even an unchanged application frame. By default Linux X11 can reuse the previous
+    /// presentation; window-system redraws always present. Other platforms always present.
+    /// This does not schedule frames or change [`Presentation`] pacing.
+    pub fn present_unchanged(mut self, present: bool) -> Self {
+        self.present_unchanged = present;
         self
     }
 }

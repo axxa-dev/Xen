@@ -10,7 +10,7 @@ The host checks where the press started and ended. A release outside the control
 
 Scene · `xen-scene · Scene`
 
-The interaction map resolves a target by kind and position, respecting modal shields. An action is a Copy + Eq value defined by the application.
+The interaction map resolves a target by kind, device and position, respecting modal shields. `Scene::pointer_target` skips a touch-transparent control for a finger both at press and at release, so a row underneath can still receive a tap. An action is a Copy + Eq value defined by the application.
 
 ## Dispatch
 

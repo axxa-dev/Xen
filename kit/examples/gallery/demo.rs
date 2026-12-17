@@ -4,7 +4,7 @@ use xen::{Drag, DragPhase, Key, Scroll};
 // The real-input probe iterates this same inventory. Every entry must finish
 // a script; an unknown name, duplicate, early close or missing entry fails.
 const PIECES: &str = include_str!("pieces.txt");
-const COUNT: usize = 9;
+const COUNT: usize = 10;
 
 type Check = Result<bool, &'static str>;
 
@@ -213,6 +213,27 @@ impl Demo {
                 }
             }
             ("pull switch", 1) => return verified(app.wet, "free word not selected"),
+            ("scrollbar", step @ (0 | 1)) => {
+                let (area, expected) = if step == 0 {
+                    (l.bank_bar, Action::BankBar)
+                } else {
+                    (l.shortcuts_bar, Action::ShortcutsBar)
+                };
+                let point = (area.x + area.w - 5., area.y + area.h - 5.);
+                if s.target(point.0, point.1) != Some(expected)
+                    || !app.event(expected, drag(DragPhase::Start, point, area, s.ui_scale))
+                    || !app.event(expected, drag(DragPhase::End, point, area, s.ui_scale))
+                {
+                    return Err("scrollbar did not capture the track press");
+                }
+            }
+            ("scrollbar", 2) => {
+                return verified(
+                    app.list.offset() == app.list.limit()
+                        && app.shortcuts.range().offset() == app.shortcuts.range().limit(),
+                    "the two tracks did not reach their ends",
+                );
+            }
             _ => return Err("missing script"),
         }
         Ok(false)

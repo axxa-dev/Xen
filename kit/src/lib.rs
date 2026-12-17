@@ -57,6 +57,7 @@ mod glide;
 mod list;
 pub mod motion;
 mod popup;
+mod scrollbar;
 mod strip;
 mod switch;
 mod theme;
@@ -69,6 +70,9 @@ pub use field::TextField;
 pub use glide::{Glide, GlideState, OverflowLine};
 pub use list::{List, ListRow};
 pub use popup::{PopupPlacement, PopupSide};
+pub use scrollbar::{
+    Scrollbar, ScrollbarLook, ScrollbarState, ScrollbarTrack, ScrollbarVisibility, TrackPress,
+};
 pub use strip::{Strip, StripItem, StripState};
 pub use switch::{Gesture, Interaction, Seat, Switch, SwitchLook, SwitchState};
 pub use theme::Theme;

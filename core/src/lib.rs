@@ -13,7 +13,7 @@ mod transform;
 pub use transform::Transform;
 mod control;
 use control::Hit;
-pub use control::{DragOffer, Feedback};
+pub use control::{DragOffer, Feedback, PointerTarget};
 mod described;
 pub use described::{Described, Description, Role, Value};
 mod transition;
@@ -701,7 +701,7 @@ impl<A: Copy> Scene<A> {
     {
         self.hits
             .iter()
-            .any(|(_, hit)| matches!(hit,Hit::Control(a,_)|Hit::Pointer(a,_) if *a==action))
+            .any(|(_, hit)| matches!(hit,Hit::Control(a,_,_)|Hit::Pointer(a,_) if *a==action))
     }
 }
 /// A horizontal motion profile for interpolating between two rectangles.

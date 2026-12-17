@@ -1,4 +1,4 @@
-use crate::{Rect, Scene, ScrollAxis};
+use crate::{Pointer, Rect, Scene, ScrollAxis};
 
 /// When the winning pointer target gets first refusal of a drag. A directional
 /// offer uses the same press-time [crate::Gestures] and axis lock as scrolling.
@@ -21,8 +21,21 @@ pub enum DragOffer {
 // A blocked rectangle shields pointer and wheel input without joining the tab order.
 pub(super) enum Hit<A> {
     Pointer(A, DragOffer),
-    Control(A, DragOffer),
+    Control(A, DragOffer, bool),
     Blocked,
+}
+
+/// A pointer hit, resolved for one input device at a point in the scene.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerTarget<A> {
+    /// Application identity.
+    pub action: A,
+    /// Visible, clipped bounds in root scene coordinates.
+    pub bounds: Rect,
+    /// When to offer capture to this target.
+    pub offer: DragOffer,
+    /// Whether this target is also a keyboard stop.
+    pub control: bool,
 }
 
 /// Visual input for one frame. Use a distinct, stable action per control (for
@@ -57,11 +70,24 @@ impl<A: Copy> Scene<A> {
         }
     }
 
-    pub(super) fn top(&self, x: f32, y: f32) -> Option<&(crate::clip::Area, Hit<A>)> {
-        self.hits
-            .iter()
-            .rev()
-            .find(|(r, _)| r.contains(&self.rounds, x, y))
+    /// Resolve a primary pointer, skipping controls that pass this device through.
+    /// A shield stops the lookup for every device.
+    pub fn pointer_target(&self, pointer: Pointer, x: f32, y: f32) -> Option<PointerTarget<A>> {
+        let touch = matches!(pointer, Pointer::Touch(_));
+        let (area, hit) = self.hits.iter().rev().find(|(r, hit)| {
+            !(touch && matches!(hit, Hit::Control(_, _, false))) && r.contains(&self.rounds, x, y)
+        })?;
+        let (action, offer, control) = match hit {
+            Hit::Control(a, offer, _) => (*a, *offer, true),
+            Hit::Pointer(a, offer) => (*a, *offer, false),
+            Hit::Blocked => return None,
+        };
+        Some(PointerTarget {
+            action,
+            bounds: area.bounds,
+            offer,
+            control,
+        })
     }
 
     /// Register a keyboard and pointer target. For a pointer-only region use `hit`.
@@ -71,7 +97,7 @@ impl<A: Copy> Scene<A> {
 
     /// Register a keyboard and pointer target with an explicit drag-offer policy.
     pub fn control_with_drag(&mut self, bounds: Rect, action: A, offer: DragOffer) {
-        self.register(bounds, Hit::Control(action, offer));
+        self.register(bounds, Hit::Control(action, offer, true));
     }
 
     /// Register a pointer-only target with an explicit drag-offer policy.
@@ -82,27 +108,22 @@ impl<A: Copy> Scene<A> {
     /// The topmost pointer action, visible scene bounds and drag policy, or none
     /// at a shield or miss. The host freezes these together at the press origin.
     pub fn target_with_drag(&self, x: f32, y: f32) -> Option<(A, Rect, DragOffer)> {
-        match self.top(x, y)? {
-            (area, Hit::Control(a, offer) | Hit::Pointer(a, offer)) => {
-                Some((*a, area.bounds, *offer))
-            }
-            (_, Hit::Blocked) => None,
-        }
+        self.pointer_target(Pointer::Mouse, x, y)
+            .map(|p| (p.action, p.bounds, p.offer))
     }
 
     /// Return the topmost hit at a logical point only if it is a keyboard control.
     /// A pointer-only hit, shield or miss yields `None`.
     pub fn control_at(&self, x: f32, y: f32) -> Option<A> {
-        match self.top(x, y) {
-            Some((_, Hit::Control(a, _))) => Some(*a),
-            _ => None,
-        }
+        self.pointer_target(Pointer::Mouse, x, y)
+            .filter(|p| p.control)
+            .map(|p| p.action)
     }
 
     /// Iterate Tab stops in registration order, including repeated identities.
     pub fn controls(&self) -> impl DoubleEndedIterator<Item = A> + '_ {
         self.hits.iter().filter_map(|(_, hit)| match hit {
-            Hit::Control(a, _) => Some(*a),
+            Hit::Control(a, _, _) => Some(*a),
             _ => None,
         })
     }

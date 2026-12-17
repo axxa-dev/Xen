@@ -131,9 +131,9 @@ pub enum Key {
     Up,
     /// Move down one line in the selected scroll region unless explicitly bound.
     Down,
-    /// Left arrow, with no automatic scroll action.
+    /// Move a focused horizontal scroll control back one line unless explicitly bound.
     Left,
-    /// Right arrow, with no automatic scroll action.
+    /// Move a focused horizontal scroll control forward one line unless explicitly bound.
     Right,
     /// Move toward the start by one viewport unless explicitly bound.
     PageUp,
@@ -169,7 +169,13 @@ impl ScrollAxis {
     }
 }
 
-pub(super) type ScrollRegion<A> = (crate::clip::Area, Option<(A, ScrollAxis)>);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ScrollSource {
+    Content,
+    Control,
+}
+
+pub(super) type ScrollRegion<A> = (crate::clip::Area, Option<(A, ScrollAxis, ScrollSource)>);
 
 /// Positive distances advance towards the end of the document.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -203,8 +209,39 @@ impl<A: Copy> Scene<A> {
     /// Like [`Self::on_scroll`], choosing the axis of drag and wheel motion.
     pub fn on_scroll_axis(&mut self, area: Rect, action: A, axis: ScrollAxis) {
         if let Some(visible) = self.area(area) {
-            self.scrolls.push((visible, Some((action, axis))));
+            self.scrolls
+                .push((visible, Some((action, axis, ScrollSource::Content))));
         }
+    }
+    /// Register a control that takes wheel input and, when focused, scroll
+    /// navigation keys on this axis. Like [`Self::control`], it gets an immediate
+    /// drag offer. With `touch` false a finger hits the content beneath instead.
+    /// This is not a second viewport for panning, inertia or unfocused navigation.
+    pub fn scroll_control(&mut self, bounds: Rect, action: A, axis: ScrollAxis, touch: bool) {
+        if let Some(area) = self.area(bounds) {
+            self.hits.push((
+                area,
+                crate::Hit::Control(action, crate::DragOffer::Any, touch),
+            ));
+            self.scrolls
+                .push((area, Some((action, axis, ScrollSource::Control))));
+        }
+    }
+    /// Axis for automatic navigation of a focused [`Self::scroll_control`].
+    pub fn scroll_control_axis(&self, action: A) -> Option<ScrollAxis>
+    where
+        A: Eq,
+    {
+        self.scrolls
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, (_, target))| {
+                let (id, axis, ScrollSource::Control) = (*target)? else {
+                    return None;
+                };
+                (action == id && self.scroll_visible(i)).then_some(axis)
+            })
     }
     /// Find the last scroll registration covering this logical point. A shield or miss returns `None`.
     pub fn scroll_target(&self, x: f32, y: f32) -> Option<A> {
@@ -214,22 +251,43 @@ impl<A: Copy> Scene<A> {
     pub fn scroll_target_with_axis(&self, x: f32, y: f32) -> Option<(A, ScrollAxis)> {
         self.scroll_targets_at(x, y).next()
     }
-    /// All scroll registrations at the point, in reverse paint order up to the
-    /// first shield. The first registration on each axis is a gesture candidate.
+    /// Wheel targets at the point, in reverse paint order up to the first shield.
     pub fn scroll_targets_at(&self, x: f32, y: f32) -> impl Iterator<Item = (A, ScrollAxis)> + '_ {
         self.scroll_regions_at(x, y).map(|(a, axis, _)| (a, axis))
     }
-    /// Scroll candidates with their local-to-scene scales, for converting pixel travel.
+    /// Wheel candidates with their local-to-scene scales, for converting pixel travel.
     pub fn scroll_regions_at(
         &self,
         x: f32,
         y: f32,
     ) -> impl Iterator<Item = (A, ScrollAxis, f32)> + '_ {
+        self.scroll_candidates(x, y, true)
+    }
+    /// Panning candidates at press time, excluding wheel-only controls.
+    /// The first registration on each axis is a gesture candidate.
+    pub fn scroll_gestures_at(
+        &self,
+        x: f32,
+        y: f32,
+    ) -> impl Iterator<Item = (A, ScrollAxis, f32)> + '_ {
+        self.scroll_candidates(x, y, false)
+    }
+    fn scroll_candidates(
+        &self,
+        x: f32,
+        y: f32,
+        wheel: bool,
+    ) -> impl Iterator<Item = (A, ScrollAxis, f32)> + '_ {
         self.scrolls
             .iter()
             .rev()
             .filter(move |(r, _)| r.contains(&self.rounds, x, y))
-            .map_while(|(area, target)| target.map(|(a, axis)| (a, axis, area.scale)))
+            .map_while(|(area, target)| {
+                target.map(|(a, axis, source)| (a, axis, area.scale, source))
+            })
+            .filter_map(move |(a, axis, scale, source)| {
+                (wheel || source == ScrollSource::Content).then_some((a, axis, scale))
+            })
             .fuse()
     }
     // Cover one strip at a time with later shields. Each strip ends at the
@@ -271,19 +329,21 @@ impl<A: Copy> Scene<A> {
         self.scrolls
             .iter()
             .enumerate()
-            .any(|(i, (_, a))| a.is_some_and(|(id, _)| id == action) && self.scroll_visible(i))
+            .any(|(i, (_, a))| a.is_some_and(|(id, _, _)| id == action) && self.scroll_visible(i))
     }
-    /// Return the identity of the sole scroll registration not fully shielded.
-    /// Multiple registrations count separately even when their identities match.
+    /// Return the identity of the sole content viewport not fully shielded.
+    /// Multiple viewports count separately even when their identities match.
     pub fn only_scroll_target(&self) -> Option<A> {
         let mut targets = self
             .scrolls
             .iter()
             .enumerate()
-            .rev()
-            .filter_map(|(i, (_, a))| a.filter(|_| self.scroll_visible(i)));
+            .filter_map(|(i, (_, a))| match *a {
+                Some((id, _, ScrollSource::Content)) if self.scroll_visible(i) => Some(id),
+                _ => None,
+            });
         let first = targets.next()?;
-        targets.next().is_none().then_some(first.0)
+        targets.next().is_none().then_some(first)
     }
 }
 

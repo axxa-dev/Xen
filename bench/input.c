@@ -535,7 +535,7 @@ static void scroll_probe(Display *d, Window root, clockid_t clock) {
 // (516,186), 384x64 per row; the pin button is at (700,62,200,48).
 // The panel (306,216,368,288) covers the switch with an empty strip.
 enum {
-  KIT_COUNT = 9, KIT_SURFACE = 0x111827, KIT_CONTROL = 0x26354a,
+  KIT_COUNT = 10, KIT_SURFACE = 0x111827, KIT_CONTROL = 0x26354a,
   KIT_HOVER = 0x33465f, KIT_TEXT = 0xf2f6ff, KIT_ACCENT = 0x69e1c4,
   KIT_KNOB = 0x0b2f2c, KIT_FOCUS = 0xf7cb75,
   KIT_SWITCH_X = 430, KIT_SWITCH_Y = 288, KIT_TRACK_Y = 389
@@ -678,6 +678,22 @@ static void kit_piece(Display *d, Window root, const char *name) {
     kit_color(d, root, name, 112, 612, 670, KIT_ACCENT);
     kit_color(d, root, name, 113, 612, 670, KIT_CONTROL);
     kit_color(d, root, name, 114, 844, 684, KIT_ACCENT);
+  } else if (!strcmp(name, "scrollbar")) {
+    // Drag from the leading thumb to the end and check the captured colour
+    // before release. Then jump along the independent horizontal track.
+    kit_color(d, root, name, 115, 916, 220, 0xa8bad0);
+    XTestFakeMotionEvent(d, -1, 916, 220, 0);
+    XFlush(d);
+    kit_color(d, root, name, 116, 916, 250, 0x8febd4);
+    XTestFakeButtonEvent(d, 1, True, 0);
+    XTestFakeMotionEvent(d, -1, 916, 545, 0);
+    XFlush(d);
+    kit_color(d, root, name, 117, 916, 515, 0x4cc4a8);
+    kit_color(d, root, name, 118, 916, 220, KIT_CONTROL);
+    XTestFakeButtonEvent(d, 1, False, 0);
+    kit_click(d, 890, 155);
+    kit_color(d, root, name, 119, 890, 155, 0xa8bad0);
+    kit_color(d, root, name, 120, 526, 155, KIT_CONTROL);
   } else {
     fprintf(stderr, "%s: FAIL missing script\n", name);
     exit(100);

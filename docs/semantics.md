@@ -64,6 +64,7 @@ The application owns the model and supplies stable actions (`A: Copy + Eq`). Pai
 | `TextField::new(id: A, editor: &'a mut Editor, theme: &'a Theme) -> Self` | A press requests activation. At input, `TextField::changed<'a>(event: &Event, editor: &'a Editor) -> Option<&'a str>` and `TextField::submitted<'a>(event: &Event, editor: &'a Editor) -> Option<&'a str>` borrow the current text on `Input::Type` and `Input::Submit` respectively. |
 | `List::new(id: A, state: &'a mut ListState, count: usize, row_height: f32, theme: &'a Theme) -> Self` | Both. Finish with `.row(self, paint: impl FnMut(&mut Scene<A>, ListRow<A>)) -> impl Element<A>`; `ListRow` carries `index`, `bounds`, `selected` and `action`. Rows are passive by default: the list clips, scrolls and calls the painter, and registers no target and paints no fill per row. Every visible row is described as a `ListItem` named by what it paints, with a target only when selectable. `.on_select<F: FnMut(usize) -> A>(self, action: F)` makes rows selectable: one press target per visible row, hover and selection fills, and the resolved identity in `ListRow::action`; the mapper runs exactly once per visible row, in ascending order. For the separate scroll identity, `List::scrolled(event: &Event, state: &mut ListState) -> bool` reports whether the position changed. |
 | `Strip::new(id, &mut StripState, widths, gap, line_step)` | `.item(paint)` gives each visible `StripItem` once in order with unclipped bounds and a selection flag. Child controls own their identities. `.selected(Some(index))` reveals on a change of index, measured span or viewport, not every frame. `.named` gives the list a stable name. `Strip::scrolled(&event, &mut state)` consumes changes from scrolling or a release-only swipe. A strip that fits has no scroll registration. |
+| `Scrollbar::new(id, &mut ScrollbarState, viewport, content, offset, theme)` | A numeric control placed by the application, vertical by default. Forward its distinct identity's events to `ScrollbarState::handle(&event, &mut offset) -> bool` and return consumption, including a stationary grab. See [Scrollbars](#scrollbars). |
 | `OverflowLine::new(id, &mut GlideState, text, glide, line_step, theme)` | `OverflowLine::changed(&event, &mut state)` handles activation, hover departure and scrolling. Only an overflowing line registers a control. Hover or keyboard focus repeats, a tap makes one trip; `.automatic(true)` repeats without either. `.resting(label)` replaces the idle caption without losing the full accessible name. `.reduced_motion(true)` stops animation but retains manual input. |
 | `Dialog::new(panel: Rect, content: E, theme: &'a Theme) -> Self` | An `Element<A>` on its own for `E: Element<A>`. Give it `.named(..)`. Paint it last over the whole view. It uses `Scene::modal` and by default registers no dismissal. At composition, `.on_dismiss<A: Copy>(self, action: A) -> impl Element<A>` binds both a backdrop press outside the panel and `Key::Back` to the action. |
 
@@ -81,6 +82,42 @@ For standalone lines, manual scrolling starts at the displayed offset and stops 
 
 `TooltipState::offer(scene, id, anchor, text)` associates an existing control with text and its visible anchor. Keyboard focus wins over hover. Call `finish(scene, hover_delay, focus_delay)` once after controls, including when none were offered. A change of identity or text starts a new delay; moving the anchor does not. A missing or removed target clears the offer. A pressed control or `dismiss()` suppresses the current caption until a fresh activation. Forward activations between frames and window focus loss to `dismiss`. Paint the returned anchor and text outside control clips with `Tooltip::new(anchor, text, placement, padding, theme)` or a custom passive painter. `.label` accepts pre-wrapped content. The panel describes the original text but never registers a hit, Tab stop, wheel region or shield.
 
+### Scrollbars
+
+Supply logical lengths and the offset from the content start. The bar does not fit, shrink or scroll its neighbour. Reserve a rectangle beside the viewport or paint the bar last over its edge. Its full rectangle is the stable input lane; only the visible portion is registered. Choose `.axis(ScrollAxis::Horizontal)` for increasing x instead of increasing y. Use a distinct identity and one retained state per bar. For a fitted list or strip, read the current offset, pass a mutable copy to `handle` and apply the result with `ListState::scroll_to` or `StripState::scroll_to`. Both setters clamp and return movement; the event handler returns **consumption**, not movement. A strip jump does not change or immediately re-reveal the selection. To preserve the owner's own line policy or subpixel accumulation, route the bar's `Event::Scroll` directly to the owner's scroll reader instead.
+
+For example, reserve a lane when painting a uniform list. Keep `self.list: ListState` and `self.bar: ScrollbarState` in the application. Here the two scroll identities are `1` (content) and `2` (bar):
+
+```rust
+// In render, with xen::Element in scope:
+let width = (view.w - 18.).max(0.);
+List::new(1, &mut self.list, count, row_height, theme)
+    .row(paint_row)
+    .paint(scene, view.at(0., 0., width, view.h));
+Scrollbar::new(2, &mut self.bar, view.h, count as f32 * row_height,
+               self.list.offset(), theme)
+    .named("List position")
+    .paint(scene, view.at(width, 0., view.w - width, view.h));
+
+// In event, use the list's own line step for either wheel target:
+match (target, event) {
+    (1 | 2, Event::Scroll(by)) => self.list.scroll(by),
+    (2, _) => {
+        let mut offset = self.list.offset();
+        let consumed = self.bar.handle(&event, &mut offset);
+        self.list.scroll_to(offset);
+        consumed
+    }
+    _ => false,
+}
+```
+
+Let `L` be the track length after both end margins. For positive overflow `M = content − viewport` the thumb length is `T = min(L, max(minimum_thumb, L × viewport / content))`. Its displacement is `(L − T) × clamp(offset / M, 0, 1)`. A thumb press captures the pointer without centring. Subsequent motion uses the initial fraction plus displacement divided by the captured travel, clamped to both ends. If `T = L` there is no drag travel. A track press pages once toward the press (`TrackPress::Page`) or centres the thumb and permits further dragging (`.track_press(TrackPress::Jump)`). Cancellation releases capture without undoing previous movement. A bar does not launch a fling. `.line_step(step)` sets the logical units per wheel line and arrow, defaulting to theme text size. `.touch(false)` leaves both taps and panning to the content beneath, while mouse, pen, wheel and keyboard remain available. `.named(name)` labels the existing `Role::Slider` with `Value::Number { value: clamped_offset, min: 0., max: M }`.
+
+`.visibility(ScrollbarVisibility::Scrollable)` is the default. `Always` keeps a passive track but no thumb when the content fits. `AutoHide(delay)` starts hidden and reveals immediately on an offset change, hover, keyboard focus or capture. The delay begins at the last change or when engagement ends. `.fade(motion::Timing)` controls the fade duration and cadence; `.reduced_motion(true)` preserves the idle delay but snaps at the deadline. The interaction lane and description remain discoverable even at zero opacity while scrolling is possible. Empty, fully clipped or invalid measurements create no control. Lengths, line step and thicknesses must be positive and finite; margins, radii and minimum length must be finite and nonnegative. Non-finite offsets do not paint.
+
+Start with `ScrollbarLook::from(&theme)` and replace the resting, hover or drag thickness, minimum thumb length, end margin, right/bottom margin, track/thumb radii and colours via `.look(look)`. `.marks(|scene, bar: ScrollbarTrack| …)` paints above the track and thumb inside the same lane clip and fade. The callback receives the axis and full local `track` and optional `thumb` rectangles. `bar.position(offset) -> Option<f32>` maps the **whole document** to the whole track, clamping finite offsets and omitting non-finite ones. It returns a y or x coordinate in the current painter's coordinate system, not a displacement or a scroll limit.
+
 ## Interactions
 
 | Declaration | Kind | Enters Tab order |
@@ -91,6 +128,7 @@ For standalone lines, manual scrolling starts at the displayed offset and stops 
 | `scene.control_with_drag(rectangle, id, offer)` | keyboard and pointer target with a `DragOffer` policy | yes |
 | `scene.on_scroll(rectangle, id)` | `scroll`, `swipe` | no |
 | `scene.on_scroll_axis(rectangle, id, axis)` | `scroll` and `swipe`; opt in to `ScrollAxis::Horizontal` | no |
+| `scene.scroll_control(rectangle, id, axis, touch)` | immediate drag offer, wheel, focused scroll commands; optionally pass touches through | yes |
 | `scene.on_key(key, id)` | `press` from a key | no |
 | `element.on_press(id)` | wrapper around `control` | yes |
 | `scene.on_wheel(rectangle, id)` | `wheel`, offered before any scroll region | no |
@@ -105,7 +143,7 @@ For standalone lines, manual scrolling starts at the displayed offset and stops 
 
 D-0004 defines target resolution, press phases, capture and cancellation. In brief:
 
-1. Pointer and scroll targets resolve separately. `Scene::scroll_targets_at(x, y)` yields the clipped registrations under a point in reverse paint order, stopping at the first shield. `scroll_target` and `scroll_target_with_axis` still report the topmost registration before travel is known.
+1. Pointer and scroll targets resolve separately. `Scene::pointer_target(pointer, x, y)` returns a `PointerTarget` (action, clipped bounds, drag offer and whether it is a control), skipping touch-transparent controls only for fingers. Device-independent hit queries use the mouse view. `Scene::scroll_targets_at(x, y)` yields the clipped wheel candidates in reverse paint order, stopping at the first shield. `scroll_target` and `scroll_target_with_axis` report the topmost registration before travel is known. `scroll_gestures_at(x, y)` yields only panning candidates with their local scale, omitting scroll controls.
 2. A child can accept `DragPhase::Start` before scrolling. Otherwise a release over the same target within `Gestures::slop` (default 8 logical units) activates it. Keyboard activation occurs on key down without repeat. At press, the host remembers the innermost candidate on each axis. The first motion beyond slop chooses horizontal if `abs(dx) > abs(dy) * scroll_ratio`, otherwise vertical. It subtracts up to the slop once along that axis. With no matching candidate there is no scroll. A turn, a boundary or a declined scroll never transfers the gesture. Touch momentum uses the same axis and target.
 3. A captured gesture becomes at most one of `press`, `drag`, `scroll`, `swipe`.
 4. A target that disappears from the scene loses hover, press, focus and capture.
@@ -181,7 +219,7 @@ These are all the methods of `Render`. The associated type `Action: Copy + Eq` i
 | `frame_started` | Observe the start of a draw, before composition. |
 | `ui_scale` | Choose zoom from the unzoomed viewport width and height in system logical units. |
 | `render` | Compose the scene in the supplied bounds and optionally request a delay until another frame. |
-| `frame_finished` | Observe completion of a draw, including failure. |
+| `frame_finished` | Observe completion of a draw, including reuse or failure; not proof of display. |
 | `event` | Handle one targeted event and return whether it was consumed. |
 | `editor` | Return the active editor’s identity and mutable borrow, or `None`. |
 | `key` | Handle a hardware press before local editing and navigation. |
@@ -228,6 +266,8 @@ Components derive meaning from targeted events and interaction state. There are 
 The stroke contains `key` (the logical value after layout and modifiers), optional translated `text`, held `modifiers` and the auto-repeat flag `repeat`. `KeyValue` distinguishes `Character(&str)` (including space), `Named(NamedKey)`, `Dead(Option<char>)` and `Unidentified`. Names outside XEN’s non-exhaustive W3C subset are unidentified. No physical position or side is exposed. Combine `Modifiers::{SHIFT, CONTROL, ALT, META}` with bitwise OR; read them with `shift()`, `control()`, `alt()` and `meta()`. The application chooses its command modifier.
 
 For hardware input routed to XEN, `Render::key` gets first refusal. If it returns false, an active editor gets the press. Only an unhandled Tab can then reach navigation; without an editor, eligible presses go straight from the hook to navigation. `Key` in `on_key` is a command, not a raw value. A focused control takes Enter or Space before global bindings. A release only reaches `key_up`. Desktop modifier changes can arrive without a key. The hooks default to false.
+
+After explicit bindings, a focused `Scene::scroll_control` gets Up/Down (vertical) or Left/Right (horizontal), Page Up/Down, Home and End as `Event::Scroll`. `scroll_control_axis(action)` supplies its visible axis. Without that focus, automatic scrolling keeps its previous hovered-region or sole-viewport rule. A separate control never makes a sole viewport ambiguous ([D-0038](decisions/0038-scrollbar.md)).
 
 Android hardware keys — verified on one phone (Android 16) and an API 30 emulator with synthetic key events; a physical keyboard has not been typed on. The host reports changed modifiers before deciding ownership. With the native input bridge, Back belongs to the activity and an active platform editor owns ordinary keys; these do not also reach the application’s press or release hooks. Other hardware keys follow the order above. Releases carry no text. On Android, `Editor::key` does not implement clipboard shortcuts.
 
@@ -339,10 +379,11 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 
 ### The window
 
-[D-0021](decisions/0021-window-options-and-host-capabilities.md). `run_with_options(WindowOptions, app)` describes the window once: `title`, `app_id`, `size`, `min_size`, `max_size`, `position`, `place` (a function from the `Monitor` to a position), `transparent`, `resizable`, `decorations`, `level` (`WindowLevel`), `kind` (`WindowKind::Normal` or `Popup`), `maximized`, `renderer`, `presentation`. `WindowOptions::default()` is the window `run` opens.
+[D-0021](decisions/0021-window-options-and-host-capabilities.md). `run_with_options(WindowOptions, app)` describes the window once: `title`, `app_id`, `size`, `min_size`, `max_size`, `position`, `place` (a function from the `Monitor` to a position), `transparent`, `resizable`, `decorations`, `level` (`WindowLevel`), `kind` (`WindowKind::Normal` or `Popup`), `maximized`, `renderer`, `presentation`, `present_unchanged`. `WindowOptions::default()` is the window `run` opens.
 
 - Sizes are system logical units; positions are the desktop's physical pixels. Wayland neither reports nor accepts a position, and `WindowCommand::Focus` does nothing there.
 - `presentation` chooses how a GPU renderer's frames reach the screen. `Presentation::Latest` (the default) shows the newest finished frame at the next refresh: the least delay, more surface buffers held by the system; where the surface does not offer it, frames are queued. `Presentation::Queued` shows every frame in turn at the display's rhythm: the fewest buffers and about one refresh more delay. The software renderer is not affected.
+- [D-0039](decisions/0039-presentation-reuse.md). Linux X11 can reuse the last presentation on an application frame with no pixel damage. `present_unchanged(true)` opts out. Neither choice suppresses composition, frame hooks, IME placement, font retries or deadlines. First frame, resize, scale change, a new or invalid surface, un-occlusion and every window-system redraw (including a coalesced Expose) require a transfer. Wayland keeps compositor pacing; Windows, macOS, Android (including resume) and other targets also always present. Manual `Headless` frames are unchanged.
 - A decorated window (`decorations(true)`, or the platform's default) gets its title bar from the system. On a Wayland compositor that draws none, the engine draws one only when built with the `wayland-frame` feature of `xen-ui` (on by default, forwarded by `xen-kit`). An application that paints its own frame builds without it and carries none of that code; a decorated window then has no title bar on such compositors.
 - `WindowKind::Popup` takes no keyboard focus when it opens. On X11 it is unmanaged (override-redirect, type notification) and stands where it was put; elsewhere the platform places it.
 - Android honours `WindowCommand::Close` and the renderer and ignores the rest; it has no file drop, no cursor and no window regions.

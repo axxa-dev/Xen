@@ -77,6 +77,167 @@ fn fixture() -> Host<Recorder> {
     host
 }
 
+#[test]
+fn idle_compositions_keep_hooks_and_deadlines_without_touching_the_presenter() {
+    #[derive(Default)]
+    struct Clock {
+        started: usize,
+        finished: usize,
+    }
+    impl Render for Clock {
+        type Action = ();
+        fn frame_started(&mut self) {
+            self.started += 1;
+        }
+        fn frame_finished(&mut self) {
+            self.finished += 1;
+        }
+        fn render(&mut self, scene: &mut Scene<()>, view: Rect) -> Option<Duration> {
+            if self.started >= 3 {
+                scene.quad(view, 0., 0xabcdef);
+            }
+            Some(Duration::from_millis(17))
+        }
+    }
+    for pacing in [Presentation::Latest, Presentation::Queued] {
+        let mut host = Host::new(
+            WindowOptions::default().presentation(pacing),
+            Clock::default(),
+        );
+        host.repaint.local = true;
+        let mut transfers = Vec::new();
+        let mut pixels = [0; 8 * 8];
+        for n in 0..4 {
+            let now = host.origin + Duration::from_millis(n * 17);
+            host.in_frame(|h| {
+                h.compose_content(Rect::new(0., 0., 8., 8.), 1., now);
+                h.raster.prepare(&h.scene, 1.);
+                h.repaint
+                    .present((8, 8, 1.), h.raster.damage, |full| {
+                        h.raster.software(&mut pixels, 8, 8);
+                        transfers.push((n, full, pixels[0]));
+                        Ok(true)
+                    })
+                    .unwrap();
+            });
+            assert_eq!(host.due, Some(now + Duration::from_millis(17)));
+        }
+        assert_eq!((host.app.started, host.app.finished), (4, 4));
+        assert_eq!(transfers, [(0, true, 0), (2, false, 0xabcdef)]);
+    }
+}
+
+#[test]
+fn a_skipped_or_failed_acquisition_cannot_be_the_next_frames_base() {
+    use crate::damage::Regions;
+    let mut host = fixture();
+    host.repaint.local = true;
+    let viewport = (200, 100, 1.);
+    let mut seen = Vec::new();
+    // Timeout, occluded or a suboptimal image: no reusable swapchain. A failed
+    // acquisition also leaves us with no base, even after an earlier success.
+    for (damage, outcome) in [
+        (Regions::FULL, Ok(true)),
+        (Regions::FULL, Ok(false)),
+        (Regions::default(), Ok(true)),
+        (Regions::FULL, Err(String::from("lost"))),
+        (Regions::default(), Ok(true)),
+        (Regions::default(), Ok(true)),
+    ] {
+        let failed = outcome.is_err();
+        let result = host.repaint.present(viewport, damage, |full| {
+            seen.push(full);
+            outcome
+        });
+        assert_eq!(result.is_err(), failed);
+    }
+    host.detach();
+    host.repaint
+        .present(viewport, Regions::default(), |full| {
+            seen.push(full);
+            Ok(true)
+        })
+        .unwrap();
+    assert_eq!(seen, [true, false, true, false, true, true]);
+}
+
+#[cfg(not(target_os = "android"))]
+#[test]
+fn exposure_wins_over_pending_input_even_with_other_damage() {
+    use crate::damage::{Damage, Regions};
+    let mut host = fixture();
+    host.repaint.local = true;
+    let mut seen = Vec::new();
+    let mut draw = |event, viewport, damage: Regions| {
+        if let Some(event) = event {
+            // An Expose can arrive just before an idle timer (no input bit) or be
+            // coalesced with an application request editing a different region.
+            host.repaint.pending.set(!damage.is_empty());
+            host.repaint.window_event(&event);
+        }
+        host.repaint
+            .present(viewport, damage, |full| {
+                seen.push((viewport, full));
+                Ok(true)
+            })
+            .unwrap();
+    };
+    let view = (200, 100, 1.);
+    let large = (240, 100, 1.);
+    let scaled = (240, 100, 2.);
+    let idle = Regions::default();
+    draw(None, view, idle);
+    draw(None, view, idle);
+    draw(Some(WindowEvent::RedrawRequested), view, idle);
+    let edit = Regions([Damage([1, 1, 3, 3]), Damage::default()]);
+    draw(Some(WindowEvent::RedrawRequested), view, edit);
+    draw(Some(WindowEvent::Occluded(false)), view, idle);
+    draw(
+        Some(WindowEvent::SurfaceResized(winit::dpi::PhysicalSize::new(
+            200, 100,
+        ))),
+        view,
+        idle,
+    );
+    // The application can compensate for a DPI change with the opposite UI zoom.
+    draw(
+        Some(WindowEvent::ScaleFactorChanged {
+            scale_factor: 2.,
+            surface_size_writer: winit::event::SurfaceSizeWriter::new(std::sync::Weak::new()),
+        }),
+        view,
+        idle,
+    );
+    draw(None, large, idle);
+    draw(None, scaled, idle);
+    draw(None, scaled, idle);
+    assert_eq!(
+        seen,
+        [view, view, view, view, view, view, large, scaled].map(|size| (size, true))
+    );
+}
+
+#[test]
+fn native_pacing_and_explicit_opt_out_announce_every_frame() {
+    for (local, always) in [(false, false), (true, true)] {
+        let mut host = Host::new(
+            WindowOptions::default().present_unchanged(always),
+            Recorder::default(),
+        );
+        host.repaint.local = local;
+        let mut submitted = 0;
+        for _ in 0..3 {
+            host.repaint
+                .present((8, 8, 1.), Default::default(), |_| {
+                    submitted += 1;
+                    Ok(true)
+                })
+                .unwrap();
+        }
+        assert_eq!(submitted, 3);
+    }
+}
+
 fn drag(phase: DragPhase, point: Point) -> (u8, Event) {
     (
         1,

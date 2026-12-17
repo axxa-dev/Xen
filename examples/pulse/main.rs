@@ -8,6 +8,8 @@ struct Pulse {
     on: bool,
     grid: Option<corpus::Grid>,
     document: Option<corpus::Document>,
+    hover: bool,
+    animate: bool,
 }
 #[cfg(not(target_os = "android"))]
 impl Render for Pulse {
@@ -20,6 +22,10 @@ impl Render for Pulse {
     }
 
     fn event(&mut self, _: (), event: Event) -> bool {
+        // Request a full composition for each move, without changing any pixels.
+        if self.hover && matches!(event, Event::Hover { .. }) {
+            return true;
+        }
         if event != Event::Press {
             return false;
         }
@@ -27,6 +33,9 @@ impl Render for Pulse {
         true
     }
     fn render(&mut self, s: &mut Scene<()>, r: Rect) -> Option<std::time::Duration> {
+        if self.animate {
+            self.on = !self.on;
+        }
         let color = |on| if on { 0x20c060 } else { 0x203040 };
         if let Some(document) = self.document {
             for i in 0..corpus::ROWS {
@@ -58,7 +67,11 @@ impl Render for Pulse {
             s.quad(r, 0., color(self.on))
         }
         s.hit(r, ());
-        None
+        if self.hover {
+            s.on_hover(r, ());
+        }
+        self.animate
+            .then(|| std::time::Duration::from_secs_f64(1. / 60.))
     }
 }
 
@@ -69,13 +82,20 @@ fn main() -> Result<(), String> {
         .as_deref()
         .map(Backend::from_name)
         .transpose()?;
-    run_with_renderer(
-        "Pulse",
-        backend.map(Renderer::Exact).unwrap_or_default(),
+    let repaint = std::env::var("PULSE_REPAINT").unwrap_or_default();
+    let mut options =
+        WindowOptions::new("Pulse").renderer(backend.map(Renderer::Exact).unwrap_or_default());
+    if std::env::var_os("PULSE_QUEUED").is_some() {
+        options = options.presentation(Presentation::Queued);
+    }
+    run_with_options(
+        options,
         Pulse {
             on: false,
             grid: corpus::grid(),
             document: corpus::document(),
+            hover: repaint == "hover",
+            animate: repaint == "animate",
         },
     )
 }

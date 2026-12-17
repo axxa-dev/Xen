@@ -63,5 +63,7 @@ Workspace: `xen-scene` (`core/`) defines the scene and event vocabulary; `xen-ui
 | D-0035 | [Sampling belongs to the picture](decisions/0035-picture-sampling.md) |
 | D-0036 | [Observe a primary down without routing it again](decisions/0036-press-observation.md) |
 | D-0037 | [Keep text policy in Xen, share one font model](decisions/0037-font-stack.md) |
+| D-0038 | [A scrollbar is a control, not a second viewport](decisions/0038-scrollbar.md) |
+| D-0039 | [Reuse a presentation, never a redraw notification](decisions/0039-presentation-reuse.md) |
 
 A new decision gets the next number. A superseded decision stays in the directory with the status “Superseded by D-NNNN”.

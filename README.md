@@ -101,7 +101,7 @@ fn main() -> Result<(), String> {
 
 Implement `Element<A>` to paint a custom control. Use `.on_press(action)` for a simple target or `.on_select(Action::Choose)` to map an option index to a typed action. When the data only exists at input time, derive the component event from a captured drag or read the editor on `Event::Input(Input::Type)`. Neither approach needs a new engine event. See [custom tabs and drag events](tests/components.rs) and [the interactive gallery](kit/examples/gallery/).
 
-Components are ordinary values that paint into the scene and translate engine events into their own meaning; they need no registration with the engine. [`xen-kit`](./kit/) provides the standard set (button, switch, slider, tabs, text field, list, dialog, segments and pull switch) with an explicit `Theme`.
+Components are ordinary values that paint into the scene and translate engine events into their own meaning; they need no registration with the engine. [`xen-kit`](./kit/) provides the standard set (button, switch, slider, tabs, text field, list, strip, scrollbar, dialog, segments and pull switch) with an explicit `Theme`. See [adding a scrollbar](./kit/README.md#scrollbars) for a marked overlay and [the list integration](docs/semantics.md#scrollbars) for a reserved lane.
 
 ## Crates
 

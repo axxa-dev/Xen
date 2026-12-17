@@ -4,16 +4,6 @@ use crate::{input::Point, *};
 use std::time::Instant;
 use winit::event::PointerKind;
 
-/// The public name of a platform pointer.
-pub(super) fn pointer(kind: PointerKind) -> Pointer {
-    match kind {
-        PointerKind::Touch(id) => Pointer::Touch(id.into_raw()),
-        PointerKind::TabletTool(_) => Pointer::Pen,
-        // A device this host cannot name moves the one cursor, as a mouse does.
-        _ => Pointer::Mouse,
-    }
-}
-
 struct Hold<A> {
     due: Instant,
     owner: PointerKind,

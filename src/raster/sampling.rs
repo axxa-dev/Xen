@@ -81,7 +81,13 @@ impl Cache {
 }
 
 impl Raster {
-    pub(super) fn prepare_image(&mut self, source: Source, rect: [f32; 4], clip: [f32; 4]) {
+    pub(super) fn prepare_image(
+        &mut self,
+        source: Source,
+        rect: [f32; 4],
+        clip: [f32; 4],
+        surfaces: &mut usize,
+    ) {
         let Some(bounds) = paint::clipped(rect, clip) else {
             return;
         };
@@ -123,11 +129,21 @@ impl Raster {
         self.emit(Instance {
             bounds,
             rect,
-            color: self.surfaces.len() as u32,
+            color: *surfaces as u32,
             radius: 0.,
             mask: [surface.version() as u32, SURFACE],
         });
-        self.surfaces.push((slot, surface));
+        // The vertex stores only the low word. Compare the full pixel identity, too: a
+        // long-lived process can replace a surface with the same low word and new bytes.
+        if let Some(old) = self.surfaces.get_mut(*surfaces) {
+            if old.1.version() != surface.version() {
+                self.damage.include(bounds);
+            }
+            *old = (slot, surface);
+        } else {
+            self.surfaces.push((slot, surface));
+        }
+        *surfaces += 1;
     }
 }
 
