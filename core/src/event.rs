@@ -7,7 +7,7 @@ use std::time::Duration;
 pub enum Event {
     /// Activation by a completed tap, click or keyboard command.
     Press,
-    /// Vertical movement or navigation addressed to a scroll region.
+    /// Movement along the registered scroll axis or navigation within that region.
     Scroll(Scroll),
     /// Horizontal displacement in scene units, positive to the right.
     Swipe {

@@ -101,7 +101,7 @@ fn lab(kind: Kind, selected: usize) -> Headless<Lab> {
 
 #[derive(Debug, PartialEq)]
 enum Draw {
-    Quad(Rect, f32, u32, Rect),
+    Quad(Rect, xen::Radii, u32, Rect),
     Goo(Rect, Vec<(Rect, f32)>, f32, f32, u32, Rect),
     Text(f32, f32, f32, bool, bool, String, u32, Rect),
 }
@@ -126,11 +126,11 @@ fn picture(s: &Scene<Action>) -> Vec<Draw> {
             ),
             Primitive::Quad {
                 rect,
-                radius,
+                radii,
                 color,
                 clip,
                 ..
-            } => Draw::Quad(rect, radius, color, clip),
+            } => Draw::Quad(rect, radii, color, clip),
             Primitive::Text {
                 x,
                 y,
@@ -312,7 +312,7 @@ fn the_drip_gathers_in_the_gap_and_the_pull_grips_bubbles_and_rewrites() {
     assert!(letter(&p, "B").unwrap().0 > 200.);
     assert!(letter(&p, "A").is_none());
     assert!(p.scene().primitives.iter().any(|part| matches!(part,
-        Primitive::Quad { radius, rect, .. } if (1.0..=3.5).contains(radius) && rect.y < 29.
+        Primitive::Quad { radii, rect, .. } if radii.0.iter().all(|r| (1.0..=3.5).contains(r)) && rect.y < 29.
     )));
     step(&mut p, 238);
     let (x, partial) = letter(&p, "A").unwrap();

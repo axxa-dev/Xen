@@ -337,3 +337,55 @@ fn every_android_contact_reaches_a_gesture_region_before_the_owner_filter() {
         ]
     );
 }
+
+#[test]
+fn android_wheels_keep_both_axes_and_offer_travel_once() {
+    #[derive(Default)]
+    struct Wheel {
+        raw: Vec<(f32, f32)>,
+        scrolls: Vec<(u8, Scroll)>,
+        take: bool,
+    }
+    impl Render for Wheel {
+        type Action = u8;
+        fn render(&mut self, s: &mut Scene<u8>, r: Rect) -> Option<Duration> {
+            s.on_scroll(r, 1);
+            s.on_scroll_axis(r.band(0., 20.), 2, ScrollAxis::Horizontal);
+            s.on_wheel(r, 3);
+            None
+        }
+        fn event(&mut self, id: u8, e: Event) -> bool {
+            match e {
+                Event::Wheel { delta, .. } => {
+                    self.raw.push(delta);
+                    self.take
+                }
+                Event::Scroll(by) => {
+                    self.scrolls.push((id, by));
+                    true
+                }
+                _ => false,
+            }
+        }
+    }
+    let mut host = Host::new(WindowOptions::default(), Wheel::default());
+    let view = Rect::new(0., 0., 60., 60.);
+    host.scene.reset(view);
+    host.app.render(&mut host.scene, view);
+    for (y, delta) in [(5., (1., -2.)), (5., (0., 1.)), (40., (-1., -2.))] {
+        host.dispatch(Interaction::AndroidWheel((10., y), delta))
+            .unwrap();
+    }
+    host.app.take = true;
+    host.dispatch(Interaction::AndroidWheel((10., 5.), (-1., 0.)))
+        .unwrap();
+    assert_eq!(host.app.raw, [(1., 2.), (0., -1.), (-1., 2.), (-1., 0.)]);
+    assert_eq!(
+        host.app.scrolls,
+        [
+            (2, Scroll::Lines(1.)),
+            (2, Scroll::Lines(-1.)),
+            (1, Scroll::Lines(2.))
+        ]
+    );
+}

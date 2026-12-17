@@ -296,4 +296,84 @@ impl<A: Copy> Scene<A> {
             });
         }
     }
+
+    /// Reveal part of a cached circular stroke, clockwise in radians from the
+    /// positive x axis. The circle must be centered in the shape's box, with
+    /// centerline radius `radius` in the shape's units. The cuts are axis-aligned
+    /// through the endpoints, not new stroke caps. A full turn draws the whole shape.
+    pub fn shape_arc(
+        &mut self,
+        rect: Rect,
+        shape: &Shape,
+        color: u32,
+        radius: f32,
+        start: f32,
+        sweep: f32,
+    ) {
+        use std::f32::consts::{FRAC_PI_2, TAU};
+        let bounds = shape.bounds();
+        if !start.is_finite()
+            || ![sweep, radius, bounds.w, bounds.h, rect.w, rect.h]
+                .into_iter()
+                .all(|v| v.is_finite() && v > 0.)
+        {
+            return;
+        }
+        if sweep >= TAU {
+            self.shape(rect, shape, color);
+            return;
+        }
+        // Work in quarter turns so joins at the axes need no trigonometry.
+        let from = start.rem_euclid(TAU) / FRAC_PI_2;
+        let to = from + sweep / FRAC_PI_2;
+        let (cx, cy) = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+        let (rx, ry) = (radius / bounds.w * rect.w, radius / bounds.h * rect.h);
+        let first = from.floor() as u32;
+        let last = to.ceil() as u32;
+        for i in first..last {
+            let q = i % 4;
+            let (mut l, mut r) = if q == 0 || q == 3 {
+                (cx, rect.x + rect.w)
+            } else {
+                (rect.x, cx)
+            };
+            let (mut t, mut b) = if q < 2 {
+                (cy, rect.y + rect.h)
+            } else {
+                (rect.y, cy)
+            };
+            for (end, angle) in [(false, from), (true, to)] {
+                if angle <= i as f32 || angle >= (i + 1) as f32 {
+                    continue;
+                }
+                let (sin, cos) = (angle * FRAC_PI_2).sin_cos();
+                // Use the nearest tangent at each end. Only a sweep that
+                // re-enters its first quadrant needs two disjoint clips there.
+                let use_x = if end && last - first == 5 {
+                    let (s, c) = (from * FRAC_PI_2).sin_cos();
+                    s.abs() > c.abs()
+                } else {
+                    sin.abs() > cos.abs()
+                };
+                if use_x {
+                    let x = cx + rx * cos;
+                    if (q >= 2) != end {
+                        l = l.max(x);
+                    } else {
+                        r = r.min(x);
+                    }
+                } else {
+                    let y = cy + ry * sin;
+                    if (q == 0 || q == 3) != end {
+                        t = t.max(y);
+                    } else {
+                        b = b.min(y);
+                    }
+                }
+            }
+            self.clip(Rect::new(l, t, r - l, b - t), |s| {
+                s.shape(rect, shape, color)
+            });
+        }
+    }
 }

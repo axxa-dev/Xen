@@ -11,7 +11,8 @@ struct Press<A> {
     owner: PointerKind,
     origin: Point,
     position: Point,
-    last_y: f32,
+    axis: crate::ScrollAxis,
+    last: f32,
     hit: Option<A>,
     scroll: Option<A>,
     dragged: bool,
@@ -73,13 +74,16 @@ impl<A: Copy + Eq> Input<A> {
         self.mouse = (kind == PointerKind::Mouse).then_some(pos);
         self.focus = scene.control_at(pos.0, pos.1);
         self.keyboard = false;
+        let region = scene.scroll_target_with_axis(pos.0, pos.1);
+        let axis = region.map(|(_, axis)| axis).unwrap_or_default();
         self.down = Some(Press {
             owner: kind,
             origin: pos,
             position: pos,
-            last_y: pos.1,
+            axis,
+            last: axis.coordinate(pos),
             hit: scene.target(pos.0, pos.1),
-            scroll: scene.scroll_target(pos.0, pos.1),
+            scroll: region.map(|(id, _)| id),
             dragged: false,
             scrolled: false,
         });
@@ -92,6 +96,9 @@ impl<A: Copy + Eq> Input<A> {
             }
         }
     }
+    pub fn scroll_position(&self, pos: Point) -> f32 {
+        self.down.as_ref().map_or(pos.1, |p| p.axis.coordinate(pos))
+    }
     pub fn motion(&mut self, kind: PointerKind, pos: Point) -> Option<(A, Scroll)> {
         if kind == PointerKind::Mouse {
             self.mouse = Some(pos);
@@ -101,16 +108,17 @@ impl<A: Copy + Eq> Input<A> {
         if press.owner != kind {
             return None;
         }
+        let at = press.axis.coordinate(pos);
         press.position = pos;
         if !press.dragged {
             if !displaced(press.origin, pos, slop) {
                 return None;
             }
             press.dragged = true;
-            press.last_y += (pos.1 - press.origin.1).clamp(-slop, slop);
+            press.last += (at - press.axis.coordinate(press.origin)).clamp(-slop, slop);
         }
-        let delta = press.last_y - pos.1;
-        press.last_y = pos.1;
+        let delta = press.last - at;
+        press.last = at;
         if delta == 0. {
             return None;
         }
@@ -373,10 +381,11 @@ pub(crate) fn command_key(key: KeyValue<'_>, modifiers: Modifiers) -> Option<Key
 }
 
 #[cfg(any(test, not(target_os = "android")))]
-pub(crate) fn wheel(delta: MouseScrollDelta, scale: f32) -> Option<Scroll> {
+pub(crate) fn wheel(delta: MouseScrollDelta, scale: f32) -> Option<(Point, bool)> {
+    // Normalize both axes once: positive requests content further right or down.
     match delta {
-        MouseScrollDelta::LineDelta(_, y) if y != 0. => Some(Scroll::Lines(-y)),
-        MouseScrollDelta::PixelDelta(p) if p.y != 0. => Some(Scroll::Pixels(-p.y as f32 / scale)),
+        MouseScrollDelta::LineDelta(x, y) => Some(((-x, -y), false)),
+        MouseScrollDelta::PixelDelta(p) => Some(((-p.x as f32 / scale, -p.y as f32 / scale), true)),
         _ => None,
     }
 }
@@ -445,7 +454,7 @@ mod tests {
         let delta = wheel(MouseScrollDelta::LineDelta(0., -1.), 2.);
         assert_eq!(
             input.hovered(&scene).zip(delta),
-            Some((3, Scroll::Lines(1.)))
+            Some((3, ((0., 1.), false)))
         );
         input.press(&scene, mouse, point);
         assert_eq!(input.release(&scene, mouse, point), Some(4));
@@ -726,15 +735,18 @@ mod tests {
     fn mouse_wheel_uses_physical_scale_not_row_height() {
         assert_eq!(
             wheel(
-                MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0., -23.)),
+                MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(12., -23.)),
                 2.
             ),
-            Some(Scroll::Pixels(11.5))
+            Some(((-6., 11.5), true))
         );
         assert_eq!(
             wheel(MouseScrollDelta::LineDelta(0., -1.), 2.),
-            Some(Scroll::Lines(1.))
+            Some(((0., 1.), false))
         );
-        assert_eq!(wheel(MouseScrollDelta::LineDelta(1., 0.), 2.), None);
+        assert_eq!(
+            wheel(MouseScrollDelta::LineDelta(1., 0.), 2.),
+            Some(((-1., 0.), false))
+        );
     }
 }

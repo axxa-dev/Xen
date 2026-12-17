@@ -236,6 +236,21 @@ impl<'a> Label<'a> {
     pub fn measure_in<A>(self, scene: &Scene<A>) -> TextSize {
         self.measure_with(&scene.fallback_fonts)
     }
+
+    /// Measure at the text scale and height limit used when painting. Includes
+    /// the frame's fallbacks, but not any width-dependent shrinking or clipping.
+    pub fn measure_at_height<A>(self, scene: &Scene<A>, height: f32) -> TextSize {
+        self.at_height(scene.text_scale, height).measure_in(scene)
+    }
+
+    fn at_height(mut self, scale: f32, height: f32) -> Self {
+        if scale != 1. {
+            self.size = (self.size * scale).min(height / 1.36);
+            self.min_size = self.min_size.min(self.size).min(10.);
+        }
+        self
+    }
+
     pub(crate) fn measure_with(self, fallbacks: &[Resource]) -> TextSize {
         if self.text.is_empty() {
             return TextSize::default();
@@ -281,10 +296,7 @@ impl<'a> Label<'a> {
 }
 impl<A: Copy> Element<A> for Label<'_> {
     fn paint(mut self, scene: &mut Scene<A>, bounds: Rect) {
-        if scene.text_scale != 1. {
-            self.size = (self.size * scene.text_scale).min(bounds.h / 1.36);
-            self.min_size = self.min_size.min(self.size).min(10.);
-        }
+        self = self.at_height(scene.text_scale, bounds.h);
         let clip = scene.visible(bounds);
         if clip.w <= 0. || clip.h <= 0. || self.text.is_empty() {
             return;

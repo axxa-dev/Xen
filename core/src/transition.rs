@@ -58,6 +58,79 @@ impl Transition {
     }
 }
 
+/// Application-owned linear progress between zero and one. Apply easing to the result.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Progress {
+    forward: bool,
+    position: Duration,
+    duration: Duration,
+    last: Option<Instant>,
+}
+
+impl Progress {
+    /// Start at the chosen endpoint. The default is zero.
+    pub fn new(initial: bool) -> Self {
+        Self {
+            forward: initial,
+            ..Self::default()
+        }
+    }
+
+    /// Advance the old direction up to the scene's instant, then aim at `target`.
+    /// `duration` is the time for the **whole** distance; zero snaps immediately.
+    /// Pass `None` to sample without requesting a frame, e.g. while offscreen.
+    pub fn update<A: Copy>(
+        &mut self,
+        scene: &mut crate::Scene<A>,
+        target: bool,
+        duration: Duration,
+        interval: Option<Duration>,
+    ) -> f32 {
+        if duration.is_zero() {
+            *self = Self::new(target);
+            return f32::from(target);
+        }
+        let now = scene.now();
+        if let Some(last) = self.last {
+            let elapsed = now.saturating_duration_since(last);
+            self.position = if self.forward {
+                self.position.saturating_add(elapsed).min(self.duration)
+            } else {
+                self.position.saturating_sub(elapsed)
+            };
+        }
+        if self.duration != duration {
+            // Preserve the fraction when an application changes the speed mid-leg.
+            self.position = if self.duration.is_zero() {
+                if self.forward {
+                    duration
+                } else {
+                    Duration::ZERO
+                }
+            } else {
+                let fraction = self.position.div_duration_f64(self.duration);
+                Duration::try_from_secs_f64(duration.as_secs_f64() * fraction)
+                    .unwrap_or(duration)
+                    .min(duration)
+            };
+            self.duration = duration;
+        }
+        self.forward = target;
+        let remaining = if target {
+            duration - self.position
+        } else {
+            self.position
+        };
+        self.last = (!remaining.is_zero()).then_some(now);
+        if self.last.is_some()
+            && let Some(step) = interval
+        {
+            scene.request_frame_in(remaining.min(step));
+        }
+        self.position.div_duration_f32(duration)
+    }
+}
+
 impl<A: Copy> crate::Scene<A> {
     /// Smooth progress for an entrance, independent of layout and frame rate.
     /// A zero duration implements reduced motion without scheduling a frame.

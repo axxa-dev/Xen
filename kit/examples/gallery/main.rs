@@ -7,8 +7,9 @@ use xen::{
     Scene, WindowCommand, element, run_with_renderer,
 };
 use xen_kit::{
-    Button, Dialog, Drip, List, PullState, PullSwitch, Segments, Slider, Switch, Tabs, TextField,
-    Theme,
+    Button, Dialog, Drip, Glide, GlideState, List, OverflowLine, PopupPlacement, PopupSide,
+    PullState, PullSwitch, Segments, Slider, Strip, StripState, Switch, Tabs, TextField, Theme,
+    Tooltip, TooltipState,
 };
 
 const OUTPUTS: [&str; 3] = ["Studio", "Headphones", "Stream"];
@@ -38,7 +39,10 @@ enum Action {
     Mode(usize),
     Mix,
     Name,
+    Hint,
     Bank,
+    Shortcuts,
+    Shortcut(usize),
     Preset(usize),
     Review,
     Close,
@@ -66,9 +70,12 @@ struct Gallery {
     name: Editor,
     editing: bool,
     name_state: Name,
+    hint: GlideState,
     list: ListState,
+    shortcuts: StripState,
     preset: usize,
     review: bool,
+    tips: TooltipState<Action>,
     demo: Option<Demo>,
 }
 
@@ -123,7 +130,20 @@ impl Render for Gallery {
         self.editing.then_some((Action::Name, &mut self.name))
     }
 
+    fn focus_changed(&mut self, focused: bool) -> bool {
+        if !focused {
+            self.tips.dismiss();
+        }
+        !focused
+    }
+
     fn event(&mut self, target: Action, event: Event) -> bool {
+        if matches!(
+            event,
+            Event::Press | Event::Hold { .. } | Event::Secondary { .. }
+        ) {
+            self.tips.dismiss();
+        }
         match (target, event) {
             (Action::Pin, Event::Press) => self.pinned = !self.pinned,
             (Action::Monitor, _) => {
@@ -166,8 +186,10 @@ impl Render for Gallery {
                     return false;
                 }
             }
+            (Action::Hint, _) => return OverflowLine::changed(&event, &mut self.hint),
             (Action::Bank, _) => return List::scrolled(&event, &mut self.list),
-            (Action::Preset(index), Event::Press) => self.preset = index,
+            (Action::Shortcuts, _) => return Strip::scrolled(&event, &mut self.shortcuts),
+            (Action::Preset(index) | Action::Shortcut(index), Event::Press) => self.preset = index,
             (Action::Review, Event::Press) => {
                 self.editing = false;
                 self.review = true;
@@ -207,6 +229,27 @@ impl Render for Gallery {
             t,
         );
         (if self.pinned { pin.primary() } else { pin }).paint(s, layout.pin);
+        self.tips
+            .offer(s, Action::Pin, layout.pin, "Keep this mix on the console");
+        let widths = PRESETS.map(|name| t.label(name, t.text).measure_in(s).width + 24.);
+        Strip::new(Action::Shortcuts, &mut self.shortcuts, &widths, 8., 32.)
+            .named("Preset shortcuts")
+            .selected(Some(self.preset))
+            .item(|s, item| {
+                let ink = if item.selected { t.on_accent } else { t.text };
+                let button = Button::new(
+                    Action::Shortcut(item.index),
+                    t.label(PRESETS[item.index], ink).align(Align::Center),
+                    t,
+                );
+                (if item.selected {
+                    button.primary()
+                } else {
+                    button
+                })
+                .paint(s, item.bounds);
+            })
+            .paint(s, r.at(516., 116., 384., 28.));
 
         let left = |y| r.at(80., y, 384., 30.);
         t.strong_label("Output", t.text).paint(s, left(146.));
@@ -257,11 +300,22 @@ impl Render for Gallery {
             .focused(self.editing)
             .paint(s, layout.name);
         let hint = match self.name_state {
-            Name::Empty => "Enter a name to label the mix",
+            Name::Empty => {
+                "Enter a name to label the mix, then press Enter to confirm it before review."
+            }
             Name::Editing => "Press Enter to confirm",
             Name::Confirmed => "Name confirmed",
         };
-        t.label(hint, t.muted).paint(s, left(540.));
+        let glide = Glide {
+            delay: Duration::from_millis(450),
+            dwell: Duration::from_secs(1),
+            speed: 48.,
+            interval: Duration::from_millis(16),
+            ease: |x| x * x * (3. - 2. * x),
+        };
+        OverflowLine::new(Action::Hint, &mut self.hint, hint, glide, 32., t)
+            .resting(t.label("Enter a name to label the mix…", t.muted))
+            .paint(s, left(540.));
         Button::new(
             Action::Review,
             t.strong_label("Review mix", t.on_accent)
@@ -337,6 +391,17 @@ impl Render for Gallery {
                 .on_dismiss(Action::Close)
                 .paint(s, view);
         }
+        if let Some((anchor, text)) =
+            self.tips
+                .finish(s, Duration::from_millis(450), Duration::ZERO)
+        {
+            let placement = PopupPlacement {
+                side: PopupSide::Below,
+                align: Align::End,
+                gap: 8.,
+            };
+            Tooltip::new(anchor, text, placement, (12., 6.), t).paint(s, view.inset(8., 8.));
+        }
         let mut demo = self.demo.take()?;
         demo.frame(self, s, &layout);
         self.demo = Some(demo);
@@ -386,9 +451,12 @@ fn main() -> Result<ExitCode, String> {
         name: Editor::new(InputKind::Text, ""),
         editing: false,
         name_state: Name::Empty,
+        hint: GlideState::default(),
         list: ListState::default(),
+        shortcuts: StripState::default(),
         preset: 0,
         review: false,
+        tips: TooltipState::default(),
         demo: scripted.then(|| Demo::new(result.clone())),
     };
     run_with_renderer(

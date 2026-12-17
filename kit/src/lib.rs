@@ -53,14 +53,39 @@ mod button;
 mod controls;
 mod dialog;
 mod field;
+mod glide;
 mod list;
+mod popup;
 mod slime;
+mod strip;
 mod theme;
+mod tooltip;
 
 pub use button::Button;
 pub use controls::{Slider, Switch, Tabs};
 pub use dialog::Dialog;
 pub use field::TextField;
+pub use glide::{Glide, GlideState, OverflowLine};
 pub use list::{List, ListRow};
+pub use popup::{PopupPlacement, PopupSide};
 pub use slime::{Drip, PullState, PullSwitch, Segments};
+pub use strip::{Strip, StripItem, StripState};
 pub use theme::Theme;
+pub use tooltip::{Tooltip, TooltipState};
+
+// Continuous axis scrolling already accounts for motion. A release-only
+// swipe carries the finger displacement, opposite to the content offset.
+fn horizontal_scroll(event: &xen::Event) -> Option<xen::Scroll> {
+    use xen::{Event, Scroll};
+    let by = match *event {
+        Event::Scroll(by) => by,
+        Event::Swipe { dx } => Scroll::Pixels(-dx),
+        _ => return None,
+    };
+    match by {
+        Scroll::Lines(n) | Scroll::Pixels(n) | Scroll::Pages(n) if !n.is_finite() || n == 0. => {
+            None
+        }
+        _ => Some(by),
+    }
+}

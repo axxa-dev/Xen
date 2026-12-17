@@ -58,6 +58,66 @@ fn partition(extent: f32, gap: f32, n: usize) -> (f32, f32) {
     (size, size + gap)
 }
 
+/// A horizontal cursor for already measured items. Wraps whole items and
+/// advances by the tallest item in each row. No measurement or paint is retained.
+#[derive(Clone, Copy, Debug)]
+pub struct RowFlow {
+    left: f32,
+    width: f32,
+    used: f32,
+    top: f32,
+    height: f32,
+    column_gap: f32,
+    row_gap: f32,
+    occupied: bool,
+}
+
+impl RowFlow {
+    /// Start an empty row at a scene origin, with explicit gaps between items and rows.
+    pub fn new(origin: (f32, f32), width: f32, column_gap: f32, row_gap: f32) -> Self {
+        Self {
+            left: origin.0,
+            top: origin.1,
+            width: width.max(0.),
+            used: 0.,
+            column_gap: column_gap.max(0.),
+            row_gap: row_gap.max(0.),
+            height: 0.,
+            occupied: false,
+        }
+    }
+
+    /// The entire line width, e.g. for measuring a label that needs to wrap.
+    pub fn width(&self) -> f32 {
+        self.width
+    }
+
+    /// Place one item. A width larger than a full line is capped at that width;
+    /// pass the height already measured at the capped width.
+    pub fn place(&mut self, width: f32, height: f32) -> Rect {
+        let width = width.max(0.).min(self.width);
+        let height = height.max(0.);
+        if self.occupied {
+            self.used += self.column_gap;
+            if self.used + width > self.width {
+                self.top += self.height + self.row_gap;
+                self.height = 0.;
+                self.used = 0.;
+            }
+        }
+        let rect = Rect::new(self.left + self.used, self.top, width, height);
+        self.occupied = true;
+        self.used += width;
+        self.height = self.height.max(height);
+        rect
+    }
+
+    /// Bottom of all placed items, or the starting y before the first item. No trailing gap.
+    pub fn bottom(&self) -> f32 {
+        self.top + self.height
+    }
+}
+
 /// Logical commands. An explicit binding shadows automatic list navigation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -89,14 +149,36 @@ pub enum Key {
     BackTab,
 }
 
+/// Direction in which a scroll region measures pointer travel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollAxis {
+    /// Measure up/down motion. The default for [`Scene::on_scroll`].
+    #[default]
+    Vertical,
+    /// Measure left/right motion and prefer horizontal wheel deltas.
+    Horizontal,
+}
+
+impl ScrollAxis {
+    /// The coordinate along this axis, in the same units as the point.
+    pub fn coordinate(self, (x, y): (f32, f32)) -> f32 {
+        match self {
+            Self::Horizontal => x,
+            Self::Vertical => y,
+        }
+    }
+}
+
+pub(super) type ScrollRegion<A> = (Rect, Option<(A, ScrollAxis)>);
+
 /// Positive distances advance towards the end of the document.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Scroll {
-    /// A signed, possibly fractional number of line or row heights.
+    /// A signed, possibly fractional number of line or row steps.
     Lines(f32),
     /// A signed distance in logical scene pixels.
     Pixels(f32),
-    /// A signed, possibly fractional number of viewport heights.
+    /// A signed, possibly fractional number of viewport lengths along the scroll axis.
     Pages(f32),
     /// Jump to the beginning of the content.
     Home,
@@ -116,13 +198,21 @@ impl<A: Copy> Scene<A> {
     }
     /// Register the visible part of `area` for scroll and swipe input independently of pointer hits.
     pub fn on_scroll(&mut self, area: Rect, action: A) {
+        self.on_scroll_axis(area, action, ScrollAxis::Vertical);
+    }
+    /// Like [`Self::on_scroll`], choosing the axis of drag and wheel motion.
+    pub fn on_scroll_axis(&mut self, area: Rect, action: A, axis: ScrollAxis) {
         let visible = self.clip.intersect(area);
         if visible.w > 0. && visible.h > 0. {
-            self.scrolls.push((visible, Some(action)));
+            self.scrolls.push((visible, Some((action, axis))));
         }
     }
     /// Find the last scroll registration covering this logical point. A shield or miss returns `None`.
     pub fn scroll_target(&self, x: f32, y: f32) -> Option<A> {
+        self.scroll_target_with_axis(x, y).map(|(id, _)| id)
+    }
+    /// The winning scroll target and its axis, respecting clips and shields.
+    pub fn scroll_target_with_axis(&self, x: f32, y: f32) -> Option<(A, ScrollAxis)> {
         self.scrolls
             .iter()
             .rev()
@@ -161,7 +251,7 @@ impl<A: Copy> Scene<A> {
         self.scrolls
             .iter()
             .enumerate()
-            .any(|(i, (_, a))| *a == Some(action) && self.scroll_visible(i))
+            .any(|(i, (_, a))| a.is_some_and(|(id, _)| id == action) && self.scroll_visible(i))
     }
     /// Return the identity of the sole scroll registration not fully shielded.
     /// Multiple registrations count separately even when their identities match.
@@ -173,11 +263,11 @@ impl<A: Copy> Scene<A> {
             .rev()
             .filter_map(|(i, (_, a))| a.filter(|_| self.scroll_visible(i)));
         let first = targets.next()?;
-        targets.next().is_none().then_some(first)
+        targets.next().is_none().then_some(first.0)
     }
 }
 
-/// Model-owned scroll position for uniform rows. Use f64 until positions become
+/// Model-owned scroll position for measured content or uniform rows. Use f64 until positions become
 /// viewport-relative so subpixel input works even near the end of a long list.
 #[derive(Debug, Default)]
 pub struct ListState {
@@ -197,6 +287,10 @@ impl ListState {
             Scroll::Pages(pages) => self.offset + f64::from(pages) * self.height,
             Scroll::Pixels(px) => self.offset + f64::from(px),
         };
+        self.move_to(next)
+    }
+
+    fn move_to(&mut self, next: f64) -> bool {
         if !next.is_finite() {
             return false;
         }
@@ -206,20 +300,67 @@ impl ListState {
         changed
     }
 
-    fn fit(&mut self, view: Rect, extent: f64, step: f32) -> bool {
+    /// Current distance from the beginning of the content, in logical units.
+    pub fn offset(&self) -> f32 {
+        self.offset as f32
+    }
+
+    /// Last position that fills the viewport, or zero when everything fits.
+    pub fn limit(&self) -> f32 {
+        self.end as f32
+    }
+
+    /// Move to a measured position, clamped to the fitted range. Returns whether it moved.
+    pub fn scroll_to(&mut self, offset: f32) -> bool {
+        self.move_to(offset.into())
+    }
+
+    /// Jump to the first matching content-local anchor. Missing keys leave the position alone.
+    pub fn scroll_to_anchor<K: Eq>(&mut self, anchors: &[(K, f32)], key: &K) -> bool {
+        anchors
+            .iter()
+            .find(|(k, _)| k == key)
+            .is_some_and(|(_, y)| self.scroll_to(*y))
+    }
+
+    /// Scroll the least distance that contains a measured span. Align an oversized
+    /// item to the start; ignore empty, inverted and non-finite spans.
+    pub fn reveal(&mut self, span: std::ops::Range<f32>) -> bool {
+        let (start, end) = (f64::from(span.start), f64::from(span.end));
+        if !start.is_finite() || !end.is_finite() || end <= start {
+            return false;
+        }
+        if start < self.offset || end - start >= self.height {
+            self.move_to(start)
+        } else if end > self.offset + self.height {
+            self.move_to(end - self.height)
+        } else {
+            false
+        }
+    }
+
+    /// Set the viewport length, measured extent and wheel line step before an
+    /// absolute jump. Returns true for valid geometry, clamping the old position.
+    /// A zero viewport during surface recreation preserves the previous range.
+    pub fn fit(&mut self, viewport: f32, extent: f32, line: f32) -> bool {
+        self.fit_range(viewport, extent.into(), line, false)
+    }
+
+    fn fit_range(&mut self, viewport: f32, extent: f64, step: f32, uniform: bool) -> bool {
         if !step.is_finite()
             || step <= 0.
-            || !view.h.is_finite()
-            || view.h <= 0.
+            || !viewport.is_finite()
+            || viewport <= 0.
             || !extent.is_finite()
+            || extent < 0.
         {
             return false;
         }
-        if self.step > 0. && self.step != f64::from(step) {
+        if uniform && self.step > 0. && self.step != f64::from(step) {
             self.offset = self.offset / self.step * f64::from(step);
         }
         self.step = step.into();
-        self.height = view.h.into();
+        self.height = viewport.into();
         self.end = (extent - self.height).max(0.);
         self.offset = self.offset.min(self.end);
         true
@@ -236,7 +377,7 @@ impl ListState {
         action: A,
         draw: impl FnOnce(&mut Scene<A>, Rect),
     ) {
-        if !self.fit(view, height.into(), line) || height <= 0. {
+        if !self.fit(view.h, height, line) || height <= 0. {
             return;
         }
         let body = Rect::new(view.x, view.y - self.offset as f32, view.w, height);
@@ -262,7 +403,7 @@ impl ListState {
             *self = Self::default();
             return;
         }
-        if !self.fit(view, count as f64 * f64::from(step), step) {
+        if !self.fit_range(view.h, count as f64 * f64::from(step), step, true) {
             return;
         }
         scene.clip(view, |scene| {

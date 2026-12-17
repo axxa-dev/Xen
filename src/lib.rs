@@ -79,6 +79,60 @@ impl Redraw {
     }
 }
 
+/// Application-owned replies for one current request. A request may report
+/// progress and completion. Starting another discards even unread old results.
+pub struct Replies<T>(Option<std::sync::mpsc::Receiver<T>>);
+
+impl<T> Default for Replies<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<T> Replies<T> {
+    /// Replace the current request and get a callback suitable for a worker.
+    /// Each successful send publishes the value before asking for a frame.
+    /// The callback neither borrows the model nor keeps a window alive.
+    pub fn start(
+        &mut self,
+        redraw: Option<&Redraw>,
+    ) -> impl Fn(T) + Clone + Send + Sync + 'static + use<T>
+    where
+        T: Send + 'static,
+    {
+        let (send, receive) = std::sync::mpsc::channel();
+        self.0 = Some(receive);
+        let redraw = redraw.cloned();
+        move |value| {
+            if send.send(value).is_ok()
+                && let Some(redraw) = &redraw
+            {
+                redraw.request();
+            }
+        }
+    }
+
+    /// Take one pending result without waiting. Drain until `None` in each
+    /// frame, since several arrivals can share a single wake.
+    pub fn take(&mut self) -> Option<T> {
+        use std::sync::mpsc::TryRecvError;
+        match self.0.as_ref()?.try_recv() {
+            Ok(value) => Some(value),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                self.cancel();
+                None
+            }
+        }
+    }
+
+    /// Discard this request's queue. Future callbacks for it do not wake the host.
+    /// This does not cancel the underlying work or retract a wake already requested.
+    pub fn cancel(&mut self) {
+        self.0 = None;
+    }
+}
+
 #[test]
 fn redraw_does_not_keep_a_closed_loop_alive() {
     use std::sync::{Arc, mpsc};

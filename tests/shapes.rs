@@ -127,3 +127,67 @@ fn a_shape_is_covered_again_for_the_pixels_of_each_size_and_cut_by_the_clip() {
     assert_eq!(at(&pixels, SIDE, 20, 32), 0xff_ffff);
     assert_eq!(at(&pixels, SIDE, 44, 32), 0);
 }
+
+#[test]
+fn a_clockwise_ring_keeps_its_mask_as_the_tip_moves() {
+    use std::f32::consts::{FRAC_PI_2 as quarter, TAU};
+    let whole = Rect::new(0., 0., 64., 64.);
+    let ring = Shape::builder(whole)
+        .stroke(&Outline::new().circle(32., 32., 24.), Stroke::round(6.))
+        .build();
+    let arc = |start, sweep| scene(|s| s.shape_arc(whole, &ring, 0xffffff, 24., start, sweep));
+    let mut raster = Raster::new();
+    let full = drawn(&mut raster, &arc(-quarter, TAU), 1);
+    for (turn, lit) in [
+        (0., [true; 4]),
+        (0.25, [false, true, true, true]),
+        (0.5, [false, false, true, true]),
+        (0.75, [false, false, false, true]),
+        (1., [false; 4]),
+    ] {
+        let frame = arc(-quarter + turn * TAU, (1. - turn) * TAU);
+        let pixels = drawn(&mut raster, &frame, 1);
+        assert_eq!(
+            [(49, 15), (49, 49), (15, 49), (15, 15)].map(|(x, y)| at(&pixels, SIDE, x, y) != 0),
+            lit
+        );
+        assert_eq!(at(&pixels, SIDE, 32, 32), 0);
+        assert_eq!(raster.stats().atlas_bytes, 0);
+        assert!(
+            pixels
+                .iter()
+                .zip(&full)
+                .all(|(p, original)| *p == 0 || p == original)
+        );
+    }
+    let cut = scene(|s| {
+        s.clip(whole.band(0., 32.), |s| {
+            s.shape_arc(whole, &ring, 0xffffff, 24., -quarter * 0.5, quarter)
+        })
+    });
+    let p = drawn(&mut raster, &cut, 1);
+    assert_eq!(at(&p, SIDE, 54, 23), 0xffffff);
+    assert_eq!(at(&p, SIDE, 41, 10), 0);
+    assert_eq!(at(&p, SIDE, 54, 41), 0);
+    for invalid in [0., -1., f32::NAN, f32::INFINITY] {
+        assert!(arc(0., invalid).primitives.is_empty());
+    }
+}
+
+#[test]
+fn a_partial_arc_ending_near_six_keeps_the_outer_edge_until_the_tip() {
+    let view = Rect::new(0., 0., 64., 64.);
+    let ring = Shape::builder(view)
+        .stroke(&Outline::new().circle(32., 32., 24.), Stroke::round(6.))
+        .build();
+    let arc = scene(|s| s.shape_arc(view, &ring, 0xffffff, 24., 0., 80_f32.to_radians()));
+    let mut raster = Raster::new();
+    let p = drawn(&mut raster, &arc, 1);
+    assert_eq!(at(&p, SIDE, 39, 56), 0xffffff);
+    assert_eq!(at(&p, SIDE, 33, 54), 0);
+    raster.prepare(&arc, 1.5);
+    let mut scaled = vec![0; 96 * 96];
+    raster.software(&mut scaled, 96, 96);
+    assert_eq!(at(&scaled, 96, 59, 84), 0xffffff);
+    assert_eq!(at(&scaled, 96, 50, 82), 0);
+}

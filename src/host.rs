@@ -121,6 +121,8 @@ enum Interaction<A> {
     Move(PointerKind, Point),
     Release(PointerKind, Point),
     Leave(PointerKind, Option<Point>),
+    #[cfg(any(test, target_os = "android"))]
+    AndroidWheel(Point, Point),
     Command(Command<A>),
 }
 
@@ -733,11 +735,21 @@ impl<T: Render> Host<T> {
     }
 
     #[cfg(not(target_os = "android"))]
-    fn wheel(&mut self, delta: (f32, f32), precise: bool, scroll: Option<Scroll>) -> bool {
+    fn wheel(&mut self, delta: Point, precise: bool) -> bool {
         self.sync_targets();
-        // A region that asked for the wheel is offered it first, on both axes; what it declines scrolls.
-        if let Some(point) = self.input.mouse
-            && let Some(target) = self.scene.wheel_target(point.0, point.1)
+        let Some(point) = self.input.mouse else {
+            return false;
+        };
+        let handled = self.wheel_at(point, delta, precise);
+        if handled {
+            self.pending_scroll = PendingScroll::Wheel;
+        }
+        handled
+    }
+
+    // Both native routes offer raw travel first, then project it once onto the scroll region.
+    fn wheel_at(&mut self, point: Point, delta: Point, precise: bool) -> bool {
+        if let Some(target) = self.scene.wheel_target(point.0, point.1)
             && self.app.event(
                 target,
                 Event::Wheel {
@@ -750,23 +762,27 @@ impl<T: Render> Host<T> {
         {
             self.input.cancel_press();
             self.refresh_feedback();
-            self.pending_scroll = PendingScroll::Wheel;
             return true;
         }
-        scroll.is_some_and(|scroll| self.wheel_scroll(scroll))
-    }
-    #[cfg(not(target_os = "android"))]
-    fn wheel_scroll(&mut self, delta: Scroll) -> bool {
-        self.sync_targets();
-        let Some(target) = self.input.hovered(&self.scene) else {
+        let Some((id, axis)) = self.scene.scroll_target_with_axis(point.0, point.1) else {
             return false;
+        };
+        let distance = if axis == ScrollAxis::Horizontal && delta.0 != 0. {
+            delta.0
+        } else {
+            delta.1
+        };
+        if distance == 0. || !distance.is_finite() {
+            return false;
+        }
+        let by = if precise {
+            Scroll::Pixels(distance)
+        } else {
+            Scroll::Lines(distance)
         };
         self.input.cancel_press();
         self.refresh_feedback();
-        if self.app.event(target, Event::Scroll(delta)) {
-            self.pending_scroll = PendingScroll::Wheel;
-        }
-        true
+        self.app.event(id, Event::Scroll(by))
     }
     #[cfg(not(target_os = "android"))]
     fn keyboard_input(&mut self, event: &KeyEvent) -> Option<Command<T::Action>> {
@@ -889,6 +905,11 @@ impl<T: Render> Host<T> {
                 }
                 None
             }
+            #[cfg(any(test, target_os = "android"))]
+            Interaction::AndroidWheel(..) => {
+                self.disarm_hold();
+                None
+            }
             Interaction::Command(_) => {
                 self.disarm_hold();
                 None
@@ -940,14 +961,18 @@ impl<T: Render> Host<T> {
         }
         let cmd = match event {
             Interaction::Press(kind, pos) => {
-                let under = self.scene.scroll_target(pos.0, pos.1);
-                let stop = self.input.kinetic.begin(at, pos.1, under);
                 match self.pending_scroll {
                     PendingScroll::Drag => self.draw()?,
                     #[cfg(not(target_os = "android"))]
                     PendingScroll::Wheel => self.sync_targets(),
                     PendingScroll::None => {}
                 }
+                let under = self.scene.scroll_target_with_axis(pos.0, pos.1);
+                let at_axis = under.map_or(pos.1, |(_, axis)| axis.coordinate(pos));
+                let stop = self
+                    .input
+                    .kinetic
+                    .begin(at, at_axis, under.map(|(id, _)| id));
                 if stop && matches!(kind, PointerKind::Touch(_)) {
                     // A touch arrests a fling; it must not activate a control
                     // sliding under the finger. A subsequent drag still works.
@@ -999,7 +1024,8 @@ impl<T: Render> Host<T> {
                     && self.app.event(a, Event::Scroll(delta))
                 {
                     if matches!(kind, PointerKind::Touch(_)) {
-                        self.input.kinetic.moved(at, pos.1, a);
+                        let at_axis = self.input.scroll_position(pos);
+                        self.input.kinetic.moved(at, at_axis, a);
                     }
                     self.pending_scroll = PendingScroll::Drag;
                     self.request_redraw();
@@ -1052,6 +1078,15 @@ impl<T: Render> Host<T> {
                     return Ok(());
                 };
                 Command::Activate(action)
+            }
+            #[cfg(any(test, target_os = "android"))]
+            Interaction::AndroidWheel(point, (x, y)) => {
+                // Android HSCROLL is positive right, VSCROLL is positive up.
+                return if self.wheel_at(point, (x, -y), false) {
+                    self.draw()
+                } else {
+                    Ok(())
+                };
             }
             Interaction::Command(cmd) => cmd,
         };
@@ -1474,14 +1509,9 @@ impl<T: Render> Host<T> {
                 ..
             } => self.dispatch(Interaction::Move(source.into(), at(position))),
             WindowEvent::MouseWheel { delta, .. } => {
-                use winit::event::MouseScrollDelta as Delta;
-                // The sign of a scroll: positive asks for what is further right and further down.
-                let (travel, precise) = match delta {
-                    Delta::LineDelta(x, y) => ((-x, -y), false),
-                    Delta::PixelDelta(p) => ((-p.x as f32 / scale, -p.y as f32 / scale), true),
-                    _ => return Ok(()),
-                };
-                self.wheel(travel, precise, wheel(delta, scale));
+                if let Some((travel, precise)) = wheel(delta, scale) {
+                    self.wheel(travel, precise);
+                }
                 Ok(())
             }
             WindowEvent::PinchGesture { delta, phase, .. } => {

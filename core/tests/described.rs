@@ -139,7 +139,7 @@ fn describing_does_not_change_primitives_or_event_routes() {
         let [
             Primitive::Quad {
                 rect,
-                radius,
+                radii,
                 color,
                 clip,
                 ..
@@ -166,7 +166,7 @@ fn describing_does_not_change_primitives_or_event_routes() {
             panic!("unexpected painting");
         };
         let primitives = (
-            (*rect, *radius, *color, *clip),
+            (*rect, *radii, *color, *clip),
             (
                 *x,
                 *y,

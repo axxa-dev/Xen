@@ -9,7 +9,7 @@ What each concept means and what the engine guarantees. The reasons are in `deci
 | State | Application model | Application | As long as the application runs |
 | Frame | One composition of the scene from state | Engine requests, application composes | Until the next composition |
 | Scene | Primitives + interaction map, in logical coordinates | Engine (reused memory) | One frame |
-| Primitive | `Quad`, `Text`, `Image`, `Goo`, each with its own clip | Scene | One frame |
+| Primitive | A clipped `Quad`, `Text`, `Image`, `Surface`, `Shape` or `Goo`, or an ordered layer boundary | Scene | One frame |
 | Element | Value that paints and declares its interactions | Whoever constructs it | Consumed at paint time |
 | Component | Function or structure that composes elements | Its author, in any crate | Composition takes place within a frame; the application chooses the structure’s lifetime |
 | Identity | `Copy + Eq` value naming a target | Application | Stable across frames |
@@ -24,10 +24,11 @@ What each concept means and what the engine guarantees. The reasons are in `deci
 ## Coordinates, colors, time
 
 - Coordinates are logical: origin at the top left, `y` increases downward, the unit is independent of screen density. System scale applies once during preparation.
-- `ui_scale` is the zoom requested by the application. `text_scale` applies automatically only when painting a `Label`; when it differs from 1, the available height limits the font size and the minimum threshold can be lowered to at most 10 logical units.
-- Colors are opaque 24-bit RGB. Transparency is expressed through images with non-premultiplied alpha.
+- `ui_scale` is the zoom requested by the application. `Label::paint` and `measure_at_height` apply `text_scale`; when it differs from 1, the available height limits the font size and the minimum threshold can be lowered to at most 10 logical units. Natural `measure` and `measure_in` stay unscaled.
+- Ink colors are opaque 24-bit RGB. Use a veil for a translucent fill or `Scene::opacity` for a group. Pictures carry straight alpha, live surfaces premultiplied alpha.
 - The scene provides a shared instant through `scene.now()`; the caller explicitly passes it to `Transition::update`.
 - Until reset, the scene retains the shortest delay requested through `request_frame_in(delay)`, including inertia and the request returned by `Render::render`. The host schedules the deadline at least 8 ms after the frame timestamp, if representable.
+- `Progress::new(initial).update(scene, target, duration, interval)` reads only the scene instant. Keep the value between frames. True moves toward one, false toward zero. A reversal samples the old direction first; the return takes just the fraction of a full traversal already covered. A changed duration preserves position, zero snaps. `Some(step)` schedules the lesser of the step and the remaining travel; `None` samples without a deadline. Easing belongs to the caller.
 
 ## Order and clipping
 
@@ -41,7 +42,9 @@ What each concept means and what the engine guarantees. The reasons are in `deci
 - `element(|scene, bounds| …)` creates an element from a closure.
 - An element neither knows its parent nor chooses its bounds; it receives them.
 - Layout is rectangle arithmetic (`Rect::inset`, `columns`, `rows`, `band`). There is no separate measurement pass.
+- `RowFlow::new((x, y), width, column_gap, row_gap)` lays out measured rectangles without a tree. `place(width, height)` keeps an exact fit on its row, clamps oversized widths, and wraps whole items after the tallest preceding item. `bottom()` includes no trailing gap. Measure oversized content at `width()` before placing it.
 - A long list composes only rows intersecting the visible area (`ListState`).
+- For mixed sections call `ListState::fit(viewport_length, content_length, line_step)` before an absolute jump and `content` to draw. Fit returns validity, not movement. A zero viewport or invalid measurement leaves the old range intact. `offset()` and `limit()` are logical distances. `scroll_to` clamps a local position; `scroll_to_anchor(&[(key, offset)], &key)` uses the first match; `reveal(start..end)` makes a span visible with minimal movement, aligning its start if oversized. These return whether the position changed. Missing keys, nonfinite positions and empty spans do not move it. Only uniform `paint` rescales the position by the new row stride.
 - Standard components are optional. `xen-kit` uses only the public API of `xen-ui`. `Feedback` stays in `xen-scene`. An application can compose its own control with `on_press`, feedback and an interaction shield.
 
 ### Standard components (`xen_kit`)
@@ -58,11 +61,23 @@ The application owns the model and supplies stable actions (`A: Copy + Eq`). Pai
 | `Tabs::new(labels: &'a [&'a str], selected: usize, theme: &'a Theme) -> Self` | At composition: `.on_select<A: Copy + Eq>(self, action: impl FnMut(usize) -> A) -> impl Element<A>` binds each tab’s index to its own press action. The mapper runs exactly once per visible tab, in ascending order, while painting. |
 | `TextField::new(id: A, editor: &'a mut Editor, theme: &'a Theme) -> Self` | A press requests activation. At input, `TextField::changed<'a>(event: &Event, editor: &'a Editor) -> Option<&'a str>` and `TextField::submitted<'a>(event: &Event, editor: &'a Editor) -> Option<&'a str>` borrow the current text on `Input::Type` and `Input::Submit` respectively. |
 | `List::new(id: A, state: &'a mut ListState, count: usize, row_height: f32, theme: &'a Theme) -> Self` | Both. Finish with `.row(self, paint: impl FnMut(&mut Scene<A>, ListRow<A>)) -> impl Element<A>`; `ListRow` carries `index`, `bounds`, `selected` and `action`. Rows are passive by default: the list clips, scrolls and calls the painter, and registers no target and paints no fill per row. Every visible row is described as a `ListItem` named by what it paints, with a target only when selectable. `.on_select<F: FnMut(usize) -> A>(self, action: F)` makes rows selectable: one press target per visible row, hover and selection fills, and the resolved identity in `ListRow::action`; the mapper runs exactly once per visible row, in ascending order. For the separate scroll identity, `List::scrolled(event: &Event, state: &mut ListState) -> bool` reports whether the position changed. |
+| `Strip::new(id, &mut StripState, widths, gap, line_step)` | `.item(paint)` gives each visible `StripItem` once in order with unclipped bounds and a selection flag. Child controls own their identities. `.selected(Some(index))` reveals on a change of index, measured span or viewport, not every frame. `.named` gives the list a stable name. `Strip::scrolled(&event, &mut state)` consumes changes from scrolling or a release-only swipe. A strip that fits has no scroll registration. |
+| `OverflowLine::new(id, &mut GlideState, text, glide, line_step, theme)` | `OverflowLine::changed(&event, &mut state)` handles activation, hover departure and scrolling. Only an overflowing line registers a control. Hover or keyboard focus repeats, a tap makes one trip; `.automatic(true)` repeats without either. `.resting(label)` replaces the idle caption without losing the full accessible name. `.reduced_motion(true)` stops animation but retains manual input. |
 | `Dialog::new(panel: Rect, content: E, theme: &'a Theme) -> Self` | An `Element<A>` on its own for `E: Element<A>`. Give it `.named(..)`. Paint it last over the whole view. It uses `Scene::modal` and by default registers no dismissal. At composition, `.on_dismiss<A: Copy>(self, action: A) -> impl Element<A>` binds both a backdrop press outside the panel and `Key::Back` to the action. |
 
 For a text field, pass `.focused(true)` while editing and expose that same editor and identity through `Render::editor`. A focus ring alone does not activate the editor. On every paint, even when inactive, the field copies the theme’s shared `regular` face into `Editor::typeface`. A theme with `regular: None` clears a previous face and restores the frame chain. The editor keeps this choice between frames for caret measurement and pointer placement. Password masking still uses the editor’s password rules.
 
 For disabled content, wrap the whole component in `Scene::inert` if it has no enabled switch. For a list, `.selected(Some(index))` marks the selection; the row painter receives only visible rows. Nested controls take priority over a row press.
+
+For `Strip` and `OverflowLine` pass a positive finite wheel step. A strip with an invalid step is omitted; a line with an invalid step paints without interaction. Only visible items are visited. The step is independent of page movement, which uses the viewport width.
+
+`PopupPlacement { side, align, gap }.place(anchor, (width, height), usable)` positions a measured panel in an already-inset rectangle. Prefer the requested side if it fits or the two sides tie; otherwise flip to the roomier side. Preserve the gap, cap size, try opposite horizontal edge alignment before shifting, and shift centered panels without changing alignment policy. No available space gives empty bounds. This is geometry, not a window or an interaction shield (D-0026).
+
+`Glide::sample(scene, started, overflow, once)` gives an offset to subtract from the origin of a clipped label inside an existing control. It installs no input. Delay, average speed, dwell, easing and maximum moving-frame interval are arguments. A single trip ends at the original position after the outward leg, far-end dwell and return. Repeating motion also rests at the origin. Waiting requests only a deadline. An invalid speed, no overflow or a finished trip returns `None` with no new request.
+
+For standalone lines, manual scrolling starts at the displayed offset and stops automatic movement. A fresh activation restarts the trip; interactive hover/focus loss rewinds the line. In automatic mode the manual position outlives hover. Fitting or fully clipped content resets. Call `GlideState::finish_frame` once per frame when items can be omitted entirely and `reset` if repurposing the same state. Use `Tooltip` or a temporarily wrapped row for static held disclosure.
+
+`TooltipState::offer(scene, id, anchor, text)` associates an existing control with text and its visible anchor. Keyboard focus wins over hover. Call `finish(scene, hover_delay, focus_delay)` once after controls, including when none were offered. A change of identity or text starts a new delay; moving the anchor does not. A missing or removed target clears the offer. A pressed control or `dismiss()` suppresses the current caption until a fresh activation. Forward activations between frames and window focus loss to `dismiss`. Paint the returned anchor and text outside control clips with `Tooltip::new(anchor, text, placement, padding, theme)` or a custom passive painter. `.label` accepts pre-wrapped content. The panel describes the original text but never registers a hit, Tab stop, wheel region or shield.
 
 ## Interactions
 
@@ -71,6 +86,7 @@ For disabled content, wrap the whole component in `Scene::inert` if it has no en
 | `scene.hit(rectangle, id)` | `press`, pointer only | no |
 | `scene.control(rectangle, id)` | `press`, pointer and keyboard | yes |
 | `scene.on_scroll(rectangle, id)` | `scroll`, `swipe` | no |
+| `scene.on_scroll_axis(rectangle, id, axis)` | `scroll` and `swipe`; opt in to `ScrollAxis::Horizontal` | no |
 | `scene.on_key(key, id)` | `press` from a key | no |
 | `element.on_press(id)` | wrapper around `control` | yes |
 | `scene.on_wheel(rectangle, id)` | `wheel`, offered before any scroll region | no |
@@ -86,7 +102,7 @@ For disabled content, wrap the whole component in `Scene::inert` if it has no en
 D-0004 defines target resolution, press phases, capture and cancellation. In brief:
 
 1. Pointer and scroll targets are resolved separately in reverse paint order. The first matching registration wins; a shield stops the search without selecting a target, including for the wheel.
-2. For a pointer, `press` fires once, on release over the same target. A Euclidean distance strictly greater than 8 logical units from the press point cancels activation; when movement crosses the threshold, up to 8 units of accumulated vertical displacement are ignored once. From the keyboard, `press` fires on key down without repeat.
+2. A pointer presses once on release over the same target. Moving farther than `Gestures::slop` (default 8 logical units) cancels activation. The scroll region at the origin chooses the coordinate projected for slop subtraction, movement and momentum. `on_scroll` is vertical. After `on_wheel` declines, a horizontal region uses the x delta if present, otherwise y. A vertical one uses only y. Keyboard activation occurs on key down without repeat.
 3. A captured gesture becomes at most one of `press`, `drag`, `scroll`, `swipe`.
 4. A target that disappears from the scene loses hover, press, focus and capture.
 
@@ -102,6 +118,7 @@ The host computes `Feedback` from the previous interaction map. After compositio
 A scene can say what a group of primitives *is* (D-0015). Describing never changes painting, hit testing or events.
 
 - `scene.describe(Description::new(role, bounds).target(id).value(v).name("…"), |scene| paint)` records one region around what the closure paints. Nested calls record their parent.
+- `Role::Link` distinguishes an actionable reference from a button or a text caption. Register `scene.control(bounds, id)` inside the description for pointer and keyboard activation. A link does not navigate by itself.
 - The name defaults to the text painted inside the region, labels joined by one space in paint order. `name(..)` overrides it. A region that paints no text and has no explicit name has an empty name.
 - Text painted inside a `Role::TextField` region never contributes to a default name, its own or an enclosing region's. Field content is not recorded.
 - `Value` is `None`, `On(bool)`, `Selected(bool)` or `Number { value, min, max }`.
@@ -218,6 +235,7 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 
 ## Veils
 
+- `Scene::quad` and `Scene::veil` take a single radius or four radii `[top_left, top_right, bottom_right, bottom_left]`. Each is clamped between zero and half the shorter side. The resulting `Primitive::Quad` has one `Radii` value; clipping never moves a corner and translucent pixels are covered once, including at the internal joins (D-0025).
 - `Scene::veil(rect, radius, color, opacity)` is a quad that lets what is under it show through: a scrim over a page, a pressed or disabled look, a shadow. `opacity` runs from zero (nothing is drawn, and no primitive is kept) to one (the same as `Scene::quad`). Rounded corners are softened by the same opacity.
 - A frame made only of opaque, square quads is still drawn by the opaque pipeline; one veil in it uses the blending one for that frame.
 
@@ -243,6 +261,7 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 - The engine covers the destination's own pixels at the scale of the frame, so a shape is as sharp at 2× as at 1×. The destination is placed on whole pixels. Coverage is made once per shape and pixel size and kept with the glyphs; a new size makes a new mask, so a shape that is resized every frame pays for each size. Shapes of one frame may overlap: each is its own ink, and coverage within one shape is a union.
 - A line's width is in the shape's units and scales with it. A width that is not above zero adds no part, and a shape with no part draws nothing and adds no primitive.
 - `Shape` values are identities: clones share the drawing and its cache. Build a shape once and keep it; building the same outlines again every frame makes a new identity and a new mask each time.
+- `Scene::shape_arc(rect, &ring, color, radius, start, sweep)` reveals a centered circular stroke. Angles are clockwise radians from the positive x axis; radius is in shape units. The shape and its destination stay fixed as disjoint quadrant clips move. Partial ends use straight, axis-aligned cuts through the centerline, not a sector mask or new round caps. A sweep of at least one turn draws the whole shape; nonpositive or nonfinite sweeps draw nothing.
 - `xen-svg` reads an SVG file into one shape of one ink. Colours, opacity, gradients, text, pictures and filters are not kept, and reading opens no other file.
 
 ## Text and editing
@@ -256,6 +275,7 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 - Text does not wrap by itself. `Typeface::wrap(text, size, width)` returns the text with a line break wherever its words would pass `width`: breaks already there are kept, a line breaks at a space, and a word wider than the column alone breaks between its letters. Text that fits comes back borrowed. It measures the face’s own advances, without the frame’s fallbacks; a label of the result is measured and painted like any text with line breaks.
 - Text is not cut by itself either. `Typeface::clamp(text, size, width, lines)` wraps as `wrap` does and keeps `lines` lines, at least one: where text is left over, the last line kept ends in an ellipsis and loses letters from its end until both stand in `width`. Text that stands in `lines` lines is returned as `wrap` returns it, borrowed when nothing was wrapped.
 - Use `Label::measure_in(&scene)` to include fallback advances registered so far, as alignment and shrinking do when painting. An ordinary `Editor` uses the fallbacks from `Editor::paint` to measure prefixes for selection, caret placement and hit testing.
+- `Label::measure_at_height(&scene, height)` includes the frame chain and applies the same text scale and height limit as painting. It reports natural advances before width-dependent shrinking. Use the original slot height, not its clipped height, to measure horizontal travel.
 - `Render::editor(&mut self) -> Option<(Self::Action, &mut Editor)>` pairs the application’s active field with its stable identity. Return `None` when inactive. The host sends `event(target, Event::Input(input))` to that identity; no hit registration is needed for these notifications.
 - Read the current text, selection and composition on `Input::Type`; do not insert the text a second time. Rust offsets are UTF-8 bytes. `Submit`, `Cancel`, `Next`, `Previous` and `Complete` express intent; the application decides what to do. `Blur` precedes dispatch of an outside press, navigation focus transfer or notification of keyboard focus loss. `Dismiss` reports closure of the platform keyboard, not a request to discard the value. It can follow a `Submit` produced by the same platform action; the submission is delivered first.
 - Use `Editor::paint` for ordinary fields. For `InputKind::Draft` and `Direct`, `painted()` is true: the consumer paints the text, selection and caret. The platform supplies input without a visible field or native pointer handling. A draft preserves multiline paste; Shift+Enter inserts a break and Enter requests submission. For a direct stream, take committed text with `Editor::drain`; it excludes pending composition and resets the buffer and selection.
@@ -266,6 +286,7 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 ## Host and surface
 
 - Application state outlives the window, and the window outlives the surface. Suspension, resizing and surface loss do not reset the model.
+- `Replies<T>::start(Option<&Redraw>)` installs one current, nonblocking reply queue and returns a cloneable thread-safe callback. Each successful publication can wake the window. Drain with `while let Some(value) = replies.take()`, as multiple messages can share one frame. Restart, `cancel` or drop discards unread values and disconnects old callbacks. It cannot stop the work or retract a wake already requested. Without a redraw handle, results queue normally without requesting a frame.
 - Redraw requests coalesce. A `Redraw` from another thread requests a frame; it carries no data.
 - The desktop examples default to `Renderer::Auto`: Vulkan → OpenGL ES → software, skipping detected software GPU adapters. An explicit backend argument is strict (`Renderer::Exact`), as is `run`. Only `run_with_renderer` lets the application opt into `Auto` or `Prefer` for startup; `Prefer` starts at the named backend and can fall back to a later one.
 

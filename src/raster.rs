@@ -556,23 +556,40 @@ impl Raster {
                 }
                 Primitive::Quad {
                     rect,
-                    radius,
+                    radii,
                     color,
                     opacity,
                     clip,
                 } => {
                     let rect = edges(rect, scale);
-                    let max_radius = (rect[2] - rect[0]).min(rect[3] - rect[1]) * 0.5;
-                    let radius = (radius * scale).min(max_radius);
+                    let [l, t, r, b] = rect;
+                    let max = (r - l).min(b - t) * 0.5;
+                    let scaled = radii.0.map(|v| {
+                        let v = (v * scale).min(max);
+                        if v > 0.5 { v } else { 0. }
+                    });
                     let shown = (opacity.clamp(0., 1.) * 255.).round() as u32;
-                    if shown > 0 {
-                        self.push_veiled(
-                            rect,
-                            edges(clip, scale),
-                            (color & 0x00ff_ffff) | ((255 - shown) << 24),
-                            if radius > 0.5 { radius } else { 0.0 },
-                            [0; 2],
-                        );
+                    if shown == 0 {
+                        continue;
+                    }
+                    let color = (color & 0x00ff_ffff) | ((255 - shown) << 24);
+                    let [x0, y0, x1, y1] = edges(clip, scale);
+                    if scaled == [scaled[0]; 4] {
+                        self.push_veiled(rect, [x0, y0, x1, y1], color, scaled[0], [0; 2]);
+                    } else {
+                        // Split only after rounding. Keep the original rectangle for the
+                        // coverage calculation on software and both GPU backends.
+                        let x = ((l + r) * 0.5).round();
+                        let y = ((t + b) * 0.5).round();
+                        let clips = [
+                            [x0, y0, x1.min(x), y1.min(y)],
+                            [x0.max(x), y0, x1, y1.min(y)],
+                            [x0.max(x), y0.max(y), x1, y1],
+                            [x0, y0.max(y), x1.min(x), y1],
+                        ];
+                        for (clip, radius) in clips.into_iter().zip(scaled) {
+                            self.push_veiled(rect, clip, color, radius, [0; 2]);
+                        }
                     }
                 }
                 Primitive::Text {
@@ -1389,6 +1406,45 @@ mod tests {
                 assert_eq!(pixels[y * 8 + x], expected);
             }
         }
+    }
+
+    #[test]
+    fn mixed_corners_keep_the_original_rect_and_share_physical_edges() {
+        let mut raster = Raster::new();
+        let mut scene = Scene::<()>::default();
+        let frame = |raster: &mut Raster, scene: &mut Scene<()>, radius| {
+            scene.reset(Rect::new(0., 0., 32., 32.));
+            scene.clip(Rect::new(2., 0., 30., 32.), |s| {
+                s.veil(
+                    Rect::new(0.25, 0.25, 14., 10.),
+                    [radius, 0., 20., 2.],
+                    0xffffff,
+                    0.5,
+                );
+            });
+            raster.prepare(scene, 1.5);
+        };
+        frame(&mut raster, &mut scene, 4.);
+        let mut gpu = [Instance::zeroed(); 4];
+        raster.visit_uploads(0, |r| gpu[r.clone()].copy_from_slice(&raster.instances[r]));
+        assert_eq!(gpu.map(|i| i.radius), [6., 0., 7.5, 3.]);
+        assert!(
+            gpu.iter()
+                .all(|i| i.rect == [0., 0., 21., 15.] && i.color >> 24 == 127)
+        );
+        assert_eq!(
+            gpu.map(|i| i.bounds),
+            [
+                [3., 0., 11., 8.],
+                [11., 0., 21., 8.],
+                [11., 8., 21., 15.],
+                [3., 8., 11., 15.]
+            ]
+        );
+        frame(&mut raster, &mut scene, 4.);
+        assert_eq!(raster.damage.bounds(), Damage::default());
+        frame(&mut raster, &mut scene, 3.);
+        assert_eq!(raster.damage.bounds(), Damage([3, 0, 11, 8]));
     }
 
     #[test]

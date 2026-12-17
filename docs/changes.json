@@ -1,6 +1,20 @@
 {
  "unreleased": {
   "Added": [
+   "Kit `Glide::sample` gives a caller-controlled round trip for text within an existing target.",
+   "Kit `OverflowLine` with `GlideState` supports hover, focus, touch, automatic travel, reduced motion and manual scrolling.",
+   "Kit `Strip` keeps a selected variable-width control visible without overriding subsequent manual scrolling.",
+   "Kit `TooltipState` and `Tooltip` select one delayed, passive caption and paint it outside the anchor's clip.",
+   "Kit `PopupPlacement` and `PopupSide` place an anchored panel inside explicit usable bounds (D-0026).",
+   "`Label::measure_at_height` measures scaled text with the same height constraint used to paint it.",
+   "`Replies<T>` publishes worker results before waking the host and discards obsolete requests.",
+   "`Scene::on_scroll_axis` selects continuous horizontal scrolling across child controls, including two-axis wheel routing (D-0027).",
+   "`ListState` exposes a fitted range, measured jumps, borrowed section anchors and minimal span reveal.",
+   "`RowFlow` places measured controls in wrapping rows of varying height.",
+   "`Scene::shape_arc` reveals a clockwise portion of a cached circular stroke without rebuilding its mask.",
+   "`Progress`: reversible unit motion on the scene clock with an explicit sampling interval.",
+   "`Role::Link` identifies an independently labelled link region in the scene.",
+   "`Scene::quad` and `veil` accept a scalar or four independent radii (D-0025).",
    "`Event`, `Drag` and `DragPhase` in `xen-scene`, re-exported by `xen`.",
    "`Render::event(target, event) -> bool`: the single entry point both hosts call for targeted input.",
    "`Element::on_press`; `on_click` remains an alias until 0.2.",
@@ -52,6 +66,8 @@
    "`tools/new-extension.py`: starts an extension package of one of the three kinds (element, resource, companion) with a passing test. Guide: `docs/user/extensions.md`."
   ],
   "Changed": [
+   "BREAKING (D-0025): match `Primitive::Quad { radii: Radii([tl, tr, br, bl]), .. }` instead of `radius`. Scalar painting calls still work. See `docs/user/migrations/0003-upstreamed-components.md`.",
+   "`ListState::content` keeps its measured offset when the wheel step changes; only uniform `paint` rescales by stride.",
    "BREAKING (D-0010): Render::event now defaults to false without forwarding. Replace Render::{activate, scroll, swipe, begin_drag, drag, cancel_drag, edited} with event(target, Event); editor returns Option<(Self::Action, &mut Editor)>. Event::Input(Input) replaces Edit: Changed becomes Type; Submit, Cancel, Next, Previous, Complete, Blur and Dismiss keep their names. Render::keystroke and key_released become key(&Keystroke) and key_up(&Keystroke); modifiers_changed takes Modifiers. Removed winit KeyEvent, LogicalKey, ModifiersState and NamedKey re-exports. xen-scene adds Keystroke (key, text, modifiers, repeat; new, text, modifiers, repeat builders), KeyValue::{Named, Character, Dead, Unidentified}, XEN NamedKey, xen_named_keys! and Modifiers (SHIFT, CONTROL, ALT, META; shift, control, alt, meta, is_empty). Render hooks and Ime are available everywhere, including native_ime; Ime is uninhabited off Android. InputKind::{TerminalDraft, TerminalDirect} become Draft and Direct. Added InputKind::painted, Placement::{caret, contains, nearest}, Editor::{place_with, placement, take_placement, set_caret, drain, release_pointer} and desktop Editor::key. Removed xen::terminal; add package xen-terminal (extensions/terminal) for xen_terminal::{TerminalInput, Grid, Key, Modes, Colors}.",
    "A declined event no longer starts a frame by itself; activations used to redraw unconditionally.",
    "A pointer sequence that delivered a scroll no longer produces a swipe or a press on release.",

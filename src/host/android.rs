@@ -2,7 +2,7 @@
 //! survives for the entire lifetime of the application model.
 use super::{Host, Interaction, KeyEffect};
 use crate::{
-    AndroidApp, Key, KeyValue, Render, Scroll,
+    AndroidApp, Key, KeyValue, Render,
     input::{self, Command},
 };
 use std::{
@@ -157,16 +157,10 @@ impl<T: Render> Host<T> {
             M::Up | M::PointerUp if owner == Some(kind) => Interaction::Release(kind, pos),
             M::Move | M::HoverEnter | M::HoverMove => Interaction::Move(kind, pos),
             M::HoverExit => Interaction::Leave(kind, None),
-            M::Scroll => {
-                let lines = -p.axis_value(Axis::Vscroll);
-                if lines == 0. {
-                    return None;
-                }
-                Interaction::Command(Command::Scroll(
-                    self.scene.scroll_target(pos.0, pos.1)?,
-                    Scroll::Lines(lines),
-                ))
-            }
+            M::Scroll => Interaction::AndroidWheel(
+                pos,
+                (p.axis_value(Axis::Hscroll), p.axis_value(Axis::Vscroll)),
+            ),
             _ => return None,
         })
     }

@@ -24,14 +24,16 @@ impl Render for Cards {
         for (column, opacity) in [0.25, 0.5, 0.75, 1.].into_iter().enumerate() {
             let card = Rect::new(20. + column as f32 * 110., 20., 90., 120.);
             s.opacity(opacity, |s| {
-                s.quad(card, 10., 0xf0f0f0);
+                // Opposite corners remain square, including inside the faded layers.
+                s.quad(card, [18., 0., 10., 0.], 0xf0f0f0);
                 s.quad(Rect::new(card.x, card.y + 50., card.w, 20.), 0., 0xe02020);
                 // A layer in a layer: mixed with the card first, then faded with it.
                 s.opacity(0.5, |s| {
-                    s.quad(
+                    s.veil(
                         Rect::new(card.x + 30., card.y + 80., 30., 30.),
-                        6.,
+                        [0., 12., 0., 6.],
                         0x102030,
+                        0.75,
                     )
                 });
                 s.label(card.x + 10., card.y + 12., 16., true, 0x102030, "Layer");

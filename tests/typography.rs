@@ -276,3 +276,45 @@ fn wrapped_text_stands_in_its_column_and_keeps_every_word() {
     );
     assert_eq!(face.clamp("ab", 16., 0., 1), "\u{2026}");
 }
+
+#[cfg(not(target_os = "android"))]
+#[test]
+fn height_constrained_measurement_matches_the_advance_actually_painted() {
+    struct Sample {
+        face: Typeface,
+        scale: f32,
+        height: f32,
+        measured: TextSize,
+    }
+    impl xen::Render for Sample {
+        type Action = ();
+        fn render(&mut self, scene: &mut Scene<()>, view: Rect) -> Option<std::time::Duration> {
+            scene.text_scale = self.scale;
+            let label = self.face.label("Travel", 18., 0xffffff).align(Align::End);
+            self.measured = label.measure_at_height(scene, self.height);
+            label.paint(scene, view.band(0., self.height));
+            None
+        }
+    }
+    let mut h = xen::Headless::new(
+        Sample {
+            face: Typeface::new(ttf_noto_sans::REGULAR).unwrap(),
+            scale: 1.,
+            height: 30.,
+            measured: TextSize::default(),
+        },
+        500,
+        80,
+    );
+    for (scale, height) in [(1., 30.), (2., 68.), (2., 20.4)] {
+        h.app_mut().scale = scale;
+        h.app_mut().height = height;
+        h.frame();
+        let size = h.app().measured;
+        let [Primitive::Text { x, y, .. }] = h.scene().primitives.as_slice() else {
+            panic!("one line")
+        };
+        assert!((x + size.width - 500.).abs() < 0.001);
+        assert!((y * 2. + size.height - height).abs() < 0.001);
+    }
+}

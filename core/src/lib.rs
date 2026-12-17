@@ -12,9 +12,9 @@ use control::Hit;
 mod described;
 pub use described::{Described, Description, Role, Value};
 mod transition;
-pub use transition::Transition;
+pub use transition::{Progress, Transition};
 mod layout;
-pub use layout::{Key, ListState, Scroll};
+pub use layout::{Key, ListState, RowFlow, Scroll, ScrollAxis};
 mod event;
 pub use event::{
     Drag, DragPhase, Event, GesturePhase, Gestures, HOLD, HoverPhase, Input, Pointer, Touch,
@@ -64,6 +64,26 @@ mod shape;
 pub use shape::{
     Cap, Cover, Fill, Inked, Join, Outline, Part, Segment, Shape, ShapeBuilder, Stroke,
 };
+/// Corner radii in clockwise order, starting at the top left.
+/// Both a scalar and an array of four radii convert to this type.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Radii(
+    /// Top left, top right, bottom right and bottom left, in logical units.
+    pub [f32; 4],
+);
+
+impl From<f32> for Radii {
+    fn from(radius: f32) -> Self {
+        Self([radius; 4])
+    }
+}
+
+impl From<[f32; 4]> for Radii {
+    fn from(radii: [f32; 4]) -> Self {
+        Self(radii)
+    }
+}
+
 /// One draw operation in scene order, with logical geometry and its own clip.
 ///
 /// The enum is exhaustive on purpose: every presenter must say what it does with every kind of drawing, and
@@ -103,8 +123,8 @@ pub enum Primitive {
     Quad {
         /// Full rectangle before clipping, used to position the corners.
         rect: Rect,
-        /// Corner radius in logical pixels; zero gives square corners.
-        radius: f32,
+        /// Clockwise from the top left, in logical pixels; zero gives a square corner.
+        radii: Radii,
         /// Fill in `0xRRGGBB` format.
         color: u32,
         /// How much of what is under the fill it covers, from zero to one; one is opaque.
@@ -188,7 +208,7 @@ pub struct Scene<A> {
     pub feedback: Feedback<A>,
     now: Instant,
     next_frame: Option<Duration>,
-    scrolls: Vec<(Rect, Option<A>)>,
+    scrolls: Vec<layout::ScrollRegion<A>>,
     keys: Vec<(Key, A)>,
     // A modal inside inert content must not clear its parent's registrations.
     inert_base: Option<(usize, usize, usize, usize)>,
@@ -450,21 +470,22 @@ impl<A: Copy> Scene<A> {
         self.clip.intersect(rect)
     }
 
-    /// Fill the visible part of `rect` with opaque `0xRRGGBB`. Clamp the logical
-    /// corner radius between zero and half the shorter side.
-    pub fn quad(&mut self, rect: Rect, radius: f32, color: u32) {
-        self.veil(rect, radius, color, 1.);
+    /// Fill the visible part of `rect` with opaque `0xRRGGBB`. Give one radius or
+    /// four clockwise from the top left. Each is clamped to half the short side.
+    pub fn quad(&mut self, rect: Rect, radii: impl Into<Radii>, color: u32) {
+        self.veil(rect, radii, color, 1.);
     }
 
     /// Like [`Self::quad`], letting what is under it show through: `opacity` runs from zero,
     /// which draws nothing, to one, which is the opaque fill.
-    pub fn veil(&mut self, rect: Rect, radius: f32, color: u32, opacity: f32) {
+    pub fn veil(&mut self, rect: Rect, radii: impl Into<Radii>, color: u32, opacity: f32) {
         let clip = self.clip;
         let visible = clip.intersect(rect);
         if visible.w > 0. && visible.h > 0. && opacity > 0. {
+            let maximum = rect.w.min(rect.h) * 0.5;
             self.primitives.push(Primitive::Quad {
                 rect,
-                radius: radius.max(0.).min(rect.w.min(rect.h) * 0.5),
+                radii: Radii(radii.into().0.map(|r| r.max(0.).min(maximum))),
                 color,
                 opacity: opacity.min(1.),
                 clip,

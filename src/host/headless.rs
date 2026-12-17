@@ -1,7 +1,8 @@
 use super::{Host, Interaction, Manual, PendingScroll};
 use crate::{
     Backend, Described, KeyValue, Keystroke, Pointer, Rect, Redraw, Render, Renderer, Role, Scene,
-    Scroll, TouchPhase, WindowOptions, WindowState, input::command_key,
+    Scroll, TouchPhase, WindowOptions, WindowState,
+    input::{Command, command_key},
 };
 use std::{
     sync::{
@@ -185,23 +186,27 @@ impl<T: Render> Headless<T> {
     pub fn wheel(&mut self, x: f32, y: f32, delta: Scroll) {
         self.host.input.mouse = Some((x, y));
         match delta {
-            Scroll::Lines(lines) => self.host.wheel((0., lines), false, Some(delta)),
-            Scroll::Pixels(pixels) => self.host.wheel((0., pixels), true, Some(delta)),
-            _ => self.host.wheel_scroll(delta),
-        };
+            Scroll::Lines(lines) => {
+                self.host.wheel((0., lines), false);
+            }
+            Scroll::Pixels(pixels) => {
+                self.host.wheel((0., pixels), true);
+            }
+            _ => {
+                if let Some(target) = self.host.scene.scroll_target(x, y) {
+                    self.dispatch(Interaction::Command(Command::Scroll(target, delta)));
+                }
+            }
+        }
     }
 
     /// Turn the wheel on both axes over a logical position, as a mouse (`precise` false, `delta` in notches) or
     /// a touchpad (`precise` true, `delta` in logical pixels) does; positive is right and down. Returns whether
-    /// anything took it: a wheel region first, else the scroll region under the pointer with the vertical part.
+    /// anything took it: a wheel region first, else the scroll region on its chosen axis. Horizontal regions
+    /// also accept a vertical wheel when there is no horizontal delta.
     pub fn wheel_by(&mut self, x: f32, y: f32, delta: (f32, f32), precise: bool) -> bool {
         self.host.input.mouse = Some((x, y));
-        let scroll = (delta.1 != 0.).then_some(if precise {
-            Scroll::Pixels(delta.1)
-        } else {
-            Scroll::Lines(delta.1)
-        });
-        self.host.wheel(delta, precise, scroll)
+        self.host.wheel(delta, precise)
     }
 
     /// Report one contact of a touch screen at a logical position. The application's

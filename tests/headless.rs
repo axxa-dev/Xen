@@ -490,3 +490,129 @@ fn a_secondary_press_reaches_the_target_under_it_and_nothing_else() {
     assert!(!h.secondary_click(10., 80.));
     assert!(h.app().events.is_empty());
 }
+
+#[test]
+fn asymmetric_veils_cover_each_pixel_once_even_in_a_layer() {
+    struct Corners(f32);
+    impl Render for Corners {
+        type Action = ();
+        fn render(&mut self, s: &mut Scene<()>, view: Rect) -> Option<Duration> {
+            s.quad(view, 0., 0x0000ff);
+            s.opacity(self.0, |s| s.veil(view, [10., 0., 6., 3.], 0xff0000, 0.5));
+            None
+        }
+    }
+    let mut h = Headless::new(Corners(1.), 33, 25);
+    h.frame();
+    let at = |p: &[u32], x: usize, y: usize| p[y * 33 + x] & 0xffffff;
+    let p = h.pixels();
+    let center = at(p, 16, 12);
+    assert_eq!(center, 0x80007f);
+    assert_eq!(at(p, 0, 0), 0x0000ff);
+    assert_eq!(at(p, 32, 0), center);
+    assert_eq!(at(p, 32, 24), 0x0000ff);
+    assert_eq!(at(p, 2, 22), center);
+    assert_ne!(at(p, 2, 2), center);
+    for x in 0..33 {
+        assert_eq!(at(p, x, 12), center);
+    }
+    for y in 0..25 {
+        assert_eq!(at(p, 16, y), center);
+    }
+    h.app_mut().0 = 0.5;
+    h.frame();
+    let p = h.pixels();
+    assert_eq!(at(p, 16, 12), 0x4000bf);
+    assert_eq!(at(p, 0, 0), 0x0000ff);
+}
+
+#[test]
+fn a_clipped_link_has_its_own_name_focus_and_action() {
+    #[derive(Default)]
+    struct Links(Vec<u8>, bool);
+    impl Render for Links {
+        type Action = u8;
+        fn render(&mut self, s: &mut Scene<u8>, view: Rect) -> Option<Duration> {
+            s.clip(view.at(8., 0., 56., 40.), |s| {
+                for (id, role) in [(0, Role::Link), (1, Role::Button), (2, Role::Link)] {
+                    let r = view.at(f32::from(id) * 32., 0., 32., 32.);
+                    s.describe(Description::new(role, r).name("Details").target(id), |s| {
+                        s.control(r, id)
+                    });
+                }
+            });
+            s.inert(view.band(40., 20.), |s| {
+                s.describe(
+                    Description::new(Role::Link, view.band(40., 20.)).name("Hidden"),
+                    |_| {},
+                );
+            });
+            if self.1 {
+                s.modal(|_| {});
+            }
+            None
+        }
+        fn event(&mut self, id: u8, e: Event) -> bool {
+            if e != Event::Press {
+                return false;
+            }
+            self.0.push(id);
+            true
+        }
+    }
+    let mut h = Headless::new(Links::default(), 96, 60);
+    h.frame();
+    assert_eq!(
+        h.find(Role::Link, "Details").unwrap().bounds,
+        Rect::new(8., 0., 24., 32.)
+    );
+    assert_eq!(h.scene().controls().collect::<Vec<_>>(), [0, 1]);
+    assert!(!h.click_on(Role::Link, "Hidden"));
+    h.key(Keystroke::new(KeyValue::Named(NamedKey::Tab)));
+    h.key(Keystroke::new(KeyValue::Named(NamedKey::Enter)));
+    assert!(h.click_on(Role::Button, "Details"));
+    assert!(h.click_on(Role::Link, "Details"));
+    assert_eq!(h.app().0, [0, 1, 0]);
+    h.app_mut().1 = true;
+    h.frame();
+    assert!(h.find(Role::Link, "Details").is_none());
+}
+
+#[test]
+fn one_current_request_wakes_for_progress_and_completion_but_not_stale_senders() {
+    let mut h = fixture();
+    let redraw = h.app().redraw.as_ref().unwrap().clone();
+    let mut replies = xen::Replies::default();
+    let old = replies.start(Some(&redraw));
+    old("queued");
+    assert!(h.needs_frame());
+    let current = replies.start(Some(&redraw));
+    h.frame();
+    old("late");
+    assert_eq!(replies.take(), None);
+    assert!(!h.needs_frame());
+    let progress = current.clone();
+    std::thread::spawn(move || {
+        progress("working");
+        current("done");
+    })
+    .join()
+    .unwrap();
+    assert!(h.needs_frame());
+    h.frame();
+    assert_eq!(replies.take(), Some("working"));
+    assert_eq!(replies.take(), Some("done"));
+    assert_eq!(replies.take(), None);
+    let cancelled = replies.start(Some(&redraw));
+    replies.cancel();
+    cancelled("gone");
+    assert_eq!(replies.take(), None);
+    assert!(!h.needs_frame());
+    let background = replies.start(None);
+    background("quiet");
+    assert_eq!(replies.take(), Some("quiet"));
+    let detached = replies.start(Some(&redraw));
+    drop(replies);
+    detached("abandoned");
+    assert!(!h.needs_frame());
+}

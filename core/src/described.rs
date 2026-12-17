@@ -7,6 +7,8 @@ use std::borrow::Cow;
 pub enum Role {
     /// An action activated by a press.
     Button,
+    /// An independently actionable reference to another destination.
+    Link,
     /// An on/off control, normally paired with [`Value::On`].
     Switch,
     /// A numeric control with a range, normally paired with [`Value::Number`].
