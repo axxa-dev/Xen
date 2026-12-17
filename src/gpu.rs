@@ -32,6 +32,11 @@ pub(crate) struct Gpu {
     solid: Option<(wgpu::RenderPipeline, wgpu::BindGroup)>,
     /// Present when the surface composites alpha: what cuts the window's outline out of a finished frame.
     cut: Option<Cut>,
+    /// One texture the size of the window per depth of layer in use, with the bindings that sample it.
+    layers: Vec<(wgpu::TextureView, wgpu::BindGroup)>,
+    layer_size: (u32, u32),
+    /// What composes a layer over the pass under it, with its viewport; made when the first layer is drawn.
+    compose: Option<(wgpu::RenderPipeline, wgpu::BindGroup)>,
     #[cfg(windows)]
     presented_size: Option<(u32, u32)>,
 }
@@ -199,6 +204,9 @@ impl Gpu {
             blank,
             solid: None,
             cut,
+            layers: Vec::new(),
+            layer_size: (0, 0),
+            compose: None,
             #[cfg(windows)]
             presented_size: None,
         })
@@ -262,6 +270,71 @@ impl Gpu {
         self.instance_frame = raster.frame;
         self.upload_surfaces(raster);
         Ok(())
+    }
+
+    /// Have a texture for every depth of layer this frame draws, at the size of the window.
+    fn prepare_layers(&mut self, raster: &Raster, width: u32, height: u32) -> Result<(), String> {
+        let (mut depth, mut deepest) = (0_usize, 0);
+        for &(_, end) in &raster.layers {
+            depth = if end {
+                depth.saturating_sub(1)
+            } else {
+                depth + 1
+            };
+            deepest = deepest.max(depth);
+        }
+        if deepest == 0 {
+            return Ok(());
+        }
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let (compose, _) = self.compose.get_or_insert_with(|| {
+            let compose = compose_pipeline(&self.device, self.config.format);
+            let viewport = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Layer viewport"),
+                layout: &compose.get_bind_group_layout(0),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.viewport.as_entire_binding(),
+                }],
+            });
+            (compose, viewport)
+        });
+        if self.layer_size != (width, height) {
+            self.layer_size = (width, height);
+            self.layers.clear();
+        }
+        while self.layers.len() < deepest {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Layer"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.config.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
+            });
+            let view = texture.create_view(&Default::default());
+            let bindings = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Layer"),
+                layout: &compose.get_bind_group_layout(1),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                }],
+            });
+            self.layers.push((view, bindings));
+        }
+        match pollster::block_on(scope.pop()) {
+            Some(error) => Err(format!("Layer: {error}")),
+            None => Ok(()),
+        }
     }
 
     // A surface the device cannot hold is left out of this device's frame: what
@@ -384,46 +457,77 @@ impl Gpu {
             self.solid = Some((pipeline, bindings));
         }
         let view = frame.texture.create_view(&Default::default());
+        self.prepare_layers(raster, width, height)?;
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        {
+        let (pipeline, bindings) = match &self.solid {
+            Some((pipeline, bindings)) if solid => (pipeline, bindings),
+            _ => (&self.pipeline, &self.bindings),
+        };
+        // One pass for a frame without layers. A layer is drawn on a texture of its own between the pass that
+        // holds what is under it and the pass that composes it and goes on: paint order is the order of passes.
+        let count = raster.instance_count() as u32;
+        let marks = raster
+            .layers
+            .iter()
+            .map(|&(index, end)| (index as u32, Some(end)));
+        let (mut depth, mut from, mut fresh, mut composed) = (0, 0, true, None);
+        for (to, mark) in marks.chain([(count, None)]) {
+            let target = match depth {
+                0 => &view,
+                depth => &self.layers[depth - 1].0,
+            };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view: target,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        load: match (fresh, depth) {
+                            (false, _) => wgpu::LoadOp::Load,
+                            (true, 0) => wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            (true, _) => wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        },
                         store: wgpu::StoreOp::Store,
                     },
                 })],
                 ..Default::default()
             });
-
-            if !raster.instances.is_empty() {
-                let (pipeline, bindings) = match &self.solid {
-                    Some((pipeline, bindings)) if solid => (pipeline, bindings),
-                    _ => (&self.pipeline, &self.bindings),
-                };
+            pass.set_vertex_buffer(0, self.instances.slice(..));
+            if let (Some(end), Some((compose, viewport))) = (composed, &self.compose) {
+                pass.set_pipeline(compose);
+                pass.set_bind_group(0, viewport, &[]);
+                pass.set_bind_group(1, &self.layers[depth].1, &[]);
+                pass.draw(0..4, end..end + 1);
+            }
+            if from < to {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, bindings, &[]);
-                pass.set_vertex_buffer(0, self.instances.slice(..));
                 // Paint order is kept: each range ends with the surface it samples.
-                let mut drawn = 0;
+                let mut drawn = from;
                 for (slot, surface) in &raster.surfaces {
                     let end = *slot as u32 + 1;
+                    if end <= from || end > to {
+                        continue;
+                    }
                     let live = self.surfaces.get(&surface.id());
                     pass.set_bind_group(1, live.map_or(&self.blank, |live| &live.bindings), &[]);
                     pass.draw(0..4, drawn..end);
                     drawn = end;
                 }
-                let count = raster.instance_count() as u32;
-                if drawn < count {
+                if drawn < to {
                     if !solid {
                         pass.set_bind_group(1, &self.blank, &[]);
                     }
-                    pass.draw(0..4, drawn..count);
+                    pass.draw(0..4, drawn..to);
                 }
             }
+            // The instance that starts or ends a layer draws nothing itself.
+            from = to + 1;
+            (depth, fresh, composed) = match mark {
+                Some(false) => (depth + 1, true, None),
+                Some(true) => (depth - 1, false, Some(to)),
+                None => (depth, false, None),
+            };
         }
         if let (Some(cut), Some(radius)) = (&mut self.cut, raster.outline)
             && radius > 0.
@@ -543,6 +647,46 @@ impl Cut {
             written: [0.; 3],
         }
     }
+}
+
+/// Composes a layer's texture over the target: premultiplied colour, scaled by the layer's opacity.
+fn compose_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::include_wgsl!("layer.wgsl"));
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("Layer"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: size_of::<Instance>() as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                // The whole instance, as the scene's pipeline reads it; the shader takes the bounds and the colour.
+                attributes: &wgpu::vertex_attr_array![
+                    0 => Float32x4, 1 => Float32x4, 2 => Uint32, 3 => Float32, 4 => Uint32x2
+                ],
+            })],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 fn instance_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {

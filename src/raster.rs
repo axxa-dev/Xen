@@ -50,6 +50,9 @@ pub(crate) struct Atlas {
 const RGBA: u32 = 1 << 31;
 // A live surface: `color` is its place in `Raster::surfaces`, the offset its version.
 const SURFACE: u32 = 1 << 30;
+// The start or the end of a layer, by the offset (zero or one): no pixels of its own. Both carry the bounds of
+// what the layer holds; the end carries, where a colour keeps its veil, how much of the layer does not show.
+const LAYER: u32 = 1 << 29;
 fn append(pixels: &mut Vec<u8>, cursor: &mut AtlasCursor, data: &[u8]) -> u32 {
     static NEXT: AtomicUsize = AtomicUsize::new(1);
     let offset = cursor.used;
@@ -241,6 +244,8 @@ pub struct Raster {
     pub(crate) damage: Regions,
     /// Corner radius of the window's outline in physical pixels, when the frame asked for a cut.
     pub(crate) outline: Option<f32>,
+    /// The instances that start (`false`) and end (`true`) a layer, in paint order.
+    pub(crate) layers: Vec<(usize, bool)>,
 }
 
 fn edges(rect: Rect, scale: f32) -> [f32; 4] {
@@ -304,6 +309,57 @@ impl Raster {
         Self::mark_upload(&mut self.dirty, index);
     }
 
+    /// Put `instance` in a slot that was passed over when it was reached, `before` being what the last frame
+    /// had there: the start of a layer, known only once the layer is closed.
+    fn place(&mut self, slot: usize, before: Option<Instance>, instance: Instance) {
+        if before.is_some_and(|old| old == instance) {
+            return;
+        }
+        if let Some(old) = before {
+            self.damage.include(old.bounds);
+        }
+        self.instances[slot] = instance;
+        self.damage.include(instance.bounds);
+        Self::mark_upload(&mut self.dirty, slot);
+    }
+
+    /// Close the layer opened at `slot`. A layer that would show whole, or holds nothing, leaves no layer.
+    fn close_layer(&mut self, (slot, before, mark): (usize, Option<Instance>, usize), shown: u32) {
+        let bounds = self.instances[slot + 1..self.used]
+            .iter()
+            .map(|item| item.bounds)
+            .filter(|[left, top, right, bottom]| left < right && top < bottom)
+            .reduce(|a, b| {
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ]
+            });
+        match bounds.filter(|_| shown < 255) {
+            Some(bounds) => {
+                let start = Instance {
+                    bounds,
+                    rect: bounds,
+                    color: (255 - shown) << 24,
+                    radius: 0.,
+                    mask: [0, LAYER],
+                };
+                self.place(slot, before, start);
+                self.layers.push((self.used, true));
+                self.emit(Instance {
+                    mask: [1, LAYER],
+                    ..start
+                });
+            }
+            None => {
+                self.place(slot, before, Instance::zeroed());
+                self.layers.remove(mark);
+            }
+        }
+    }
+
     fn mark_upload(dirty: &mut Vec<std::ops::Range<usize>>, index: usize) {
         // Bound driver calls even if alternate glyphs change independently.
         // A mask relocation can arrive out of order after the last emit.
@@ -361,6 +417,7 @@ impl Raster {
         self.damage = Regions::default();
         self.dirty.clear();
         self.surfaces.clear();
+        self.layers.clear();
         if !scale.is_finite() || scale <= 0.0 {
             self.damage = Regions::FULL;
             self.instances.clear();
@@ -393,8 +450,25 @@ impl Raster {
         let mut old_atlas = self.atlas.cursor;
         let mut label = 0;
         let mut goo = 0;
+        // The layers still open: the slot kept for the start, what it held, and its place in `layers`.
+        let mut open = Vec::new();
         for primitive in &scene.primitives {
             match *primitive {
+                Primitive::LayerStart => {
+                    let slot = self.used;
+                    let before = self.instances.get(slot).copied();
+                    if before.is_none() {
+                        self.instances.push(Instance::zeroed());
+                    }
+                    self.used += 1;
+                    open.push((slot, before, self.layers.len()));
+                    self.layers.push((slot, false));
+                }
+                Primitive::LayerEnd { opacity } => {
+                    if let Some(layer) = open.pop() {
+                        self.close_layer(layer, (opacity.clamp(0., 1.) * 255.).round() as u32);
+                    }
+                }
                 Primitive::Goo {
                     rect,
                     clip,
@@ -667,6 +741,10 @@ impl Raster {
                 }
             }
         }
+        // A start without an end is no layer: only a scene built by hand has one.
+        while let Some(layer) = open.pop() {
+            self.close_layer(layer, 255);
+        }
         self.runs.truncate(label);
         self.pack_goos(goo);
         for removed in &self.instances[self.used..] {
@@ -775,16 +853,43 @@ impl Raster {
                 pixels[row * w + x..row * w + right_edge].fill(0);
             }
         }
+        // What was under each open layer, kept while the layer is painted over it: the pixels of its part of
+        // this region, and where they start in `under`.
+        let mut under = UNDER.take();
+        let mut open: Vec<([usize; 4], usize)> = Vec::new();
         for item in &self.instances {
             let [left, top, right, bottom] = item.bounds.map(|v| v as usize);
             let left = left.max(x);
             let top = top.max(y);
-            let right = right.min(right_edge);
-            let bottom = bottom.min(bottom_edge);
+            let right = right.min(right_edge).max(left);
+            let bottom = bottom.min(bottom_edge).max(top);
+            let [offset, stride] = item.mask.map(|v| v as usize);
+            if stride & LAYER as usize != 0 {
+                if offset == 0 {
+                    open.push(([left, top, right, bottom], under.len()));
+                    for row in top..bottom {
+                        under.extend_from_slice(&pixels[row * w + left..row * w + right]);
+                    }
+                } else if let Some(([left, top, right, bottom], start)) = open.pop() {
+                    // Painted at full strength over what was there, the layer is now mixed with it.
+                    let shown = 255 - (item.color >> 24) as u8;
+                    let mut kept = under[start..].iter();
+                    for row in top..bottom {
+                        for (dst, &was) in pixels[row * w + left..row * w + right]
+                            .iter_mut()
+                            .zip(&mut kept)
+                        {
+                            let painted = std::mem::replace(dst, was);
+                            blend(dst, painted, shown);
+                        }
+                    }
+                    under.truncate(start);
+                }
+                continue;
+            }
             if left >= right || top >= bottom {
                 continue;
             }
-            let [offset, stride] = item.mask.map(|v| v as usize);
             if stride & SURFACE as usize != 0 {
                 if let Some((_, surface)) = self.surfaces.get(item.color as usize) {
                     composite(pixels, w, item.rect, [left, top, right, bottom], surface);
@@ -824,7 +929,14 @@ impl Raster {
                 }
             }
         }
+        under.clear();
+        UNDER.set(under);
     }
+}
+
+thread_local! {
+    /// The pixels under the layers being rasterized, kept between frames so that a fading layer allocates once.
+    static UNDER: std::cell::Cell<Vec<u32>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
 impl Instance {
@@ -946,6 +1058,74 @@ fn outline_cover(radius: f32, dx: f32, dy: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_layer_fades_as_a_whole_and_leaves_what_is_under_it() {
+        let (mut raster, mut scene) = (Raster::new(), Scene::<()>::default());
+        let view = Rect::new(0., 0., 16., 8.);
+        let mut frame = |raster: &mut Raster, opacity: f32, nested: f32| {
+            scene.reset(view);
+            scene.quad(view, 0., 0x000000);
+            scene.quad(Rect::new(0., 0., 4., 8.), 0., 0x0000ff);
+            scene.opacity(opacity, |s| {
+                // A panel with a mark on it: inside the layer the mark hides the panel completely.
+                s.quad(Rect::new(2., 0., 8., 8.), 0., 0xff0000);
+                s.opacity(nested, |s| s.quad(Rect::new(6., 0., 2., 8.), 0., 0x00ff00));
+            });
+            scene.quad(Rect::new(12., 0., 4., 8.), 0., 0xffffff);
+            raster.prepare(&scene, 1.);
+            let mut pixels = [0; 16 * 8];
+            raster.software(&mut pixels, 16, 8);
+            [1, 3, 5, 7, 11, 13].map(|x| pixels[4 * 16 + x])
+        };
+        // Whole: the layer is plain painting, and the frame carries no layer.
+        assert_eq!(
+            frame(&mut raster, 1., 1.),
+            [0x0000ff, 0xff0000, 0xff0000, 0x00ff00, 0x000000, 0xffffff]
+        );
+        assert!(raster.layers.is_empty());
+        // Half: over blue and over black the panel is half itself, and the mark is half itself over black,
+        // with none of the panel under it showing through. What comes after the layer is untouched.
+        assert_eq!(
+            frame(&mut raster, 0.5, 1.),
+            [0x0000ff, 0x80007f, 0x800000, 0x008000, 0x000000, 0xffffff]
+        );
+        assert_eq!(raster.layers.len(), 2);
+        // A layer inside a layer is mixed with the panel first, then both fade together.
+        assert_eq!(frame(&mut raster, 0.5, 0.5)[3], 0x404000);
+        assert_eq!(raster.layers.len(), 4);
+        // Nothing of it shows: the frame is as if the layer had not been painted.
+        assert_eq!(
+            frame(&mut raster, 0., 1.),
+            [0x0000ff, 0x0000ff, 0x000000, 0x000000, 0x000000, 0xffffff]
+        );
+        assert!(raster.layers.is_empty());
+    }
+
+    #[test]
+    fn a_still_layer_damages_nothing_and_a_fading_one_only_its_bounds() {
+        let (mut raster, mut scene) = (Raster::new(), Scene::<()>::default());
+        let mut frame = |raster: &mut Raster, opacity: f32| {
+            scene.reset(Rect::new(0., 0., 64., 64.));
+            scene.quad(Rect::new(0., 0., 64., 64.), 0., 0x101010);
+            scene.opacity(opacity, |s| {
+                s.quad(Rect::new(8., 8., 16., 8.), 0., 0xff0000);
+                s.quad(Rect::new(20., 12., 12., 12.), 0., 0x00ff00);
+            });
+            raster.prepare(&scene, 1.);
+            raster.damage.clipped(64, 64).bounds()
+        };
+        frame(&mut raster, 0.5);
+        assert_eq!(frame(&mut raster, 0.5), Damage::default());
+        assert_eq!(frame(&mut raster, 0.25), Damage([8, 8, 32, 24]));
+        // Painted in regions, a fading layer gives the pixels a whole repaint gives.
+        let mut whole = [0; 64 * 64];
+        raster.software(&mut whole, 64, 64);
+        let mut parts = whole;
+        frame(&mut raster, 0.75);
+        raster.software_regions(&mut parts, 64, 64, raster.damage);
+        raster.software(&mut whole, 64, 64);
+        assert!(parts == whole);
+    }
     #[test]
     fn a_cut_frame_is_opaque_inside_the_outline_and_clear_outside_it() {
         let (mut raster, mut scene) = (Raster::new(), Scene::<()>::default());

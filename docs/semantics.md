@@ -75,7 +75,7 @@ For disabled content, wrap the whole component in `Scene::inert` if it has no en
 | `element.on_press(id)` | wrapper around `control` | yes |
 | `scene.on_wheel(rectangle, id)` | `wheel`, offered before any scroll region | no |
 | `scene.on_hover(rectangle, id)` | `hover` with position, mouse and pen | no |
-| `scene.on_hold(rectangle, id)` | `hold` after `HOLD` (500 ms) at rest | no |
+| `scene.on_hold(rectangle, id)` | `hold` after `Gestures::hold` at rest (500 ms unless the application says otherwise) | no |
 | `scene.on_gesture(rectangle, id)` | `pinch`, `rotate` from two contacts or a touchpad | no |
 | `scene.cursor(rectangle, Cursor)` | pointer shape; no event | no |
 | `scene.window_drag(rectangle)` | moves the window; double press toggles maximise; no event | no |
@@ -129,7 +129,7 @@ Both hosts deliver one `Event` to one application identity through `Render::even
 | `Event::Input(Input)` | The active editor’s identity receives `Type`, `Submit`, `Cancel`, `Next`, `Previous`, `Complete`, `Blur` or `Dismiss`. Text, selection and composition stay in the editor. |
 | `Event::Wheel { point, delta, precise, modifiers }` | The topmost `on_wheel` region under the pointer, before any scroll region. `delta` is positive right and down: logical pixels when `precise`, notches otherwise. Declining it lets the scroll region scroll as if nothing had registered. |
 | `Event::Hover { phase, point }` | An `on_hover` region: `Enter`, `Move`, `Leave`. Every `Enter` gets exactly one `Leave`, also when the region disappears or the pointer leaves the window. Mouse and pen only. |
-| `Event::Hold { point }` | An `on_hold` region under a press that rested for `HOLD`. Accepting it ends the press: no `Press`, drag, swipe or scroll follows from that contact. |
+| `Event::Hold { point }` | An `on_hold` region under a press that rested for `Gestures::hold`. Accepting it ends the press: no `Press`, drag, swipe or scroll follows from that contact. |
 | `Event::Pinch { phase, scale, center }`, `Event::Rotate { phase, radians, center }` | The `on_gesture` region under the midpoint where two contacts started, or under the pointer for a touchpad gesture. `Start` is neutral; each `Start` ends in `End` or `Cancel`. Neither contact presses, drags or scrolls meanwhile. |
 
 `Drag` also carries `pointer: Pointer` (`Mouse`, `Touch(id)` or `Pen`, the same from `Start` to the end) and `time: Duration` on the host's input clock; differences within one drag give its speed. `Drag::new(phase, point, bounds)` builds one for a test. The four region events were admitted by [D-0022](decisions/0022-pointer-senses-and-raw-touch.md).
@@ -163,6 +163,7 @@ These are all the methods of `Render`. The associated type `Action: Copy + Eq` i
 | `modifiers_changed` | Receive the held modifiers, even when no key reaches the application. |
 | `focus_changed` | Receive window keyboard focus gain or loss, not control focus. |
 | `scroll_physics` | Choose touch-release momentum per target; `None` stops scrolling immediately. |
+| `gestures` | Return the measures that tell gestures apart, asked at every press: `hold` (500 ms), `slop` (8 units), `swipe` (64 units) and `double_press` on a caption (400 ms, or `None` for never). The default is `Gestures::default()`; a value that cannot be measured by is read as the default. |
 | `caption_height` | Opt into a client-drawn caption with draggable unclaimed space. |
 | `take_window_command` | Supply a one-shot `WindowCommand`: `Minimize`, `ToggleMaximize`, `Close`, `Maximize(bool)`, `Fullscreen(bool)`, `Visible(bool)`, `Focus`, `Attention`, `Size`, `Position`, `Level`, `Drag` or `Resize(edge)`. Up to eight are taken after each event. |
 | `take_window_title` | Supply a new window title, taken after each event. |
@@ -207,6 +208,13 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 
 - `Scene::veil(rect, radius, color, opacity)` is a quad that lets what is under it show through: a scrim over a page, a pressed or disabled look, a shadow. `opacity` runs from zero (nothing is drawn, and no primitive is kept) to one (the same as `Scene::quad`). Rounded corners are softened by the same opacity.
 - A frame made only of opaque, square quads is still drawn by the opaque pipeline; one veil in it uses the blending one for that frame.
+
+## Layers
+
+- `scene.opacity(opacity, |scene| …)` paints its content as one layer and composes the finished layer over what was painted before it ([D-0023](decisions/0023-layers-are-composed.md)). Inside the layer everything keeps its strength against the rest of the layer; a card fades as a card. Any primitive can be inside, and layers nest.
+- At one or above it is plain painting and the frame holds no layer. At zero or below nothing is painted; targets, wheel regions and descriptions registered inside stay.
+- All presenters compose the same pixels. A layer that did not change damages nothing; a changed opacity damages the bounds of the layer's content.
+- Use `veil` for a single quad: it needs no layer.
 
 ## Live surfaces
 
@@ -265,7 +273,7 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 
 - Input: `press`, `move_to`, `release`, `leave` with `Pointer::Mouse` or `Pointer::Touch(id)` in logical units; `wheel`, `wheel_by(x, y, (dx, dy), precise)`; `touch(id, phase, x, y)` for raw contacts; `files_hover(point)` and `drop_files(paths, x, y)`; `key`, `key_up`, `type_text`; `focus(bool)` for window keyboard focus. Each goes through the same resolution as platform input: slop, exclusivity, capture, focus, key routing order.
 - Input does not compose. `needs_frame()` reports that a consumed event, the application's `Redraw` or a passed deadline asked for a frame; `frame()` composes once, plus at most one corrective composition, and returns the delay the host would schedule for the next animation frame. `scene().next_frame()` is the scene's own earliest request, which combines the application's with the host's request during touch momentum.
-- Time is virtual: only `advance(duration)` moves it, and it delivers nothing by itself. A hold fires in the `frame()` after `HOLD` has been advanced past. Touch momentum, transitions and `request_frame_in` deadlines take effect in the next `frame()`. The same script produces the same events and the same pixels.
+- Time is virtual: only `advance(duration)` moves it, and it delivers nothing by itself. A hold fires in the `frame()` after the application's `Gestures::hold` has been advanced past. Touch momentum, transitions and `request_frame_in` deadlines take effect in the next `frame()`. The same script produces the same events and the same pixels.
 - `pixels()` rasterizes the last composed scene with the software rasterizer: `width * height` values of `0x00RRGGBB`, identical to `Raster::prepare` followed by `Raster::software`.
 - `find(role, name)` returns the topmost (last composed) described region with that role and exact name that is not blocked. `click_on(role, name)` presses and releases the mouse at the centre of its visible bounds; it sends nothing and returns false when the region is absent, blocked, has no pointer target under its centre, or is covered there by a different target. `click(x, y)` aims by coordinates.
 - `mounted` is called once before the first frame. Hooks tied to a surface are not called: renderer changes, window commands, window title, caption height, native text input. `window(state)` reports a `WindowState` to `Render::window_changed` as a platform window would; the cursor and the window regions are registered and can be queried on `scene()` but move nothing. Text composition (pre-edit) is not simulated.

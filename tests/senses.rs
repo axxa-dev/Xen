@@ -3,8 +3,8 @@
 
 use std::{path::PathBuf, time::Duration};
 use xen::{
-    Drag, DragPhase, Event, FileHover, GesturePhase, HOLD, Headless, HoverPhase, Modifiers,
-    Pointer, Rect, Render, Scene, Scroll, Touch, TouchPhase, WindowState, clipboard,
+    Drag, DragPhase, Event, FileHover, GesturePhase, Gestures, HOLD, Headless, HoverPhase,
+    Modifiers, Pointer, Rect, Render, Scene, Scroll, Touch, TouchPhase, WindowState, clipboard,
 };
 
 const LIST: u8 = 1;
@@ -27,6 +27,8 @@ struct Probe {
     takes_touch: Option<usize>,
     /// Whether the plane is painted at all.
     hidden: bool,
+    /// The application's own measures, when it has any.
+    tuned: Option<Gestures>,
 }
 
 const PLANE_AT: Rect = Rect::new(0., 0., 200., 200.);
@@ -65,6 +67,10 @@ impl Render for Probe {
             Event::Scroll(_) | Event::Press => true,
             _ => false,
         }
+    }
+
+    fn gestures(&self) -> Gestures {
+        self.tuned.unwrap_or_default()
     }
 
     fn touch(&mut self, touch: &Touch) -> bool {
@@ -206,6 +212,55 @@ fn presses(events: &[(u8, Event)]) -> usize {
         .iter()
         .filter(|(_, event)| matches!(event, Event::Press))
         .count()
+}
+
+#[test]
+fn the_application_sets_the_measures_of_a_hold_and_of_a_press() {
+    let mut h = host(Probe {
+        takes: true,
+        ..Probe::default()
+    });
+    let finger = Pointer::Touch(3);
+    let quick = Duration::from_millis(120);
+    // With the defaults a press that travels twelve units is no press, and one that rests 120 ms is no hold.
+    h.press(finger, 240., 20.);
+    h.release(finger, 252., 20.);
+    h.press(finger, 50., 50.);
+    h.advance(quick);
+    h.frame();
+    h.release(finger, 50., 50.);
+    let events = taken(&mut h);
+    assert_eq!(
+        (holds(&events), presses(&events)),
+        (0, 1),
+        "only the resting press"
+    );
+    assert_eq!(events.last(), Some(&(PLANE, Event::Press)));
+
+    // The application's measures hold from the next press: the same two gestures are now a press and a hold.
+    h.app_mut().tuned = Some(Gestures::default().hold(quick).slop(20.));
+    h.press(finger, 240., 20.);
+    h.release(finger, 252., 20.);
+    assert_eq!(taken(&mut h).last(), Some(&(BUTTON, Event::Press)));
+    h.press(finger, 50., 50.);
+    h.advance(quick);
+    h.frame();
+    h.release(finger, 50., 50.);
+    let events = taken(&mut h);
+    assert_eq!((holds(&events), presses(&events)), (1, 0));
+    // Twelve units no longer end a hold either.
+    h.press(finger, 50., 50.);
+    h.move_to(finger, 62., 50.);
+    h.advance(quick);
+    h.frame();
+    h.release(finger, 62., 50.);
+    assert_eq!(holds(&taken(&mut h)), 1);
+
+    // A measure nothing can be measured by is read as the default, not obeyed.
+    h.app_mut().tuned = Some(Gestures::default().slop(f32::NAN));
+    h.press(finger, 240., 20.);
+    h.release(finger, 252., 20.);
+    assert_eq!(presses(&taken(&mut h)), 0);
 }
 
 #[test]

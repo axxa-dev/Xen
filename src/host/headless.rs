@@ -103,7 +103,7 @@ impl<T: Render> Headless<T> {
     /// Compose at the current virtual time, including at most one corrective frame
     /// for changed feedback. Return the delay to the next scheduled deadline.
     /// Immediate redraw requests remain observable through [`Self::needs_frame`].
-    /// A press that has rested for [`HOLD`](crate::HOLD) of virtual time becomes its
+    /// A press that has rested for [`Gestures::hold`](crate::Gestures::hold) of virtual time becomes its
     /// [`Event::Hold`](crate::Event::Hold) here, before the scene is composed.
     pub fn frame(&mut self) -> Option<Duration> {
         self.host.poll_hold();

@@ -35,6 +35,8 @@ struct Pinch<A> {
 /// What the regions of `Scene::on_hover`, `on_hold` and `on_gesture` keep between events. An application that
 /// registers none never fills it.
 pub(super) struct Senses<A> {
+    /// The application's measures, as of the last press.
+    pub(super) tuning: crate::Gestures,
     hovering: Option<(A, Point)>,
     hold: Option<Hold<A>>,
     // Contacts that are down and still routed, and contacts that are down and are not.
@@ -55,6 +57,7 @@ pub(super) struct Senses<A> {
 impl<A> Default for Senses<A> {
     fn default() -> Self {
         Self {
+            tuning: crate::Gestures::default(),
             hovering: None,
             hold: None,
             contacts: Vec::new(),
@@ -135,7 +138,7 @@ impl<T: Render> Host<T> {
             && let Some(target) = self.scene.hold_target(origin.0, origin.1)
         {
             self.senses.hold = Some(Hold {
-                due: self.now() + HOLD,
+                due: self.now() + self.senses.tuning.hold,
                 owner,
                 origin,
                 target,
@@ -147,7 +150,9 @@ impl<T: Render> Host<T> {
     /// The pressed pointer moved: a press that travels is not a hold.
     pub(super) fn hold_moved(&mut self, kind: PointerKind, pos: Point) {
         if self.senses.hold.as_ref().is_some_and(|hold| {
-            hold.owner == kind && (hold.origin.0 - pos.0).hypot(hold.origin.1 - pos.1) > 8.
+            hold.owner == kind
+                && (hold.origin.0 - pos.0).hypot(hold.origin.1 - pos.1)
+                    > self.senses.tuning.travel()
         }) {
             self.senses.hold = None;
         }

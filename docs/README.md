@@ -47,5 +47,6 @@ Workspace: `xen-scene` (`core/`) defines the scene and event vocabulary; `xen-ui
 | D-0020 | [Compose layout and paint as values](decisions/0020-composable-element-layers.md) |
 | D-0021 | [The window is described once and reported as state](decisions/0021-window-options-and-host-capabilities.md) |
 | D-0022 | [Wheel, hover, hold and two-contact gestures are registered regions; raw touch is a hook](decisions/0022-pointer-senses-and-raw-touch.md) |
+| D-0023 | [A layer is composed as a whole](decisions/0023-layers-are-composed.md) |
 
 A new decision gets the next number. A superseded decision stays in the directory with the status “Superseded by D-NNNN”.

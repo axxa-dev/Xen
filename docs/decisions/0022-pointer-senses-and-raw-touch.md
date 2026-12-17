@@ -12,12 +12,16 @@ Four new region registrations in `xen-scene`, each producing targeted events thr
 |---|---|---|
 | `scene.on_wheel(area, id)` | `Event::Wheel { point, delta, precise, modifiers }` | Offered to the topmost such region under the pointer **before** any scroll region. Declining leaves the scroll region to scroll exactly as before. `delta` is positive right and down; logical pixels when `precise`, notches otherwise. |
 | `scene.on_hover(area, id)` | `Event::Hover { phase, point }` | Mouse and pen only. Every `Enter` is followed by exactly one `Leave`, including when the region disappears, the pointer leaves the window or the window loses the pointer. After a frame the host re-resolves the resting pointer, so a region that appears under it is entered without a move. |
-| `scene.on_hold(area, id)` | `Event::Hold { point }` | A press that rests for `HOLD` (500 ms) within the 8-unit slop. An accepted hold ends the press: no `Press`, drag, swipe or scroll follows from that contact. A declined hold changes nothing. |
+| `scene.on_hold(area, id)` | `Event::Hold { point }` | A press that rests for `Gestures::hold` (500 ms by default) within `Gestures::slop` (8 units by default). An accepted hold ends the press: no `Press`, drag, swipe or scroll follows from that contact. A declined hold changes nothing. |
 | `scene.on_gesture(area, id)` | `Event::Pinch { phase, scale, center }` and `Event::Rotate { phase, radians, center }` | Two contacts whose midpoint starts over the region, or the platform's touchpad pinch and rotation. While it runs neither contact presses, drags or scrolls. `Start` is neutral (scale 1, angle 0); every `Start` ends in `End` or `Cancel`. |
 
 `Drag` gains `pointer: Pointer` (the device, the same from `Start` to the end) and `time: Duration` on the host's input clock, so a handler computes speed without a clock of its own. `Drag::new(phase, point, bounds)` builds one for tests. `Keystroke` gains `code: KeyCode`, the physical key, so a binding survives a keyboard layout.
 
 `Render::touch(&Touch) -> bool` reports each contact before any gesture is recognised. The answer to `TouchPhase::Start` decides the contact: `true` takes it for its whole life, so it never presses, drags, scrolls or joins a pinch. Later phases of every contact are still reported, and every reported `Start` is followed by exactly one `End` or `Cancel`. It is a hook and not a targeted event because a consumer that forwards contacts (an embedded surface) needs all of them with their identities, not the one gesture the engine would pick.
+
+## The measures belong to the application
+
+How long a hold rests, how far a press may travel, how far a swipe travels and how soon a second press on a caption is a double press are not facts about input; they differ by person (an accessibility setting), by device (a stylus, a wall display) and by product. `Render::gestures() -> Gestures` returns them, with the platform-usual values as `Gestures::default()`. The host asks at every press, so a changed setting holds from the next gesture, and a measure that cannot be measured by (not a number, below zero) is read as the default instead of being obeyed. The rule for every later capability is the same: the engine supplies a mechanism and a default, never a policy an application cannot replace.
 
 ## Why these pass the admission rule
 

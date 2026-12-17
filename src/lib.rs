@@ -237,6 +237,11 @@ pub trait Render {
         false
     }
 
+    /// The measures that tell a press from a hold, a drag and a double press. Asked at every press, so a
+    /// setting the person changes holds from the next one on.
+    fn gestures(&self) -> Gestures {
+        Gestures::default()
+    }
     /// Settings for touch release on this viewport. Return None for a surface
     /// that must stop immediately. Wheel and mouse input never add momentum.
     fn scroll_physics(&self, _target: Self::Action) -> Option<ScrollPhysics> {

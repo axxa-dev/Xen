@@ -871,6 +871,11 @@ impl<T: Render> Host<T> {
         // A hold belongs to one press: travel past the slop, the release or the departure of that pointer ends it
         // before the event is routed, and only a press that nothing captured arms the next one.
         let owner = self.pointer_owner();
+        if matches!(event, Interaction::Press(..)) {
+            self.senses.tuning = self.app.gestures();
+            self.input.slop = self.senses.tuning.travel();
+            self.input.swipe = self.senses.tuning.swipe_travel();
+        }
         let pressed = match &event {
             Interaction::Press(kind, pos) if owner.is_none() => Some((*kind, *pos)),
             Interaction::Press(..) => None,
@@ -1193,9 +1198,12 @@ impl<T: Render> Host<T> {
             return false;
         }
         let now = self.now();
+        let tuning = self.app.gestures();
         if self.caption_press.take().is_some_and(|(t, (a, b))| {
-            now.saturating_duration_since(t) < Duration::from_millis(400)
-                && (x - a).hypot(y - b) < 5.
+            tuning
+                .double_press
+                .is_some_and(|within| now.saturating_duration_since(t) < within)
+                && (x - a).hypot(y - b) <= tuning.travel()
         }) {
             if self.options.resizable {
                 win.set_maximized(!win.is_maximized());

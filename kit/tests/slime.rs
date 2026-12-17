@@ -154,6 +154,9 @@ fn picture(s: &Scene<Action>) -> Vec<Draw> {
             Primitive::Image { .. } | Primitive::Surface { .. } | Primitive::Shape { .. } => {
                 panic!("a component may not bake the animation into a picture or a shape")
             }
+            Primitive::LayerStart | Primitive::LayerEnd { .. } => {
+                panic!("a component may not hide a jump in the motion behind a layer")
+            }
         })
         .collect()
 }

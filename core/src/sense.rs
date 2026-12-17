@@ -85,7 +85,7 @@ impl<A: Copy> Scene<A> {
         self.sense(area, Sense::Hover(action));
     }
 
-    /// Offer a press that rests on `area` for [`HOLD`](crate::HOLD) to `action` as
+    /// Offer a press that rests on `area` for [`Gestures::hold`](crate::Gestures::hold) to `action` as
     /// [`Event::Hold`](crate::Event::Hold). Presses elsewhere keep their timing: nothing waits for a hold that no
     /// region asked for.
     pub fn on_hold(&mut self, area: Rect, action: A) {

@@ -7,7 +7,6 @@ use winit::{
 };
 
 pub(crate) type Point = (f32, f32);
-const SLOP: f32 = 8.;
 struct Press<A> {
     owner: PointerKind,
     origin: Point,
@@ -26,6 +25,10 @@ pub(crate) enum Command<A> {
 }
 
 pub(crate) struct Input<A> {
+    /// How far a press travels before it is no longer one: the application's measure, taken at each press.
+    pub slop: f32,
+    /// How far a sideways movement travels before it is a swipe.
+    pub swipe: f32,
     down: Option<Press<A>>,
     pub(super) mouse: Option<Point>,
     focus: Option<A>,
@@ -40,6 +43,8 @@ pub(crate) struct Input<A> {
 impl<A> Default for Input<A> {
     fn default() -> Self {
         Self {
+            slop: crate::Gestures::SLOP,
+            swipe: crate::Gestures::SWIPE,
             down: None,
             mouse: None,
             focus: None,
@@ -54,8 +59,8 @@ impl<A> Default for Input<A> {
     }
 }
 
-fn displaced(start: Point, p: Point) -> bool {
-    (start.0 - p.0).powi(2) + (start.1 - p.1).powi(2) > SLOP * SLOP
+fn displaced(start: Point, p: Point, slop: f32) -> bool {
+    (start.0 - p.0).powi(2) + (start.1 - p.1).powi(2) > slop * slop
 }
 impl<A: Copy + Eq> Input<A> {
     pub fn owner(&self) -> Option<PointerKind> {
@@ -91,17 +96,18 @@ impl<A: Copy + Eq> Input<A> {
         if kind == PointerKind::Mouse {
             self.mouse = Some(pos);
         }
+        let slop = self.slop;
         let press = self.down.as_mut()?;
         if press.owner != kind {
             return None;
         }
         press.position = pos;
         if !press.dragged {
-            if !displaced(press.origin, pos) {
+            if !displaced(press.origin, pos, slop) {
                 return None;
             }
             press.dragged = true;
-            press.last_y += (pos.1 - press.origin.1).clamp(-SLOP, SLOP);
+            press.last_y += (pos.1 - press.origin.1).clamp(-slop, slop);
         }
         let delta = press.last_y - pos.1;
         press.last_y = pos.1;
@@ -120,14 +126,15 @@ impl<A: Copy + Eq> Input<A> {
             .filter(|p| p.owner == kind && !p.scrolled)?;
         let dx = pos.0 - p.origin.0;
         let dy = pos.1 - p.origin.1;
-        (dx.abs() >= 64. && dx.abs() > dy.abs() * 2.).then_some((p.scroll?, dx))
+        (dx.abs() >= self.swipe && dx.abs() > dy.abs() * 2.).then_some((p.scroll?, dx))
     }
     pub fn release(&mut self, scene: &Scene<A>, kind: PointerKind, pos: Point) -> Option<A> {
         if kind == PointerKind::Mouse {
             self.mouse = Some(pos);
         }
+        let slop = self.slop;
         let press = self.down.take_if(|p| p.owner == kind)?;
-        if press.dragged || displaced(press.origin, pos) {
+        if press.dragged || displaced(press.origin, pos, slop) {
             return None;
         }
         press.hit.filter(|a| Some(*a) == scene.target(pos.0, pos.1))

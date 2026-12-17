@@ -17,7 +17,8 @@ mod layout;
 pub use layout::{Key, ListState, Scroll};
 mod event;
 pub use event::{
-    Drag, DragPhase, Event, GesturePhase, HOLD, HoverPhase, Input, Pointer, Touch, TouchPhase,
+    Drag, DragPhase, Event, GesturePhase, Gestures, HOLD, HoverPhase, Input, Pointer, Touch,
+    TouchPhase,
 };
 mod sense;
 pub use sense::Cursor;
@@ -64,6 +65,10 @@ pub use shape::{
     Cap, Cover, Fill, Inked, Join, Outline, Part, Segment, Shape, ShapeBuilder, Stroke,
 };
 /// One draw operation in scene order, with logical geometry and its own clip.
+///
+/// The enum is exhaustive on purpose: every presenter must say what it does with every kind of drawing, and
+/// the compiler holds them to it. A consumer that only looks for some kinds matches with a fallback, and is
+/// then unaffected when a kind is added.
 pub enum Primitive {
     /// Scale a picture to its full destination before applying the clip.
     Image {
@@ -145,6 +150,14 @@ pub enum Primitive {
         color: u32,
         /// Scene rectangle limiting visible glyph pixels.
         clip: Rect,
+    },
+    /// Everything up to the matching [`LayerEnd`](Self::LayerEnd) is one layer: see [`Scene::opacity`].
+    LayerStart,
+    /// The layer opened by the matching [`LayerStart`](Self::LayerStart) is composed over what was painted
+    /// before it at this opacity, between zero and one.
+    LayerEnd {
+        /// How much of the layer shows.
+        opacity: f32,
     },
 }
 /// Reusable storage for one frame. Begin with [`Scene::reset`] or [`Scene::reset_at`].
@@ -402,6 +415,32 @@ impl<A: Copy> Scene<A> {
             f(self)
         }
         self.clip = prev;
+    }
+    /// Paint what `paint` paints as one layer and let what is under it show through: `opacity` runs from zero,
+    /// which shows nothing, to one, which is painting directly.
+    ///
+    /// The layer fades as a whole. Text on a panel inside it stays as readable against the panel as it was,
+    /// where giving each of the two its own opacity would let the panel show through the text. Targets, wheel
+    /// regions and descriptions registered inside are unaffected, at zero too: what cannot be seen can still be
+    /// pressed, so leave out of the frame what should not be. Layers nest.
+    pub fn opacity(&mut self, opacity: f32, paint: impl FnOnce(&mut Self)) {
+        let opacity = if opacity.is_finite() {
+            opacity.clamp(0., 1.)
+        } else {
+            1.
+        };
+        if opacity >= 1. {
+            return paint(self);
+        }
+        let start = self.primitives.len();
+        self.primitives.push(Primitive::LayerStart);
+        paint(self);
+        if opacity <= 0. || self.primitives.len() == start + 1 {
+            // Nothing of it shows: the frame carries no trace of what was painted.
+            self.primitives.truncate(start);
+        } else {
+            self.primitives.push(Primitive::LayerEnd { opacity });
+        }
     }
     /// Intersect a logical rectangle with the current clip, without testing occlusion.
     pub fn visible(&self, rect: Rect) -> Rect {
