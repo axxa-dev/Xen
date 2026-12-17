@@ -2,7 +2,6 @@ use crate::typeface::{self, Fallbacks};
 use crate::{Element, Primitive, Rect, Resource, Scene, Typeface};
 #[cfg(feature = "bundled-font")]
 use fontdue::Font;
-use std::cell::OnceCell;
 #[cfg(feature = "bundled-font")]
 use std::sync::OnceLock;
 
@@ -96,13 +95,11 @@ impl<'a, 'b> Simple<&'a typeface::Outline<'b>> {
 }
 
 struct Fonts<'a> {
-    face: OnceCell<rustybuzz::Face<'a>>,
     fallbacks: Fallbacks<'a>,
 }
 impl<'a> Fonts<'a> {
     fn new(fallbacks: &'a [Resource]) -> Self {
         Self {
-            face: OnceCell::new(),
             fallbacks: Fallbacks::new(fallbacks),
         }
     }
@@ -185,11 +182,9 @@ impl<'a> Label<'a> {
     fn width(self, line: &str, fonts: &Fonts<'a>) -> f32 {
         let mut pen = 0.;
         if let Some(face) = self.face {
-            let font = fonts.face.get_or_init(|| {
-                typeface::shaper(face.data.bytes(), face.weight).expect("validated OpenType face")
-            });
             typeface::shape(
-                font,
+                &face.data,
+                face.weight,
                 line,
                 self.size,
                 face.ligatures,

@@ -637,10 +637,7 @@ impl Raster {
                     self.stats.labels_built += 1;
                     let start = self.used;
                     if let Some(face) = typeface {
-                        let (Ok(mut font), Some(shaper)) = (
-                            FontRef::try_from_slice(face.bytes()),
-                            typeface::shaper(face.bytes(), weight),
-                        ) else {
+                        let Ok(mut font) = FontRef::try_from_slice(face.bytes()) else {
                             label -= 1;
                             continue;
                         };
@@ -650,12 +647,16 @@ impl Raster {
                         }
                         let factor = px / font.units_per_em().unwrap_or(1000.);
                         let size = font.height_unscaled() * factor;
-                        let step = typeface::line_step(&shaper) * px;
+                        // The same face and weight the shaper reads: one line step for measuring and painting.
+                        let step = (font.ascent_unscaled() - font.descent_unscaled()
+                            + font.line_gap_unscaled())
+                            * factor;
                         let mut baseline = y * scale + font.ascent_unscaled() * factor;
                         for line in text.lines() {
                             let mut pen = x * scale;
                             typeface::shape(
-                                &shaper,
+                                face,
+                                weight,
                                 line,
                                 px,
                                 ligatures,

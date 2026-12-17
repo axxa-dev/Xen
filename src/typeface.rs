@@ -1,6 +1,13 @@
 use crate::{Label, Rect, Resource, Scene, TextSize};
 use rustybuzz::{Face, Feature, UnicodeBuffer, ttf_parser};
-use std::{borrow::Cow, cell::OnceCell, fmt, sync::Arc};
+use std::{
+    borrow::Cow,
+    cell::{OnceCell, RefCell},
+    collections::HashMap,
+    fmt,
+    rc::Rc,
+    sync::Arc,
+};
 
 /// An application-owned OpenType face with shared immutable bytes. Keep it across
 /// frames so cloned faces and painted runs share the same resource identity.
@@ -56,6 +63,13 @@ impl Typeface {
         }
         self
     }
+    /// How many glyphs of shaped lines this thread keeps between frames, per generation; two generations exist. A line
+    /// is shaped once per face, weight and ligature choice and then reused at every size, so scrolling, animating or
+    /// measuring text that was already shown costs no shaping. The default is 65 536. A smaller number bounds memory
+    /// more tightly, zero keeps nothing and shapes every time. Calling this drops what is kept now.
+    pub fn keep_shaped(glyphs: usize) {
+        keep_shaped(glyphs);
+    }
     /// Logical advance of the widest independently shaped line.
     /// The requested font size and returned width are in logical pixels.
     pub fn width(&self, text: &str, size: f32) -> f32 {
@@ -68,14 +82,16 @@ impl Typeface {
         if !(1.0..=512.).contains(&size) || !width.is_finite() {
             return Cow::Borrowed(text);
         }
-        let Some(face) = shaper(self.data.bytes(), self.weight) else {
-            return Cow::Borrowed(text);
-        };
         let advance = |piece: &str| {
             let mut pen = 0.;
-            shape(&face, piece, size, self.ligatures, |_, _, _, _, advance| {
-                pen += advance
-            });
+            shape(
+                &self.data,
+                self.weight,
+                piece,
+                size,
+                self.ligatures,
+                |_, _, _, _, advance| pen += advance,
+            );
             pen
         };
         if text.split('\n').all(|line| advance(line) <= width) {
@@ -277,14 +293,74 @@ impl<'a> Fallbacks<'a> {
     }
 }
 
-pub(crate) fn shape(
-    face: &Face<'_>,
-    line: &str,
-    px: f32,
-    ligatures: bool,
-    mut glyph: impl FnMut(u16, Option<char>, f32, f32, f32),
-) {
-    let factor = px / face.units_per_em() as f32;
+/// One glyph of a shaped line, in the units of its face.
+#[derive(Clone, Copy)]
+struct Shaped {
+    index: u16,
+    missing: Option<char>,
+    dx: i32,
+    dy: i32,
+    advance: i32,
+}
+struct Line {
+    units: f32,
+    glyphs: Box<[Shaped]>,
+}
+/// Face identity, weight, ligatures: everything besides the text that decides the glyphs of a line.
+type Style = (usize, u16, bool);
+type Lines = HashMap<Style, HashMap<Box<str>, Rc<Line>>>;
+
+/// Shaped lines, kept in font units so that one entry serves measuring and painting at every size and scale.
+/// Two generations bound the memory without a clock: a line found in the older one moves to the newer, and when
+/// the newer one is full the older is dropped. A line used at least once per fill of the limit is never shaped again.
+struct Kept {
+    now: Lines,
+    before: Lines,
+    glyphs: usize,
+    limit: usize,
+}
+impl Kept {
+    fn find(&mut self, style: Style, line: &str) -> Option<Rc<Line>> {
+        if let Some(found) = self.now.get(&style).and_then(|lines| lines.get(line)) {
+            return Some(found.clone());
+        }
+        let (text, found) = self.before.get_mut(&style)?.remove_entry(line)?;
+        self.put(style, text, found.clone());
+        Some(found)
+    }
+    fn put(&mut self, style: Style, text: Box<str>, line: Rc<Line>) {
+        // An entry costs its glyphs and its text; an empty line still costs one.
+        let cost = line.glyphs.len() + text.len() / 4 + 1;
+        if cost > self.limit {
+            return;
+        }
+        if self.glyphs + cost > self.limit {
+            self.before = std::mem::take(&mut self.now);
+            self.glyphs = 0;
+        }
+        self.glyphs += cost;
+        self.now.entry(style).or_default().insert(text, line);
+    }
+}
+/// Glyphs kept per generation unless the application chooses with [`Typeface::keep_shaped`].
+const KEPT_GLYPHS: usize = 1 << 16;
+thread_local! {
+    static KEPT: RefCell<Kept> = RefCell::new(Kept {
+        now: Lines::new(),
+        before: Lines::new(),
+        glyphs: 0,
+        limit: KEPT_GLYPHS,
+    });
+}
+pub(crate) fn keep_shaped(glyphs: usize) {
+    KEPT.with_borrow_mut(|kept| {
+        kept.limit = glyphs;
+        kept.now.clear();
+        kept.before.clear();
+        kept.glyphs = 0;
+    });
+}
+fn shape_line(face: &Face<'_>, line: &str, ligatures: bool) -> Line {
     let mut buffer = UnicodeBuffer::new();
     buffer.push_str(line);
     buffer.guess_segment_properties();
@@ -293,18 +369,165 @@ pub(crate) fn shape(
         Feature::new(rustybuzz::ttf_parser::Tag::from_bytes(b"calt"), 0, ..),
     ];
     let buf = rustybuzz::shape(face, if ligatures { &[] } else { &off }, buffer);
-    for (info, pos) in buf.glyph_infos().iter().zip(buf.glyph_positions()) {
+    Line {
+        units: face.units_per_em() as f32,
+        glyphs: buf
+            .glyph_infos()
+            .iter()
+            .zip(buf.glyph_positions())
+            .map(|(info, pos)| Shaped {
+                index: info.glyph_id as u16,
+                missing: (info.glyph_id == 0)
+                    .then(|| line.get(info.cluster as usize..)?.chars().next())
+                    .flatten(),
+                dx: pos.x_offset,
+                dy: pos.y_offset,
+                advance: pos.x_advance,
+            })
+            .collect(),
+    }
+}
+
+/// Give every glyph of one line of `face` at `px`: glyph index, the character when the face lacks it, offsets and
+/// advance. The line is shaped the first time it is asked for in a face, weight and ligature choice; afterwards the
+/// kept glyphs are scaled, whatever the size. A face that cannot be read gives nothing.
+pub(crate) fn shape(
+    face: &Resource,
+    weight: u16,
+    line: &str,
+    px: f32,
+    ligatures: bool,
+    mut glyph: impl FnMut(u16, Option<char>, f32, f32, f32),
+) {
+    let style = (face.id(), weight, ligatures);
+    let Some(shaped) = KEPT
+        .with_borrow_mut(|kept| kept.find(style, line))
+        .or_else(|| {
+            let shaped = Rc::new(shape_line(&shaper(face.bytes(), weight)?, line, ligatures));
+            KEPT.with_borrow_mut(|kept| kept.put(style, line.into(), shaped.clone()));
+            Some(shaped)
+        })
+    else {
+        return;
+    };
+    let factor = px / shaped.units;
+    for g in &shaped.glyphs {
         glyph(
-            info.glyph_id as u16,
-            if info.glyph_id == 0 {
-                line.get(info.cluster as usize..)
-                    .and_then(|s| s.chars().next())
-            } else {
-                None
-            },
-            pos.x_offset as f32 * factor,
-            -(pos.y_offset as f32) * factor,
-            pos.x_advance as f32 * factor,
+            g.index,
+            g.missing,
+            g.dx as f32 * factor,
+            -(g.dy as f32) * factor,
+            g.advance as f32 * factor,
         );
+    }
+}
+
+#[cfg(all(test, feature = "bundled-font"))]
+mod tests {
+    use super::*;
+
+    fn face() -> Typeface {
+        Typeface::new(ttf_noto_sans::REGULAR).expect("bundled face")
+    }
+    fn advances(face: &Typeface, line: &str, px: f32) -> Vec<f32> {
+        let mut out = Vec::new();
+        shape(
+            &face.data,
+            face.weight,
+            line,
+            px,
+            face.ligatures,
+            |_, _, _, _, advance| out.push(advance),
+        );
+        out
+    }
+    fn kept() -> (usize, usize) {
+        KEPT.with_borrow(|k| {
+            let count = |lines: &Lines| lines.values().map(HashMap::len).sum::<usize>();
+            (count(&k.now), count(&k.before))
+        })
+    }
+
+    #[test]
+    fn a_line_is_shaped_once_and_serves_every_size() {
+        keep_shaped(KEPT_GLYPHS);
+        let face = face();
+        let small = advances(&face, "Offering", 10.);
+        assert_eq!(kept(), (1, 0));
+        let large = advances(&face, "Offering", 30.);
+        assert_eq!(kept(), (1, 0), "another size reuses the kept line");
+        assert_eq!(small.len(), large.len());
+        for (s, l) in small.iter().zip(&large) {
+            assert!(
+                (s * 3. - l).abs() < 1e-3,
+                "{s} at 10 px against {l} at 30 px"
+            );
+        }
+        // Weight and ligature choice shape apart; the same text in each is still one line.
+        advances(&face.clone().ligatures(false), "Offering", 10.);
+        assert_eq!(kept(), (2, 0));
+    }
+
+    #[test]
+    fn kept_and_unkept_shaping_agree() {
+        let face = face();
+        keep_shaped(0);
+        let fresh = advances(&face, "Tw\u{e9}lve fjords, 12 km", 17.5);
+        assert_eq!(kept(), (0, 0), "a limit of zero keeps nothing");
+        keep_shaped(KEPT_GLYPHS);
+        let first = advances(&face, "Tw\u{e9}lve fjords, 12 km", 17.5);
+        let again = advances(&face, "Tw\u{e9}lve fjords, 12 km", 17.5);
+        assert_eq!(fresh, first);
+        assert_eq!(first, again);
+        assert!(!fresh.is_empty());
+    }
+
+    #[test]
+    fn a_kept_line_still_names_the_characters_its_face_lacks() {
+        // What stands in for a missing character is chosen by the caller at every use, from the fallbacks of that
+        // frame: the kept line holds the character, never a glyph of another face.
+        keep_shaped(KEPT_GLYPHS);
+        let face = face();
+        let missing = |line: &str| {
+            let mut out = Vec::new();
+            shape(&face.data, 0, line, 14., true, |index, missing, _, _, _| {
+                out.push((index, missing))
+            });
+            out
+        };
+        let first = missing("a\u{6f22}b");
+        assert_eq!(first.len(), 3);
+        assert_eq!(first[1], (0, Some('\u{6f22}')));
+        assert!(first[0].1.is_none() && first[2].1.is_none());
+        assert_eq!(
+            missing("a\u{6f22}b"),
+            first,
+            "the kept line reports the same"
+        );
+    }
+
+    #[test]
+    fn the_limit_bounds_what_is_kept_and_used_lines_survive() {
+        keep_shaped(40);
+        let face = face();
+        advances(&face, "kept", 12.);
+        for n in 0..200 {
+            advances(&face, &format!("line {n}"), 12.);
+            advances(&face, "kept", 12.);
+            let cost = KEPT.with_borrow(|k| k.glyphs);
+            assert!(cost <= 40, "one generation holds {cost}");
+        }
+        let (now, before) = kept();
+        assert!(
+            now + before <= 16,
+            "{now} and {before} lines for a limit of 40 glyphs"
+        );
+        let found = KEPT.with_borrow_mut(|k| k.find((face.data.id(), 0, true), "kept"));
+        assert!(found.is_some(), "a line used all along was never dropped");
+        // A line larger than the limit is shaped and given, never kept.
+        keep_shaped(4);
+        assert_eq!(advances(&face, "longer than four", 12.).len(), 16);
+        assert_eq!(kept(), (0, 0));
+        keep_shaped(KEPT_GLYPHS);
     }
 }
