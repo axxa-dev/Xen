@@ -31,7 +31,7 @@ mod window;
 pub use host::headless::Headless;
 pub use host::{run, run_with_options, run_with_renderer};
 pub use raster::{PrepareStats, Raster};
-pub use renderer::{Renderer, RendererFailure, RendererStatus};
+pub use renderer::{Presentation, Renderer, RendererFailure, RendererStatus};
 use std::time::Duration;
 pub use window::{
     FileHover, Monitor, ResizeEdge, WindowKind, WindowLevel, WindowOptions, WindowState,

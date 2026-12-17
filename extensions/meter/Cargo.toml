@@ -12,4 +12,4 @@ categories=["gui","development-tools::profiling"]
 [lib]
 name="xen_meter"
 [dependencies]
-xen={package="xen-ui",path="../..",version="0.1.0"}
+xen={package="xen-ui",path="../..",version="0.1.0",default-features=false}

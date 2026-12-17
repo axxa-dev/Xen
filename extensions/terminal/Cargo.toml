@@ -12,6 +12,6 @@ categories=["gui"]
 [lib]
 name="xen_terminal"
 [dependencies]
-xen={package="xen-ui",path="../..",version="0.1.0"}
+xen={package="xen-ui",path="../..",version="0.1.0",default-features=false}
 unicode-segmentation.workspace=true
 unicode-width="0.2"

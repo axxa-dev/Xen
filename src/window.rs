@@ -1,5 +1,5 @@
 //! What an application says about its window before it opens, and what the host reports about it afterwards.
-use crate::Renderer;
+use crate::{Presentation, Renderer};
 
 /// Where a window stands among the others.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -84,6 +84,7 @@ pub struct WindowOptions {
     pub(crate) kind: WindowKind,
     pub(crate) maximized: bool,
     pub(crate) renderer: Renderer,
+    pub(crate) presentation: Presentation,
 }
 
 impl Default for WindowOptions {
@@ -103,6 +104,7 @@ impl Default for WindowOptions {
             kind: WindowKind::Normal,
             maximized: false,
             renderer: Renderer::Auto,
+            presentation: Presentation::Latest,
         }
     }
 }
@@ -124,6 +126,7 @@ impl std::fmt::Debug for WindowOptions {
             .field("kind", &self.kind)
             .field("maximized", &self.maximized)
             .field("renderer", &self.renderer)
+            .field("presentation", &self.presentation)
             .finish()
     }
 }
@@ -214,6 +217,12 @@ impl WindowOptions {
     /// Which renderer to start with. The default is [`Renderer::Auto`].
     pub fn renderer(mut self, renderer: Renderer) -> Self {
         self.renderer = renderer;
+        self
+    }
+    /// How a GPU renderer's frames reach the screen: the least delay ([`Presentation::Latest`], the default) or the
+    /// fewest surface buffers ([`Presentation::Queued`]).
+    pub fn presentation(mut self, presentation: Presentation) -> Self {
+        self.presentation = presentation;
         self
     }
 }
@@ -379,5 +388,10 @@ mod tests {
             (WindowLevel::Normal, WindowKind::Normal)
         );
         assert_eq!(options.renderer, Renderer::Auto);
+        assert_eq!(options.presentation, Presentation::Latest);
+        assert_eq!(
+            options.presentation(Presentation::Queued).presentation,
+            Presentation::Queued
+        );
     }
 }

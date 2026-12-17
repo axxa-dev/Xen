@@ -187,6 +187,8 @@ struct Host<T: Render> {
     window: Option<WindowState>,
     senses: sense::Senses<T::Action>,
     plan: renderer::Plan,
+    /// How a GPU renderer's frames reach the screen, on every platform.
+    presentation: crate::Presentation,
     active: Option<(Win, Surface)>,
     focused: Option<bool>,
     scene: Scene<T::Action>,
@@ -207,6 +209,7 @@ struct Host<T: Render> {
 impl<T: Render> Host<T> {
     fn new(options: WindowOptions, app: T) -> Self {
         let preference = options.renderer;
+        let presentation = options.presentation;
         // Android has one surface the system sizes, and takes the Activity label from the manifest.
         #[cfg(target_os = "android")]
         drop(options);
@@ -231,6 +234,7 @@ impl<T: Render> Host<T> {
             window: None,
             senses: Default::default(),
             plan: renderer::Plan::new(preference),
+            presentation,
             active: None,
             focused: None,
             scene,
@@ -339,14 +343,20 @@ impl<T: Render> Host<T> {
                         alpha,
                     );
                 }
-                b => match Gpu::new(win.clone(), b, self.plan.preference == Renderer::Auto, {
-                    #[cfg(not(target_os = "android"))]
-                    let clear = self.options.transparent;
-                    // Android's surface is opaque whatever the swapchain offers.
-                    #[cfg(target_os = "android")]
-                    let clear = false;
-                    clear
-                }) {
+                b => match Gpu::new(
+                    win.clone(),
+                    b,
+                    self.plan.preference == Renderer::Auto,
+                    {
+                        #[cfg(not(target_os = "android"))]
+                        let clear = self.options.transparent;
+                        // Android's surface is opaque whatever the swapchain offers.
+                        #[cfg(target_os = "android")]
+                        let clear = false;
+                        clear
+                    },
+                    self.presentation,
+                ) {
                     Ok(gpu) => {
                         self.plan.status.software_adapter = gpu.software_adapter;
                         break Surface::Gpu(Box::new(gpu));

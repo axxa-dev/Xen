@@ -1,6 +1,8 @@
 {
  "unreleased": {
   "Added": [
+   "`WindowOptions::presentation(Presentation)`: the least delay (`Latest`, the default and the behaviour until now) or the fewest surface buffers (`Queued`) for a GPU renderer.",
+   "Cargo feature `wayland-frame` (default) of `xen-ui` and `xen-kit`: the title bar drawn for a decorated window on Wayland compositors that draw none. Built without it, the engine carries no decoration code. `winit` is taken without its default features; `xen-terminal` and `xen-meter` no longer switch the engine's default features on for an application.",
    "`Scene::control_with_drag`, `hit_with_drag` and `target_with_drag` expose `DragOffer`: immediate, direction-gated, unclaimed-axis or scroll-only pointer handling (D-0027).",
    "`Switch::activation_bounds(row)` makes the whole labelled row operable while preserving the original track dimensions and a single keyboard stop.",
    "Named text supports `Typeface::italic` and signed `Typeface::slant`, using native variations or an upright outline shear (D-0030).",

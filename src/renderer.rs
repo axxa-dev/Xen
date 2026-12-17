@@ -14,6 +14,30 @@ pub enum Renderer {
     /// Require this backend without fallback, even if presentation fails.
     Exact(Backend),
 }
+/// How the frames of a GPU renderer reach the screen. The software renderer hands each frame to the system as it is
+/// and is not affected.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Presentation {
+    /// A finished frame replaces one that is still waiting, so the newest picture is shown at the next refresh:
+    /// the least delay between input and picture. Where the system does not offer it, [`Presentation::Queued`] is used.
+    /// The system keeps more surface buffers for it (measured on one phone: five instead of four full-window buffers).
+    #[default]
+    Latest,
+    /// Every frame waits its turn at the display's rhythm: the fewest surface buffers, and about one refresh more
+    /// between a frame and the screen (measured on the same phone: about 44 ms instead of 28 ms at 60 Hz).
+    Queued,
+}
+impl Presentation {
+    /// The mode to ask the surface for, out of what it offers.
+    pub(crate) fn mode(self, offered: &[wgpu::PresentMode]) -> wgpu::PresentMode {
+        match self {
+            Self::Latest if offered.contains(&wgpu::PresentMode::Mailbox) => {
+                wgpu::PresentMode::Mailbox
+            }
+            Self::Latest | Self::Queued => wgpu::PresentMode::AutoVsync,
+        }
+    }
+}
 /// Why a renderer attempt failed before the host tried another backend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RendererFailure {
@@ -85,6 +109,19 @@ impl Plan {
 mod tests {
     use super::*;
     use Backend::*;
+    #[test]
+    fn presentation_asks_for_what_the_surface_offers() {
+        use wgpu::PresentMode::{AutoVsync, Fifo, Immediate, Mailbox};
+        assert_eq!(Presentation::default(), Presentation::Latest);
+        assert_eq!(Presentation::Latest.mode(&[Fifo, Mailbox]), Mailbox);
+        assert_eq!(Presentation::Latest.mode(&[Fifo, Immediate]), AutoVsync);
+        assert_eq!(
+            Presentation::Queued.mode(&[Fifo, Mailbox, Immediate]),
+            AutoVsync
+        );
+        assert_eq!(Presentation::Queued.mode(&[]), AutoVsync);
+    }
+
     #[test]
     fn runtime_failure_continues_after_startup_failure() {
         let mut plan = Plan::new(Renderer::Auto);

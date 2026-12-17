@@ -61,6 +61,7 @@ impl Gpu {
         backend: Backend,
         hardware_only: bool,
         clear: bool,
+        presentation: crate::Presentation,
     ) -> Result<Self, (crate::RendererFailure, String)> {
         use crate::RendererFailure as Failure;
         let backends = match backend {
@@ -150,11 +151,7 @@ impl Gpu {
             format,
             width: 0,
             height: 0,
-            present_mode: if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
-                wgpu::PresentMode::Mailbox
-            } else {
-                wgpu::PresentMode::AutoVsync
-            },
+            present_mode: presentation.mode(&caps.present_modes),
             desired_maximum_frame_latency: 2,
             alpha_mode: alpha.unwrap_or(wgpu::CompositeAlphaMode::Auto),
             view_formats: vec![],

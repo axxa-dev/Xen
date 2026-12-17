@@ -5,7 +5,7 @@ resolver="3"
 license="Apache-2.0"
 rust-version="1.92"
 [workspace.dependencies]
-winit={version="0.31.0-beta.5",features=["android-native-activity"]}
+winit={version="0.31.0-beta.5",default-features=false,features=["android-native-activity","x11","wayland","wayland-dlopen"]}
 android-activity={version="0.6.1",features=["native-activity"]}
 unicode-segmentation="1.13"
 ttf-noto-sans={version="0.1.2",features=["bold"]}
@@ -24,9 +24,12 @@ categories=["gui","rendering","graphics"]
 [lib]
 name="xen"
 [features]
-default=["bundled-font"]
+default=["bundled-font","wayland-frame"]
 bundled-font=["dep:ttf-noto-sans","dep:fontdue"]
 frame-metrics=[]
+# The title bar and borders drawn for a decorated window on Wayland compositors that draw none themselves.
+# An application that paints its own frame leaves it out.
+wayland-frame=["winit/wayland-csd-adwaita"]
 [dependencies]
 xen-scene={path="core",version="0.1.0"}
 winit.workspace=true
