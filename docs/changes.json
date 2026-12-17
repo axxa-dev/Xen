@@ -115,6 +115,7 @@
    "Android: no editor is offered to autofill services or password managers. The engine has no autofill contract yet, and a password field was reaching them."
   ],
   "Fixed": [
+   "macOS: a window without a title bar or a resizable frame is drawn. Asking the system whether it is maximized resized it for a moment, and the report of that resize asked again without end; for such a window the answer is now what the host last set.",
    "Scroll target, momentum and drag capture are dropped when their target is absent from the newly composed scene; a captured drag receives exactly one cancellation.",
    "Resize, surface detach, suspension and focus loss cancel the gesture completely on desktop and Android, including drag capture and editor selection dragging.",
    "A change in the fallback font list invalidates cached text runs instead of leaving glyphs chosen from the old list.",
@@ -136,6 +137,7 @@
    "`cargo run --release --example measure_surface` measures a live surface that shows other pixels on every frame, at its own size and stretched, on the CPU renderer."
   ],
   "Documentation": [
+   "`docs/user/handoff.md`: what this round added, what was measured, what is open and the steps to publish the packages.",
    "Documented the engine contract in semantics.md, architecture.md, decisions D-0001 … D-0009 and the roadmap.",
    "architecture.md and semantics.md rechecked claim by claim against the code.",
    "Decisions D-0011 (text), D-0012 (shields, kit, theme), D-0013 (event vocabulary).",

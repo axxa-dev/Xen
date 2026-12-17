@@ -1,0 +1,130 @@
+# Predare: starea motorului după conversia Peersus (2026-12-17)
+
+Scris pentru cine preia Xen de aici. Spune ce s-a schimbat în această rundă, ce reguli trebuie ținute, ce a rămas deschis și ce trebuie făcut ca pachetele să ajungă pe crates.io. Faptele au fost verificate la data din titlu; ce nu a fost verificat este marcat ca atare.
+
+## 1. Unde suntem
+
+- `main` local este cu 23 de commit-uri înaintea `origin/main` (`d9b33ff`). **Nimic nu a fost împins.** Ultimul commit este cel care adaugă acest document și repararea pentru macOS de la punctul 5.3.
+- Poarta completă (`tools/gate.sh`: format, teste cu și fără fontul inclus, doctest, rustdoc strict, clippy pe workspace, fără funcții implicite și pe ținta Android, exemple release) trece pe ultimul commit: 353 de teste în workspace, 293 fără funcțiile implicite.
+- În arborele de lucru există fișiere ale altcuiva, necomise și neatinse de această rundă: `site/`, `worker/`, `.github/`, `AGENTS.md`, `docs/todo/`, `docs/website.md`, `PULL_REQUEST_TEMPLATE.md`, `WATCHDOG.yml`. Două exemple din `site/examples/` (`pull.rs`, `segments.rs`) folosesc API-ul de comutatoare scos în `2691133` și trebuie trecute pe `Switch`/`Tabs` cu stil de mișcare ([migrarea 0004](migrations/0004-motion-styles.md)).
+- Consumatorul de referință este Peersus: toată interfața lui (desktop și Android) rulează acum pe Xen, fără Freya. Peersus ține un instantaneu al surselor în `vendor/xen`, adus cu `scripts/vendor-xen.py` din depozitul lui; o schimbare de motor se face aici, trece poarta, apoi se readuce instantaneul acolo.
+- Al doilea consumator, Athena, **nu a putut fi verificat** nici măcar la compilare în această rundă (copia lui urmărită de git nu conține `vendor/vtcore`). Înainte de o publicare, compilează-l față de `main`.
+
+## 2. Regula care nu se negociază
+
+Xen rămâne agnostic și configurabil. Orice politică este un mecanism plus o valoare implicită pe care aplicația o poate înlocui printr-o opțiune sau un cârlig. Înainte de a adăuga ceva:
+
+- fără nume de produs, fără căi, fără nume de fonturi sau culori fixe;
+- fără durate, praguri sau dimensiuni fără o cale de a le schimba (`Gestures`, `ScrollPhysics`, `WindowOptions`, `Theme`, câmpuri pe `Scene`);
+- un lucru folositor mai multor aplicații intră în motor, în `xen-kit` sau într-o extensie din `extensions/`; ce este al unui produs rămâne în produs;
+- o capabilitate nouă vine cu test de comportament, cu `docs/semantics.md`, `docs/architecture.md`, `docs/changes.json` și, dacă adaugă o regulă, cu o decizie în `docs/decisions/` și rândul ei în `docs/README.md`; o schimbare de API vine cu o notă în `docs/user/migrations/`.
+
+Valori fixe cunoscute, rămase fără cale de schimbare (de deschis când atingi codul respectiv): raportul 2:1 care decide direcția unei glisări (`src/input.rs`), culoarea de curățare a GPU-ului (negru), `WindowKind::Popup` pe X11 (override-redirect și tipul „notification”), întârzierea minimă între cadre de 8 ms, cel mult 8 comenzi de fereastră pe eveniment, fereastra implicită de 980×720 cu minim 340×560.
+
+## 3. Ce s-a adăugat în această rundă
+
+Fiecare rând are decizia sau nota unde este descris; semantica exactă este în `docs/semantics.md`.
+
+| Commit | Ce aduce | Unde este descris |
+|---|---|---|
+| `87442cd` … `174aa20` | `Surface` (pixeli înlocuiți cât timp e afișată), `Scene::system_scale`, `Event::Secondary`, `Scene::veil` | semantics |
+| `5812fff` | `Typeface::clamp`: text împachetat, tăiat după un număr de rânduri, cu elipsă | semantics |
+| `9409bec`, `29ee7e9`, `c70d288` | `WindowOptions` (titlu, `app_id`, dimensiuni, decorații, colțuri rotunjite pentru o fereastră care își desenează rama), simțuri de pointer (rotiță, hover, apăsare lungă, două contacte), atingere brută, fișiere trase în fereastră, clipboard furnizat de aplicație | D-0021, D-0022 |
+| `f1eaf1c` | straturi compuse ca întreg; măsurile gesturilor (`Gestures`) aparțin aplicației | D-0023 |
+| `52e1011` | `Scene::window_backdrop`; editoarele Android nu se oferă completării automate | semantics |
+| `f41efcd` | extensiile sunt pachete: portul „companion” (`Extension<A>`, `Extend::with`), `xen-meter`, `tools/new-extension.py`, ghidul [extensions.md](extensions.md) | D-0024 |
+| `ec99828` | colțuri separate pe quad și veil, `Role::Link`, `PopupPlacement`, `TooltipState`/`Tooltip`, `Progress`, `Scene::shape_arc`, `Glide`/`OverflowLine`, `RowFlow`, ancore și dezvăluire în `ListState`, `Strip` + `Scene::on_scroll_axis`, `Replies<T>` | D-0025 … D-0027, [migrarea 0003](migrations/0003-upstreamed-components.md) |
+| `8b59084` | o linie de text se modelează o singură dată; glifele păstrate servesc orice mărime, scară și poziție | architecture, jurnal |
+| `5331e50` | un gest de derulare merge la regiunea direcției lui (o listă orizontală nu mai oprește derularea verticală) | D-0027 |
+| `2691133` | bibliotecă de mișcare: un singur `Switch` și un singur `Tabs`, cu stilul de mișcare ales separat de comportament (`xen_kit::motion`: obișnuit, slime, pull), extensia `xen-reach`; umpleri cu gradient și umbre moi | D-0028, D-0029, [migrarea 0004](migrations/0004-motion-styles.md) |
+| `df94af2` | `Typeface::italic`/`slant`, `Scene::clip_rounded`, transformări de strat (`transform`, `scale_about`), `Scene::backdrop_blur(Blur::new(σ).downsample(n))`, `Scene::control_with_drag` + `DragOffer`, `Switch::activation_bounds` | D-0030 … D-0033, [migrarea 0005](migrations/0005-text-slant-clip-scale-blur.md) |
+| `28dd5e0` | `WindowOptions::presentation(Presentation::Latest \| Queued)`; funcția de cargo `wayland-frame` (implicită): fără ea nu se compilează nicio decorație Wayland și `winit` vine fără funcțiile lui implicite | semantics |
+| `8a99f67` | `FontProvider`: aplicația răspunde pentru un caracter pe care nicio față dată nu îl are (răspunsuri păstrate, mărginite, eventual „în așteptare”); extensia `xen-fonts`: fonturile sistemului, interogări după familie sau generic, rezervă care inspectează o față doar când ajunge la ea | D-0034 |
+| `dd30d44` | `Sampling::{Area, Nearest}` pe `Picture` și `Surface` (o imagine micșorată este mediată, nu eșantionată la întâmplare); `Render::observe_press` (orice apăsare primară, după rutarea obișnuită) | D-0035, D-0036, [migrarea 0006](migrations/0006-picture-sampling.md) |
+
+## 4. Ce s-a măsurat
+
+Toate numerele sunt din aceeași zi, pe aceleași mașini, cu aceeași aplicație (Peersus) construită o dată pe Freya 0.6 și o dată pe Xen. Sunt comparații între cele două, nu garanții pentru alt hardware.
+
+- **Deschiderea și desenarea unui ecran, fără display (software, 5 ecrane, 30 de deschideri fiecare):** Freya 83–92 ms, Xen 2,3–4,0 ms pe ecran.
+- **Fereastră reală pe desktop, fără GPU (Xvfb), 5 s de tras + 300 de pași de rotiță:** Freya 1,5–2,0 s și 1,8–2,3 s de CPU, 101–132 MB PSS, 30 de fire; Xen (build intermediar) 10–60 ms și 60–70 ms, 67 MB, 6 fire.
+- **Telefon (Android 16, 120 Hz, GPU), mediana a cinci rulări pentru fiecare:** derulare pe pagina de trimitere 319 tick-uri de CPU pe Freya față de 174 pe Xen; derulare în Setări 394 față de 363; 20 s în repaus 117 față de 111; așteptarea unui cadru cerut până pe ecran 44 ms față de 29 ms; memoria ferestrei (PSS) 139 → 184 MB față de 133 → 164 MB; 65 de fire față de 47; pornirea la rece 374 ms față de 354 ms.
+- **Costul fonturilor de sistem:** `Fonts::system()` 15–21 ms pe o stație cu 978 de fețe; `into_fallback()` nu deschide nimic; prima căutare a unui caracter neacoperit 10–13 ms (include pornirea Fontconfig), a doua sub o microsecundă.
+- **Imagini micșorate:** 64 de imagini de 512² desenate la 40²: cadru cald 345 → 69 µs; primul cadru 7 → 32 ms (media se calculează o dată pe mărime). O imagine redimensionată continuu costă mai mult decât înainte (60 → 800 µs pe cadru pentru o sursă de 512²), fiindcă fiecare mărime nouă se mediază din sursă.
+
+Unelte: `examples/measure_*.rs`, `examples/text_frames.rs`, `bench/stages.py`, `xen-meter` într-o fereastră reală.
+
+## 5. Ce a rămas deschis, în ordinea în care aș lucra
+
+1. **Imagini redimensionate continuu și primul cadru cu multe imagini** (urmare a D-0035): un lanț de reduceri la puteri ale lui doi, făcut o dată pe imagine, din care se mediază mărimea cerută, ar face animația ieftină; costul este memoria (o treime în plus pe imagine). De măsurat înainte de a alege; eventual reduceri făcute treptat, cu redesenare când sunt gata, ca la `Scene::fonts_pending`.
+2. **Estomparea fundalului** (`backdrop_blur`) se recalculează în fiecare cadru cât timp este pe ecran, chiar dacă ce este sub ea nu s-a schimbat. Pe calea software costă 107 ms pe cadru la mărimea unui telefon, cu reducere de 4×; consumatorul o folosește deocamdată doar pe GPU hardware. De păstrat rezultatul cât timp fundalul este neschimbat.
+3. **macOS:** motorul compilează și rulează (galeria a pornit pe macOS 14 într-o mașină virtuală), dar numai pe calea software: `wgpu` este construit cu `gles` și `vulkan`, fără `metal`. De adăugat backend-ul Metal ca alegere a platformei și de verificat pe un Mac real. O fereastră fără bară de titlu intra într-o buclă fără sfârșit (întrebarea „este maximizată?” o redimensiona pentru o clipă, iar redimensionarea întreba din nou); reparat în `Host::maximized`. După reparare aplicația consumatorului pornește acolo fără să consume procesor, dar fereastra ei **nu a fost văzută** (ecranul mașinii virtuale era blocat): de verificat vizual, împreună cu maximizarea din dublu clic.
+4. **Windows:** `WindowOptions::app_id` este ignorat (nu se setează numele clasei ferestrei și nici AppUserModelID). Neîncercat în această rundă: compilarea și rularea pe Windows.
+5. **Emoji color:** o față de rezervă este desenată ca acoperire într-un singur canal; glifele doar bitmap, doar SVG sau doar COLR nu sunt compuse. Un emoji apare monocrom dacă sistemul are un contur pentru el, altfel deloc.
+6. **Android și `winit`:** două corecturi de ciclu de viață (ieșirea din buclă când `NativeActivity` este distrusă; o activitate nouă își poate porni bucla) trăiesc în copia `winit-android` a lui Peersus, nu aici. Un consumator care ia `winit` neschimbat de pe crates.io nu le are. De dus în amonte sau de documentat ca cerință.
+7. **Android, R8:** aplicația trebuie să păstreze `dev.xen.ui.XenActivity` cu `xenEditor`, `xenBack`, `xenFinish` și metodele native. Regula există în consumator; locul ei este în documentația de împachetare a motorului.
+8. Cereri mai mici venite din conversie: apăsarea Înapoi fără marcaj de timp (`take_back() -> Option<Instant>`), `Outline::rect` fără colțuri separate, `Replies::try_take`, un mod pasiv pentru `OverflowLine`, o dezvăluire „o singură dată” pentru `Strip`, o dezvăluire circulară păstrată pentru contururi, un contur inelar (`scene.ring`).
+9. `xen-fonts` pe Android nu a fost măsurat separat pe un telefon (pornirea la rece a aplicației cu el a rămas neschimbată, 326–368 ms); descoperirea pe Windows și macOS este neverificată.
+
+## 6. Publicarea pe crates.io
+
+Nimic nu este publicat. Toate pachetele au `publish=false` și versiunea `0.1.0`.
+
+### Nume (verificate pe crates.io la 2026-12-17)
+
+| Pachet | Director | Nume | Stare |
+|---|---|---|---|
+| vocabularul scenei | `core/` | `xen-scene` | liber |
+| puntea de text Android | `android/ime/` | `xen-android-ime` | liber |
+| motorul | `.` (biblioteca `xen`) | `xen-ui` | liber; `xen` este **luat** |
+| componentele | `kit/` | `xen-kit` | liber |
+| cititorul SVG | `extensions/svg/` | `xen-svg` | **luat**: trebuie redenumit (libere: `xen-vector`, `xen-ui-svg`) |
+| terminal, contor, marcaj, fonturi | `extensions/…` | `xen-terminal`, `xen-meter`, `xen-reach`, `xen-fonts` | libere |
+
+Numele libere pot fi luate de altcineva oricând; rezervarea se face doar prin publicare.
+
+### Ce trebuie făcut înainte
+
+1. **Redenumește `xen-svg`** (pachetul, dependențele din exemple și din consumatori, documentația) și notează schimbarea în `docs/changes.json`.
+2. **Completează manifestele:** lipsesc `repository`, `homepage` și `documentation` (cargo avertizează la împachetare). Pune-le o dată în `[workspace.package]` și moștenește-le.
+3. **Hotărăște versiunea de `winit`.** Motorul cere `0.31.0-beta.5`, o versiune preliminară. O cerință scrisă așa acceptă și beta-urile următoare, care pot schimba API-ul; fixeaz-o exact (`=0.31.0-beta.5`) cât timp `winit` 0.31 nu este stabil și spune asta în README.
+4. **Verifică fiecare pachet:** `cargo package -p <nume> --list` (ce intră în arhivă) și `cargo publish -p <nume> --dry-run`. Toate pachetele au deja `README.md`, `LICENSE-APACHE` și `NOTICE` în arhivă; `xen-ui` are 86 de fișiere, 3,6 MB necomprimat (limita crates.io este 10 MB comprimat). `xen-scene` se împachetează curat. Verificarea completă a celorlalte cere ca dependențele lor din workspace să fie deja publicate, deci se face în ordinea de mai jos.
+5. **docs.rs:** adaugă `[package.metadata.docs.rs]` (funcțiile de documentat; ținta Android pentru `xen-android-ime`), altfel paginile pentru codul specific platformei rămân goale.
+6. **Scoate `publish=false`** din pachetele care se publică și lasă-l pe cele interne (`bench/…`).
+7. **Treci poarta** și compilează cei doi consumatori față de arhivele împachetate, nu față de căi.
+8. **Mută intrările din `unreleased`** din `docs/changes.json` sub `0.1.0`, cu data.
+
+### Ordinea publicării
+
+Dependențele între pachete sunt căi cu versiune, deci fiecare trebuie să existe pe crates.io înaintea celui care îl cere:
+
+1. `xen-scene`
+2. `xen-android-ime`
+3. `xen-ui`
+4. `xen-kit`
+5. extensiile: cea SVG redenumită, `xen-terminal`, `xen-meter`, `xen-fonts`, apoi `xen-reach` (cere `xen-kit`)
+
+După fiecare `cargo publish` așteaptă ca indexul să vadă pachetul înainte de următorul.
+
+### Cont și drepturi
+
+- Publicarea cere un cont crates.io legat de GitHub, cu adresa de e-mail confirmată, și un token (`cargo login`). Tokenul nu se scrie în depozit, în jurnale sau în documentație.
+- Mai sigur decât un token păstrat pe o mașină: „Trusted Publishing” din crates.io, cu un flux GitHub Actions care publică la o etichetă. Prima publicare a fiecărui pachet se face totuși de mână, fiindcă publicarea de încredere se configurează pe un pachet care există deja.
+- După prima publicare adaugă proprietarii (`cargo owner --add`), ca un singur cont pierdut să nu blocheze pachetele.
+- O versiune publicată nu se mai poate șterge sau înlocui, doar retrage (`cargo yank`). Proprietarul hotărăște momentul; un agent nu publică din proprie inițiativă.
+
+### După publicare
+
+- Eticheta `v0.1.0` pe commit-ul publicat și nota de lansare din `docs/changes.json`.
+- Consumatorii trec de la cale la versiune. Peersus poate păstra instantaneul din `vendor/xen` cât timp are nevoie de schimbări nepublicate.
+- De la a doua versiune încolo, `cargo semver-checks` în poartă.
+
+## 7. Cum verifici
+
+```sh
+sh tools/gate.sh                    # tot ce trebuie să treacă înainte de un commit
+sh tools/gate.sh --demo             # în plus: galeria pe software, GL și Vulkan
+python3 tools/new-extension.py …    # schelet de extensie: element, resursă sau companion
+```
+
+Un comportament de interfață se consideră verificat doar după ce a fost văzut: poze din `Headless` pentru cele trei prezentatoare, apoi o fereastră reală. Un test trecut nu este o acceptare vizuală.

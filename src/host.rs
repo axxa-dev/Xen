@@ -185,6 +185,10 @@ struct Host<T: Render> {
     files_wanted: bool,
     /// What the application was last told about the window.
     window: Option<WindowState>,
+    /// Whether this host last asked for the window to be maximized: the answer on macOS for a window the
+    /// system cannot be asked about (see [`maximized`]).
+    #[cfg(target_os = "macos")]
+    zoomed: std::cell::Cell<bool>,
     senses: sense::Senses<T::Action>,
     plan: renderer::Plan,
     /// How a GPU renderer's frames reach the screen, on every platform.
@@ -232,6 +236,8 @@ impl<T: Render> Host<T> {
             #[cfg(not(target_os = "android"))]
             files_wanted: false,
             window: None,
+            #[cfg(target_os = "macos")]
+            zoomed: std::cell::Cell::new(false),
             senses: Default::default(),
             plan: renderer::Plan::new(preference),
             presentation,
@@ -1307,7 +1313,7 @@ impl<T: Render> Host<T> {
                 && (x - a).hypot(y - b) <= tuning.travel()
         }) {
             if self.options.resizable {
-                win.set_maximized(!win.is_maximized());
+                self.set_maximized(&win, !self.maximized(&win));
             }
         } else {
             self.caption_press = Some((now, pos));
@@ -1335,6 +1341,24 @@ impl<T: Render> Host<T> {
     /// Reads the window's state from the platform and tells the application when it changed. Some of these
     /// questions are a round trip to the display server, so this follows the events that can change the answer
     /// rather than every frame.
+    /// Whether the window is maximized. On macOS the system answers only for a window with a title bar and a
+    /// resizable frame; for any other, winit gives the window both for a moment, which resizes it and reports
+    /// the resize. Asked from the handler of that report, the question would be asked for ever and the window
+    /// would never be drawn. There the answer is what this host last asked for.
+    fn maximized(&self, win: &Win) -> bool {
+        #[cfg(target_os = "macos")]
+        if !(win.is_decorated() && win.is_resizable()) {
+            return self.zoomed.get();
+        }
+        win.is_maximized()
+    }
+
+    fn set_maximized(&self, win: &Win, maximized: bool) {
+        #[cfg(target_os = "macos")]
+        self.zoomed.set(maximized);
+        win.set_maximized(maximized);
+    }
+
     fn sync_window(&mut self) {
         let Some((win, _)) = &self.active else { return };
         let scale = win.scale_factor() as f32;
@@ -1343,7 +1367,7 @@ impl<T: Render> Host<T> {
             size: (size.width as f32 / scale, size.height as f32 / scale),
             position: win.outer_position().ok().map(|p| (p.x, p.y)),
             scale,
-            maximized: win.is_maximized(),
+            maximized: self.maximized(win),
             minimized: win.is_minimized().unwrap_or(false),
             fullscreen: win.fullscreen().is_some(),
             focused: self.focused.unwrap_or(false),
@@ -1357,9 +1381,9 @@ impl<T: Render> Host<T> {
         let Some((win, _)) = &self.active else { return };
         match command {
             WindowCommand::Minimize => win.set_minimized(true),
-            WindowCommand::ToggleMaximize => win.set_maximized(!win.is_maximized()),
+            WindowCommand::ToggleMaximize => self.set_maximized(win, !self.maximized(win)),
             WindowCommand::Close => el.exit(),
-            WindowCommand::Maximize(maximized) => win.set_maximized(maximized),
+            WindowCommand::Maximize(maximized) => self.set_maximized(win, maximized),
             WindowCommand::Fullscreen(fullscreen) => {
                 win.set_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)));
             }
