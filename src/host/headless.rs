@@ -202,8 +202,8 @@ impl<T: Render> Headless<T> {
 
     /// Turn the wheel on both axes over a logical position, as a mouse (`precise` false, `delta` in notches) or
     /// a touchpad (`precise` true, `delta` in logical pixels) does; positive is right and down. Returns whether
-    /// anything took it: a wheel region first, else the scroll region on its chosen axis. Horizontal regions
-    /// also accept a vertical wheel when there is no horizontal delta.
+    /// anything took it: a wheel region first, then the innermost matching axis.
+    /// Without a vertical region, a vertical wheel can still move a horizontal one.
     pub fn wheel_by(&mut self, x: f32, y: f32, delta: (f32, f32), precise: bool) -> bool {
         self.host.input.mouse = Some((x, y));
         self.host.wheel(delta, precise)

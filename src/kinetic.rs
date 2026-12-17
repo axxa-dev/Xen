@@ -67,15 +67,21 @@ impl<A> Default for Kinetic<A> {
     }
 }
 impl<A: Copy + Eq> Kinetic<A> {
-    pub fn begin(&mut self, at: Duration, y: f32, under: Option<A>) -> bool {
-        let interrupt = self.flying() && self.target == under;
+    pub fn begin(
+        &mut self,
+        at: Duration,
+        position: f32,
+        under: impl IntoIterator<Item = A>,
+    ) -> bool {
+        let interrupt =
+            self.flying() && under.into_iter().any(|target| Some(target) == self.target);
         *self = Self {
-            sample: Some((at, y)),
+            sample: Some((at, position)),
             ..Self::default()
         };
         interrupt
     }
-    pub fn moved(&mut self, at: Duration, y: f32, target: A) {
+    pub fn moved(&mut self, at: Duration, position: f32, target: A) {
         let Some((previous, from)) = self.sample else {
             return;
         };
@@ -83,13 +89,13 @@ impl<A: Copy + Eq> Kinetic<A> {
         if dt < 0.003 {
             return;
         }
-        let speed = (from - y) / dt;
+        let speed = (from - position) / dt;
         self.velocity = if dt > 0.1 || self.velocity * speed <= 0. {
             speed
         } else {
             self.velocity + (speed - self.velocity) * (-(-dt / 0.032).exp_m1())
         };
-        self.sample = Some((at, y));
+        self.sample = Some((at, position));
         self.target = Some(target);
     }
     pub fn lift(

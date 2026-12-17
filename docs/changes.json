@@ -1,6 +1,7 @@
 {
  "unreleased": {
   "Added": [
+   "`Gestures::scroll_ratio` and `swipe_ratio` tune gesture direction independently. `Scene::scroll_targets_at` exposes the shield-bounded candidates at a point.",
    "Kit `Glide::sample` gives a caller-controlled round trip for text within an existing target.",
    "Kit `OverflowLine` with `GlideState` supports hover, focus, touch, automatic travel, reduced motion and manual scrolling.",
    "Kit `Strip` keeps a selected variable-width control visible without overriding subsequent manual scrolling.",
@@ -66,6 +67,7 @@
    "`tools/new-extension.py`: starts an extension package of one of the three kinds (element, resource, companion) with a passing test. Guide: `docs/user/extensions.md`."
   ],
   "Changed": [
+   "Nested scrolling (D-0027): drag locks the first matching axis after slop and carries momentum there. Vertical wheel travel over a horizontal strip now scrolls the enclosing page; Shift+wheel selects the strip.",
    "Text with a named face is shaped once per line and reused at every size, scale and position (`Typeface::keep_shaped` bounds what is kept): scrolling a page of shaped text no longer shapes it again each frame.",
    "BREAKING (D-0025): match `Primitive::Quad { radii: Radii([tl, tr, br, bl]), .. }` instead of `radius`. Scalar painting calls still work. See `docs/user/migrations/0003-upstreamed-components.md`.",
    "`ListState::content` keeps its measured offset when the wheel step changes; only uniform `paint` rescales by stride.",

@@ -372,20 +372,102 @@ fn android_wheels_keep_both_axes_and_offer_travel_once() {
     let view = Rect::new(0., 0., 60., 60.);
     host.scene.reset(view);
     host.app.render(&mut host.scene, view);
-    for (y, delta) in [(5., (1., -2.)), (5., (0., 1.)), (40., (-1., -2.))] {
+    for (y, delta) in [
+        (5., (1., -2.)),
+        (5., (0., 1.)),
+        (40., (-1., -2.)),
+        (5., (-3., -1.)),
+    ] {
         host.dispatch(Interaction::AndroidWheel((10., y), delta))
             .unwrap();
     }
+    host.android_modifiers(Modifiers::SHIFT);
+    host.dispatch(Interaction::AndroidWheel((10., 5.), (0., -2.)))
+        .unwrap();
+    host.android_modifiers(Modifiers::default());
     host.app.take = true;
     host.dispatch(Interaction::AndroidWheel((10., 5.), (-1., 0.)))
         .unwrap();
-    assert_eq!(host.app.raw, [(1., 2.), (0., -1.), (-1., 2.), (-1., 0.)]);
+    assert_eq!(
+        host.app.raw,
+        [
+            (1., 2.),
+            (0., -1.),
+            (-1., 2.),
+            (-3., 1.),
+            (0., 2.),
+            (-1., 0.)
+        ]
+    );
     assert_eq!(
         host.app.scrolls,
         [
-            (2, Scroll::Lines(1.)),
-            (2, Scroll::Lines(-1.)),
-            (1, Scroll::Lines(2.))
+            (1, Scroll::Lines(2.)),
+            (1, Scroll::Lines(-1.)),
+            (1, Scroll::Lines(2.)),
+            (2, Scroll::Lines(-3.)),
+            (2, Scroll::Lines(2.))
         ]
     );
+}
+
+#[test]
+fn android_contact_over_a_strip_locks_the_axis_before_momentum() {
+    #[derive(Default)]
+    struct Page(Vec<(u8, Scroll)>);
+    impl Render for Page {
+        type Action = u8;
+        fn render(&mut self, s: &mut Scene<u8>, r: Rect) -> Option<Duration> {
+            s.on_scroll(r, 1);
+            s.on_scroll_axis(r.band(20., 60.), 2, ScrollAxis::Horizontal);
+            None
+        }
+        fn event(&mut self, id: u8, e: Event) -> bool {
+            let Event::Scroll(by) = e else {
+                panic!("unexpected gesture: {e:?}")
+            };
+            self.0.push((id, by));
+            true
+        }
+        fn scroll_physics(&self, _: u8) -> Option<ScrollPhysics> {
+            Some(ScrollPhysics::default())
+        }
+    }
+    for (from, to, turn, id) in [
+        ((10., 60.), (11., 30.), (160., 28.), 1),
+        ((130., 40.), (100., 39.), (98., 150.), 2),
+    ] {
+        let mut host = Host::new(WindowOptions::default(), Page::default());
+        let r = Rect::new(0., 0., 200., 200.);
+        host.scene.reset(r);
+        host.app.render(&mut host.scene, r);
+        let finger = PointerKind::Touch(winit::event::FingerId::from_raw(1));
+        for (phase, pos, t) in [
+            (TouchPhase::Start, from, 0),
+            (TouchPhase::Move, to, 12),
+            (TouchPhase::Move, turn, 20),
+            (TouchPhase::End, turn, 22),
+        ] {
+            let owner = host.pointer_owner();
+            assert!(!host.touches(phase, &[(1, pos)], owner));
+            let input = match phase {
+                TouchPhase::Start => Interaction::Press(finger, pos),
+                TouchPhase::Move => Interaction::Move(finger, pos),
+                TouchPhase::End => Interaction::Release(finger, pos),
+                _ => unreachable!(),
+            };
+            host.dispatch_at(input, Duration::from_millis(t)).unwrap();
+        }
+        assert_eq!(
+            host.app.0,
+            [(id, Scroll::Pixels(22.)), (id, Scroll::Pixels(2.))]
+        );
+        let now = host.now() + Duration::from_millis(16);
+        let mut coast = None;
+        host.input.kinetic.step(now, |target, delta| {
+            coast = Some((target, delta));
+            true
+        });
+        assert!(coast.is_some_and(|(target, delta)| target == id && delta > 0.));
+    }
 }

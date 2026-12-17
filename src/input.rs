@@ -1,4 +1,6 @@
-use crate::{Feedback, Key, KeyValue, Keystroke, Modifiers, NamedKey, Scene, Scroll};
+use crate::{
+    Feedback, Gestures, Key, KeyValue, Keystroke, Modifiers, NamedKey, Scene, Scroll, ScrollAxis,
+};
 use winit::event::PointerKind;
 #[cfg(any(test, not(target_os = "android")))]
 use winit::{
@@ -11,13 +13,23 @@ struct Press<A> {
     owner: PointerKind,
     origin: Point,
     position: Point,
-    axis: crate::ScrollAxis,
-    last: f32,
+    // Both candidates belong to the origin, not to the point where slop is crossed.
+    horizontal: Option<A>,
+    vertical: Option<A>,
+    axis: Option<ScrollAxis>,
     hit: Option<A>,
-    scroll: Option<A>,
-    dragged: bool,
     scrolled: bool,
 }
+
+impl<A: Copy> Press<A> {
+    fn locked_target(&self) -> Option<A> {
+        match self.axis? {
+            ScrollAxis::Horizontal => self.horizontal,
+            ScrollAxis::Vertical => self.vertical,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub(crate) enum Command<A> {
     Activate(A),
@@ -26,10 +38,8 @@ pub(crate) enum Command<A> {
 }
 
 pub(crate) struct Input<A> {
-    /// How far a press travels before it is no longer one: the application's measure, taken at each press.
-    pub slop: f32,
-    /// How far a sideways movement travels before it is a swipe.
-    pub swipe: f32,
+    /// Application measures sampled once when the owner presses.
+    pub tuning: Gestures,
     down: Option<Press<A>>,
     pub(super) mouse: Option<Point>,
     focus: Option<A>,
@@ -44,8 +54,7 @@ pub(crate) struct Input<A> {
 impl<A> Default for Input<A> {
     fn default() -> Self {
         Self {
-            slop: crate::Gestures::SLOP,
-            swipe: crate::Gestures::SWIPE,
+            tuning: Gestures::default(),
             down: None,
             mouse: None,
             focus: None,
@@ -74,17 +83,24 @@ impl<A: Copy + Eq> Input<A> {
         self.mouse = (kind == PointerKind::Mouse).then_some(pos);
         self.focus = scene.control_at(pos.0, pos.1);
         self.keyboard = false;
-        let region = scene.scroll_target_with_axis(pos.0, pos.1);
-        let axis = region.map(|(_, axis)| axis).unwrap_or_default();
+        let (mut horizontal, mut vertical) = (None, None);
+        for (target, axis) in scene.scroll_targets_at(pos.0, pos.1) {
+            match axis {
+                ScrollAxis::Horizontal => horizontal.get_or_insert(target),
+                ScrollAxis::Vertical => vertical.get_or_insert(target),
+            };
+            if horizontal.is_some() && vertical.is_some() {
+                break;
+            }
+        }
         self.down = Some(Press {
             owner: kind,
             origin: pos,
             position: pos,
-            axis,
-            last: axis.coordinate(pos),
+            horizontal,
+            vertical,
+            axis: None,
             hit: scene.target(pos.0, pos.1),
-            scroll: region.map(|(id, _)| id),
-            dragged: false,
             scrolled: false,
         });
     }
@@ -92,37 +108,48 @@ impl<A: Copy + Eq> Input<A> {
         if let Some(press) = &mut self.down {
             press.hit = None;
             if !allow_scroll {
-                press.scroll = None;
+                press.horizontal = None;
+                press.vertical = None;
             }
         }
     }
-    pub fn scroll_position(&self, pos: Point) -> f32 {
-        self.down.as_ref().map_or(pos.1, |p| p.axis.coordinate(pos))
+    // The first velocity sample was zero, before either axis had won.
+    pub fn record_scroll(&mut self, at: std::time::Duration, target: A) {
+        if let Some(p) = &self.down
+            && let Some(axis) = p.axis
+        {
+            let travel = axis.coordinate(p.position) - axis.coordinate(p.origin);
+            self.kinetic.moved(at, travel, target);
+        }
     }
     pub fn motion(&mut self, kind: PointerKind, pos: Point) -> Option<(A, Scroll)> {
         if kind == PointerKind::Mouse {
             self.mouse = Some(pos);
         }
-        let slop = self.slop;
+        let slop = self.tuning.travel();
         let press = self.down.as_mut()?;
         if press.owner != kind {
             return None;
         }
-        let at = press.axis.coordinate(pos);
-        press.position = pos;
-        if !press.dragged {
+        let previous = std::mem::replace(&mut press.position, pos);
+        let delta = if let Some(axis) = press.axis {
+            axis.coordinate(previous) - axis.coordinate(pos)
+        } else {
             if !displaced(press.origin, pos, slop) {
                 return None;
             }
-            press.dragged = true;
-            press.last += (at - press.axis.coordinate(press.origin)).clamp(-slop, slop);
-        }
-        let delta = press.last - at;
-        press.last = at;
+            let travel = (pos.0 - press.origin.0, pos.1 - press.origin.1);
+            let axis = self.tuning.scroll_axis(travel);
+            // Lock even if there is no matching region. A turn later in the
+            // gesture cannot steal the other axis or restore the original tap.
+            press.axis = Some(axis);
+            let along = axis.coordinate(travel);
+            along.clamp(-slop, slop) - along
+        };
         if delta == 0. {
             return None;
         }
-        let target = press.scroll?;
+        let target = press.locked_target()?;
         // Even a scroll declined at the edge has already been delivered.
         press.scrolled = true;
         Some((target, Scroll::Pixels(delta)))
@@ -131,18 +158,21 @@ impl<A: Copy + Eq> Input<A> {
         let p = self
             .down
             .as_ref()
-            .filter(|p| p.owner == kind && !p.scrolled)?;
+            .filter(|p| p.owner == kind && !p.scrolled && p.axis != Some(ScrollAxis::Vertical))?;
         let dx = pos.0 - p.origin.0;
         let dy = pos.1 - p.origin.1;
-        (dx.abs() >= self.swipe && dx.abs() > dy.abs() * 2.).then_some((p.scroll?, dx))
+        // A vertical-only page can still use the legacy horizontal swipe gesture.
+        self.tuning
+            .is_swipe((dx, dy))
+            .then_some((p.horizontal.or(p.vertical)?, dx))
     }
     pub fn release(&mut self, scene: &Scene<A>, kind: PointerKind, pos: Point) -> Option<A> {
         if kind == PointerKind::Mouse {
             self.mouse = Some(pos);
         }
-        let slop = self.slop;
+        let slop = self.tuning.travel();
         let press = self.down.take_if(|p| p.owner == kind)?;
-        if press.dragged || displaced(press.origin, pos, slop) {
+        if press.axis.is_some() || displaced(press.origin, pos, slop) {
             return None;
         }
         press.hit.filter(|a| Some(*a) == scene.target(pos.0, pos.1))
@@ -162,7 +192,7 @@ impl<A: Copy + Eq> Input<A> {
         let pressed = self.down.as_ref().and_then(|p| {
             let (x, y) = p.position;
             p.hit
-                .filter(|a| !p.dragged && Some(*a) == scene.control_at(x, y))
+                .filter(|a| p.axis.is_none() && Some(*a) == scene.control_at(x, y))
         });
         Feedback {
             hovered,
@@ -186,12 +216,17 @@ impl<A: Copy + Eq> Input<A> {
             self.focus = None;
         }
         if let Some(p) = &mut self.down {
-            let targeted = p.hit.is_some() || p.scroll.is_some();
+            let targeted = p.hit.is_some() || p.horizontal.is_some() || p.vertical.is_some();
+            let locked = p.locked_target().is_some();
             if p.hit != scene.target(p.origin.0, p.origin.1) {
                 p.hit = None;
             }
-            p.scroll = p.scroll.filter(|id| scene.has_scroll_target(*id));
-            if targeted && p.scroll.is_none() && (p.hit.is_none() || p.scrolled) {
+            p.horizontal = p.horizontal.filter(|id| scene.has_scroll_target(*id));
+            p.vertical = p.vertical.filter(|id| scene.has_scroll_target(*id));
+            if (locked && p.locked_target().is_none())
+                || (targeted && p.horizontal.is_none() && p.vertical.is_none() && p.hit.is_none())
+            {
+                self.kinetic = Default::default();
                 self.down = None;
             }
         }

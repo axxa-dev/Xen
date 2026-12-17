@@ -42,7 +42,9 @@ Use the engine types through `xen` and components through `xen_kit`. In the exam
 
 **Before:** capture every child's drag to move a viewport, or jump sideways only on release.
 
-**Now:** register `s.on_scroll_axis(view, id, ScrollAxis::Horizontal)` and accept `Event::Scroll(by)` on that identity. Let ordinary controls decline `Event::Drag` at `DragPhase::Start`. A child that deliberately captures still wins. The drag moves continuously, so do not add another displacement at release. A swipe without a preceding scroll still carries finger travel, opposite to the offset. Horizontal wheel travel wins over vertical fallback; take `on_wheel` first to choose another policy. Plain `on_scroll` stays vertical.
+**Now:** register `s.on_scroll(page, page_id)` first, then `s.on_scroll_axis(strip, strip_id, ScrollAxis::Horizontal)` inside it. Accept `Event::Scroll(by)` on the identity that receives it. Ordinary controls should decline `DragPhase::Start`. A child that deliberately captures still wins. The drag locks when travel crosses slop; do not apply another displacement on release. A swipe without a preceding scroll still carries finger travel, opposite to the offset.
+
+No change is required for an existing `Strip` or `OverflowLine` nested in an ordinary vertical page. Vertical drags and vertical wheel travel over them go to the page, including at the horizontal limits. Use horizontal travel or Shift+vertical wheel to move the inner control. A standalone horizontal region still accepts a vertical wheel, **not** a vertical drag. A matching target at its limit does not pass input to an ancestor. Remove any manual forwarding added for nested scrolling. If you intercept `Event::Wheel`, return false for travel you want the host to route. To change direction thresholds, return e.g. `Gestures::default().scroll_ratio(1.5).swipe_ratio(2.5)` from `Render::gestures`; higher ratios require more horizontal travel.
 
 ## Replies from one current request
 

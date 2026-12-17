@@ -2,13 +2,14 @@
 
 use std::time::Duration;
 use xen::{
-    DragPhase, Element, Event, Headless, Pointer, Rect, Render, Scene, Scroll, ScrollAxis,
-    ScrollPhysics,
+    DragPhase, Element, Event, Headless, ListState, Pointer, Rect, Render, Scene, Scroll,
+    ScrollAxis, ScrollPhysics,
 };
 use xen_kit::{Strip, StripState};
 
 struct Bar {
     state: StripState,
+    page: ListState,
     widths: [f32; 4],
     selected: Option<usize>,
     painted: Vec<(usize, Rect)>,
@@ -28,23 +29,27 @@ impl Render for Bar {
     }
     fn render(&mut self, s: &mut Scene<usize>, r: Rect) -> Option<Duration> {
         self.painted.clear();
-        s.on_scroll(r, 9);
-        if self.visible {
-            Strip::new(8, &mut self.state, &self.widths, 5., 12.)
-                .named("Controls")
-                .selected(self.selected)
-                .item(|s, item| {
-                    self.painted.push((item.index, item.bounds));
-                    if item.selected {
-                        s.quad(item.bounds, 0., 0xff00ff);
-                    }
-                    s.control(item.bounds, item.index);
-                })
-                .paint(s, r.band(0., 24.));
-        }
+        self.page.content(s, r, 460., 12., 9, |s, body| {
+            if self.visible {
+                Strip::new(8, &mut self.state, &self.widths, 5., 12.)
+                    .named("Controls")
+                    .selected(self.selected)
+                    .item(|s, item| {
+                        self.painted.push((item.index, item.bounds));
+                        if item.selected {
+                            s.quad(item.bounds, 0., 0xff00ff);
+                        }
+                        s.control(item.bounds, item.index);
+                    })
+                    .paint(s, body.band(200., 24.));
+            }
+        });
         None
     }
     fn event(&mut self, id: usize, e: Event) -> bool {
+        if let (9, Event::Scroll(by)) = (id, e) {
+            return self.page.scroll(by);
+        }
         if id == 8 {
             return Strip::scrolled(&e, &mut self.state);
         }
@@ -60,8 +65,12 @@ impl Render for Bar {
 }
 
 fn bar(selected: Option<usize>) -> Headless<Bar> {
+    let mut page = ListState::default();
+    page.fit(60., 460., 12.);
+    page.scroll_to(200.);
     let mut h = Headless::new(
         Bar {
+            page,
             state: StripState::default(),
             widths: [45., 80., 40., 130.],
             selected,
@@ -144,10 +153,10 @@ fn the_wheel_projects_once_and_drag_over_a_control_does_not_press_or_swipe_twice
     );
     h.click(20., 10.);
     assert_eq!(h.app().presses, [0]);
-    assert!(h.wheel_by(10., 10., (2., 4.), false));
+    assert!(h.wheel_by(10., 10., (2., 1.), false));
     h.frame();
     assert_eq!(offset(&h), 24.);
-    assert!(h.wheel_by(10., 10., (0., 6.), true));
+    assert!(h.wheel_by(10., 10., (6., 0.), true));
     h.frame();
     assert_eq!(offset(&h), 30.);
     h.press(Pointer::Mouse, 90., 10.);
@@ -209,4 +218,53 @@ fn a_release_only_swipe_moves_the_strip_but_not_its_child() {
     assert_eq!(offset(&h), 76.);
     assert!(h.app().presses.is_empty());
     assert_eq!(h.scene().target(10., 10.), Some(1));
+}
+
+#[test]
+fn the_page_and_strip_split_travel_at_both_ends_and_in_the_middle() {
+    // At each edge test both inward travel and an outward attempt. A
+    // clamped horizontal gesture must not leak its small drift to the page.
+    for start in [0., 105., 210.] {
+        for touch in [false, true] {
+            for axis in [ScrollAxis::Vertical, ScrollAxis::Horizontal] {
+                for along in [1., -1.] {
+                    let mut h = bar(None);
+                    if start != 0. {
+                        assert!(h.wheel_by(20., 10., (start, 0.), true));
+                        h.frame();
+                    }
+                    assert_eq!(offset(&h), start);
+                    let horizontal = axis == ScrollAxis::Horizontal;
+                    let travel = if touch { 20. } else { 12. };
+                    let drift = if along > 0. { 0. } else { 1. };
+                    let (dx, dy) = if horizontal {
+                        (along * travel, drift)
+                    } else {
+                        (drift, along * travel)
+                    };
+                    if touch {
+                        let finger = Pointer::Touch(4);
+                        h.press(finger, 20., 10.);
+                        h.move_to(finger, 20. - dx, 10. - dy);
+                        h.release(finger, 20. - dx, 10. - dy);
+                    } else if !horizontal && drift == 0. {
+                        h.wheel(20., 10., Scroll::Lines(along));
+                    } else {
+                        h.wheel_by(20., 10., (dx, dy), true);
+                    }
+                    h.frame();
+                    let page = if horizontal { 200. } else { 200. + 12. * along };
+                    assert_eq!(h.app().page.offset(), page, "{start} {touch} {axis:?}");
+                    let strip = if horizontal {
+                        (start + 12_f32 * along).clamp(0., 210.)
+                    } else {
+                        start
+                    };
+                    assert_eq!(offset(&h), strip, "{start} {touch} {axis:?}");
+                    assert_eq!(h.app().painted[0].1.y, 200. - page);
+                    assert!(h.app().presses.is_empty());
+                }
+            }
+        }
+    }
 }

@@ -764,8 +764,25 @@ impl<T: Render> Host<T> {
             self.refresh_feedback();
             return true;
         }
-        let Some((id, axis)) = self.scene.scroll_target_with_axis(point.0, point.1) else {
-            return false;
+        // Let explicit horizontal wheel input and Shift+vertical wheel reach
+        // horizontal controls, but never let a small cross-axis drift decide.
+        let wanted = if self.input.modifiers.shift() && delta.0 == 0. {
+            ScrollAxis::Horizontal
+        } else {
+            self.app.gestures().scroll_axis(delta)
+        };
+        let (id, axis) = {
+            let mut candidates = self.scene.scroll_targets_at(point.0, point.1);
+            let Some(top) = candidates.next() else {
+                return false;
+            };
+            if top.1 == wanted {
+                top
+            } else {
+                // Only if there is no region for that direction do we project
+                // onto the topmost region using its original wheel convention.
+                candidates.find(|(_, axis)| *axis == wanted).unwrap_or(top)
+            }
         };
         let distance = if axis == ScrollAxis::Horizontal && delta.0 != 0. {
             delta.0
@@ -887,10 +904,8 @@ impl<T: Render> Host<T> {
         // A hold belongs to one press: travel past the slop, the release or the departure of that pointer ends it
         // before the event is routed, and only a press that nothing captured arms the next one.
         let owner = self.pointer_owner();
-        if matches!(event, Interaction::Press(..)) {
-            self.senses.tuning = self.app.gestures();
-            self.input.slop = self.senses.tuning.travel();
-            self.input.swipe = self.senses.tuning.swipe_travel();
+        if owner.is_none() && matches!(event, Interaction::Press(..)) {
+            self.input.tuning = self.app.gestures();
         }
         let pressed = match &event {
             Interaction::Press(kind, pos) if owner.is_none() => Some((*kind, *pos)),
@@ -967,12 +982,10 @@ impl<T: Render> Host<T> {
                     PendingScroll::Wheel => self.sync_targets(),
                     PendingScroll::None => {}
                 }
-                let under = self.scene.scroll_target_with_axis(pos.0, pos.1);
-                let at_axis = under.map_or(pos.1, |(_, axis)| axis.coordinate(pos));
-                let stop = self
-                    .input
-                    .kinetic
-                    .begin(at, at_axis, under.map(|(id, _)| id));
+                // Direction is not known yet. Record the time at zero travel,
+                // and arrest a fling even through a strip over the moving page.
+                let under = self.scene.scroll_targets_at(pos.0, pos.1).map(|(id, _)| id);
+                let stop = self.input.kinetic.begin(at, 0., under);
                 if stop && matches!(kind, PointerKind::Touch(_)) {
                     // A touch arrests a fling; it must not activate a control
                     // sliding under the finger. A subsequent drag still works.
@@ -1024,8 +1037,7 @@ impl<T: Render> Host<T> {
                     && self.app.event(a, Event::Scroll(delta))
                 {
                     if matches!(kind, PointerKind::Touch(_)) {
-                        let at_axis = self.input.scroll_position(pos);
-                        self.input.kinetic.moved(at, at_axis, a);
+                        self.input.record_scroll(at, a);
                     }
                     self.pending_scroll = PendingScroll::Drag;
                     self.request_redraw();

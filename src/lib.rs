@@ -293,8 +293,8 @@ pub trait Render {
         false
     }
 
-    /// The measures that tell a press from a hold, a drag and a double press. Asked at every press, so a
-    /// setting the person changes holds from the next one on.
+    /// Measures for a press, hold, drag, scroll, swipe and double press. The
+    /// host samples them on each new press and for each wheel direction decision.
     fn gestures(&self) -> Gestures {
         Gestures::default()
     }

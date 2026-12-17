@@ -175,7 +175,7 @@ fn hover_focus_touch_and_manual_input_share_the_painted_offset() {
     h.frame();
     let half = h.app().overflow * 0.5;
     near(offset(&h), half);
-    h.wheel(40., 12., Scroll::Pixels(15.));
+    h.wheel_by(40., 12., (15., 0.), true);
     assert_eq!(h.frame(), None);
     near(offset(&h), half + 15.);
     h.advance(ms(5000));
@@ -185,6 +185,10 @@ fn hover_focus_touch_and_manual_input_share_the_painted_offset() {
     h.frame();
     near(offset(&h), h.app().overflow);
     assert_eq!(h.app().outer_scrolls, 0);
+    h.wheel(20., 10., Scroll::Pixels(15.));
+    h.frame();
+    assert_eq!(h.app().outer_scrolls, 1);
+    near(offset(&h), h.app().overflow);
     h.click(20., 10.);
     h.frame();
     h.leave(Pointer::Mouse, 0., 0.);

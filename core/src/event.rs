@@ -1,4 +1,4 @@
-use crate::{Modifiers, Rect, Scroll};
+use crate::{Modifiers, Rect, Scroll, ScrollAxis};
 use std::time::Duration;
 
 /// Input delivered to one application-defined target.
@@ -82,7 +82,7 @@ pub const HOLD: Duration = Duration::from_millis(500);
 
 /// The measures by which a host tells one gesture from another. The defaults are what most platforms use; an
 /// application that knows better (an accessibility setting, a stylus, a kiosk) returns its own from the host's
-/// `Render::gestures`, and they hold from the next press on.
+/// `Render::gestures`. Press measures stay fixed for a contact; wheel travel is classified per event.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Gestures {
@@ -95,6 +95,12 @@ pub struct Gestures {
     /// How far a touch travels sideways, in system logical units, before a scroll region receives it as a
     /// swipe. The default is 64. A value that is not a number, or not above zero, is read as the default.
     pub swipe: f32,
+    /// Horizontal travel must exceed vertical travel times this ratio to scroll
+    /// horizontally. Defaults to one (ties are vertical). Larger values favour vertical travel.
+    pub scroll_ratio: f32,
+    /// Minimum horizontal-to-vertical ratio for a swipe, in addition to its
+    /// minimum distance. Defaults to two. Both ratios must be positive and finite.
+    pub swipe_ratio: f32,
     /// The longest time between two presses on a `Scene::window_drag` region for the second to toggle the
     /// window's maximised state; `None` leaves a second press an ordinary one. The default is 400 ms.
     pub double_press: Option<Duration>,
@@ -105,6 +111,10 @@ impl Gestures {
     pub const SLOP: f32 = 8.;
     /// The sideways travel that makes a swipe when nothing else is asked.
     pub const SWIPE: f32 = 64.;
+    /// Default horizontal-to-vertical threshold for scroll direction.
+    pub const SCROLL_RATIO: f32 = 1.;
+    /// Default horizontal-to-vertical threshold for a swipe.
+    pub const SWIPE_RATIO: f32 = 2.;
 
     /// Rest this long before a press is a hold.
     pub const fn hold(mut self, hold: Duration) -> Self {
@@ -119,6 +129,16 @@ impl Gestures {
     /// Call a sideways movement of this length a swipe.
     pub const fn swipe(mut self, swipe: f32) -> Self {
         self.swipe = swipe;
+        self
+    }
+    /// Choose how strongly travel must favour the horizontal scroll axis.
+    pub const fn scroll_ratio(mut self, ratio: f32) -> Self {
+        self.scroll_ratio = ratio;
+        self
+    }
+    /// Choose how strongly a swipe must favour sideways travel.
+    pub const fn swipe_ratio(mut self, ratio: f32) -> Self {
+        self.swipe_ratio = ratio;
         self
     }
     /// Read two presses on a caption within this time as one double press, or never with `None`.
@@ -139,11 +159,31 @@ impl Gestures {
 impl Gestures {
     /// The sideways travel of a swipe, with a value no swipe could be measured by replaced by the default.
     pub fn swipe_travel(&self) -> f32 {
-        if self.swipe.is_finite() && self.swipe > 0. {
-            self.swipe
+        positive(self.swipe, Self::SWIPE)
+    }
+
+    /// The dominant scroll axis. An invalid ratio uses [`Self::SCROLL_RATIO`].
+    pub fn scroll_axis(&self, (dx, dy): (f32, f32)) -> ScrollAxis {
+        if dx.abs() > dy.abs() * positive(self.scroll_ratio, Self::SCROLL_RATIO) {
+            ScrollAxis::Horizontal
         } else {
-            Self::SWIPE
+            ScrollAxis::Vertical
         }
+    }
+
+    /// Whether a displacement satisfies both swipe measures. Invalid threshold
+    /// values use [`Self::SWIPE`] and [`Self::SWIPE_RATIO`].
+    pub fn is_swipe(&self, (dx, dy): (f32, f32)) -> bool {
+        dx.abs() >= self.swipe_travel()
+            && dx.abs() > dy.abs() * positive(self.swipe_ratio, Self::SWIPE_RATIO)
+    }
+}
+
+fn positive(value: f32, fallback: f32) -> f32 {
+    if value.is_finite() && value > 0. {
+        value
+    } else {
+        fallback
     }
 }
 
@@ -153,6 +193,8 @@ impl Default for Gestures {
             hold: HOLD,
             slop: Self::SLOP,
             swipe: Self::SWIPE,
+            scroll_ratio: Self::SCROLL_RATIO,
+            swipe_ratio: Self::SWIPE_RATIO,
             double_press: Some(Duration::from_millis(400)),
         }
     }

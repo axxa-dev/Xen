@@ -101,10 +101,12 @@ For standalone lines, manual scrolling starts at the displayed offset and stops 
 
 D-0004 defines target resolution, press phases, capture and cancellation. In brief:
 
-1. Pointer and scroll targets are resolved separately in reverse paint order. The first matching registration wins; a shield stops the search without selecting a target, including for the wheel.
-2. A pointer presses once on release over the same target. Moving farther than `Gestures::slop` (default 8 logical units) cancels activation. The scroll region at the origin chooses the coordinate projected for slop subtraction, movement and momentum. `on_scroll` is vertical. After `on_wheel` declines, a horizontal region uses the x delta if present, otherwise y. A vertical one uses only y. Keyboard activation occurs on key down without repeat.
+1. Pointer and scroll targets resolve separately. `Scene::scroll_targets_at(x, y)` yields the clipped registrations under a point in reverse paint order, stopping at the first shield. `scroll_target` and `scroll_target_with_axis` still report the topmost registration before travel is known.
+2. A child can accept `DragPhase::Start` before scrolling. Otherwise a release over the same target within `Gestures::slop` (default 8 logical units) activates it. Keyboard activation occurs on key down without repeat. At press, the host remembers the innermost candidate on each axis. The first motion beyond slop chooses horizontal if `abs(dx) > abs(dy) * scroll_ratio`, otherwise vertical. It subtracts up to the slop once along that axis. With no matching candidate there is no scroll. A turn, a boundary or a declined scroll never transfers the gesture. Touch momentum uses the same axis and target.
 3. A captured gesture becomes at most one of `press`, `drag`, `scroll`, `swipe`.
 4. A target that disappears from the scene loses hover, press, focus and capture.
+
+Wheel and touchpad scrolling offer the original two-axis `Event::Wheel` first. If unhandled, the same direction comparison selects the first matching region under the pointer for that event. Shift with a vertical-only wheel requests horizontal travel. Only when no matching region exists does the topmost other region get its old projection: horizontal uses nonzero x, otherwise y; vertical uses only y, ignoring a purely horizontal wheel. No fall-through occurs when a matching region is at its limit. Navigation commands without travel keep their existing target resolution.
 
 ### Interaction shields
 
@@ -141,8 +143,8 @@ Both hosts deliver one `Event` to one application identity through `Render::even
 | Variant | Payload and destination |
 |---|---|
 | `Event::Press` | Completed tap, click or keyboard activation of a pointer target, focused control or key-bound action. |
-| `Event::Scroll(Scroll)` | `Lines(f32)`, `Pixels(f32)`, `Pages(f32)`, `Home` or `End`. The target is the region at gesture start, the region under the mouse or, for navigation, the only visible region. |
-| `Event::Swipe { dx: f32 }` | Horizontal displacement in scene units, positive to the right, addressed to the scroll region where the gesture started. |
+| `Event::Scroll(Scroll)` | `Lines(f32)`, `Pixels(f32)`, `Pages(f32)`, `Home` or `End`. Drag and wheel use directional routing above. Navigation uses the region under the mouse or the only visible region. |
+| `Event::Swipe { dx: f32 }` | Signed horizontal displacement on release, positive right. Requires the swipe distance and `abs(dx) > abs(dy) * swipe_ratio`, no delivered scroll and no vertical lock. Prefer the horizontal candidate at the press, otherwise the legacy vertical swipe target. |
 | `Event::Drag(Drag)` | The press target receives `phase: DragPhase` (`Start`, `Move`, `End` or `Cancel`), `point: (f32, f32)` and `bounds: Rect`. |
 | `Event::Input(Input)` | The active editor’s identity receives `Type`, `Submit`, `Cancel`, `Next`, `Previous`, `Complete`, `Blur` or `Dismiss`. Text, selection and composition stay in the editor. |
 | `Event::Wheel { point, delta, precise, modifiers }` | The topmost `on_wheel` region under the pointer, before any scroll region. `delta` is positive right and down: logical pixels when `precise`, notches otherwise. Declining it lets the scroll region scroll as if nothing had registered. |
@@ -181,7 +183,7 @@ These are all the methods of `Render`. The associated type `Action: Copy + Eq` i
 | `modifiers_changed` | Receive the held modifiers, even when no key reaches the application. |
 | `focus_changed` | Receive window keyboard focus gain or loss, not control focus. |
 | `scroll_physics` | Choose touch-release momentum per target; `None` stops scrolling immediately. |
-| `gestures` | Return the measures that tell gestures apart, asked at every press: `hold` (500 ms), `slop` (8 units), `swipe` (64 units) and `double_press` on a caption (400 ms, or `None` for never). The default is `Gestures::default()`; a value that cannot be measured by is read as the default. |
+| `gestures` | `Gestures::default()` sets `hold` (500 ms), `slop` (8), `swipe` (64), `scroll_ratio` (1), `swipe_ratio` (2) and `double_press` (400 ms or `None` to disable). Nonpositive or nonfinite ratios use their defaults. Press measures stay fixed for the contact. Wheel direction takes the current measure per event. |
 | `caption_height` | Opt into a client-drawn caption with draggable unclaimed space. |
 | `take_window_command` | Supply a one-shot `WindowCommand`: `Minimize`, `ToggleMaximize`, `Close`, `Maximize(bool)`, `Fullscreen(bool)`, `Visible(bool)`, `Focus`, `Attention`, `Size`, `Position`, `Level`, `Drag` or `Resize(edge)`. Up to eight are taken after each event. |
 | `take_window_title` | Supply a new window title, taken after each event. |

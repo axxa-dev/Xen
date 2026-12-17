@@ -211,13 +211,19 @@ impl<A: Copy> Scene<A> {
     pub fn scroll_target(&self, x: f32, y: f32) -> Option<A> {
         self.scroll_target_with_axis(x, y).map(|(id, _)| id)
     }
-    /// The winning scroll target and its axis, respecting clips and shields.
+    /// Topmost scroll registration before travel is known, independent of direction.
     pub fn scroll_target_with_axis(&self, x: f32, y: f32) -> Option<(A, ScrollAxis)> {
+        self.scroll_targets_at(x, y).next()
+    }
+    /// All scroll registrations at the point, in reverse paint order up to the
+    /// first shield. The first registration on each axis is a gesture candidate.
+    pub fn scroll_targets_at(&self, x: f32, y: f32) -> impl Iterator<Item = (A, ScrollAxis)> + '_ {
         self.scrolls
             .iter()
             .rev()
-            .find(|(r, _)| r.contains(x, y))
-            .and_then(|(_, action)| *action)
+            .filter(move |(r, _)| r.contains(x, y))
+            .map_while(|(_, target)| *target)
+            .fuse()
     }
     // Cover one strip at a time with later shields. Each strip ends at the
     // first bottom edge of the shields used to span the region's width.
