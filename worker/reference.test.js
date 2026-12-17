@@ -114,3 +114,30 @@ test('a push adds a guide, a flow and a conditional crate; an outage retains the
   assert.equal(renderGuide('/docs/recovered', recovered, 'test/repo').status, 200);
   assert.equal(renderGuide('/docs/mobile', recovered, 'test/repo').status, 404);
 });
+
+test('slow revision check does not block a known page or lose the new snapshot', async t => {
+  const saved = globalThis.caches;
+  const cache = new Map();
+  globalThis.caches = {default:{match:key=>cache.get(key)?.clone(),put:(key,res)=>cache.set(key,res)}};
+  t.after(() => {globalThis.caches = saved;});
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const sha = 'e'.repeat(40);
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('commits/main')) { await blocked; return new Response(sha); }
+    return new Response(revision({'docs/update.md':'# New page'}));
+  });
+  const background = [];
+  const ctx = {waitUntil(task) { background.push(task); }};
+  const bundled = catalogue(revision(), 'a'.repeat(40));
+  const get = () => published(new Request('https://example.test/docs'), ctx, 'test/repo', bundled);
+  const first = await get();
+  assert.equal(first.current, false);
+  assert.equal(first.data.commit, bundled.commit);
+  release();
+  await Promise.all(background);
+  const next = await get();
+  assert(next.current);
+  assert.equal(next.data.commit, sha);
+  assert.equal(renderGuide('/docs/update', next, 'test/repo').status, 200);
+});

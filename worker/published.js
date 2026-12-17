@@ -1,4 +1,5 @@
 import {catalogue} from './catalog.js';
+import {findDocument} from './documents.js';
 
 const headers = {'User-Agent': 'XEN-website'};
 const revision = /^[0-9a-f]{40}$/;
@@ -43,7 +44,25 @@ export async function published(request, ctx, repo, fallback) {
   const prior = saved ? await saved.json() : null;
   const now = Date.now();
   if (prior && now - prior.checked < checkInterval) return prior;
-  let data = prior?.data ?? fallback;
+  // Don't hold navigation hostage to a cold GitHub edge or an archive fetch.
+  // Serve a known revision while the refresh completes, but wait for an
+  // unknown guide so a newly published URL doesn't get a spurious 404.
+  const data = prior?.data ?? fallback;
+  const path = new URL(request.url).pathname;
+  const pending = refresh(cache, key, repo, data, now);
+  if (path.startsWith('/docs/') && !findDocument(path, data.documents)) return pending;
+  ctx.waitUntil(pending);
+  let timer;
+  try {
+    return await Promise.race([pending, new Promise(resolve => {
+      timer = setTimeout(() => resolve({data, current:false, checked:prior?.checked ?? null}), 120);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function refresh(cache, key, repo, data, now) {
   let current = false;
   try {
     const sha = await latest(repo);
@@ -53,7 +72,11 @@ export async function published(request, ctx, repo, fallback) {
     // Expose an explicit snapshot label instead of calling stale data live.
   }
   const result = {data, checked: now, current};
-  ctx.waitUntil(cache.put(key, Response.json(result, {headers: {'Cache-Control':'public, max-age=604800'}})));
+  try {
+    await cache.put(key, Response.json(result, {headers: {'Cache-Control':'public, max-age=604800'}}));
+  } catch {
+    // The verified revision is still usable even if an edge cache cannot store it.
+  }
   return result;
 }
 

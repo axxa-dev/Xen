@@ -1,4 +1,4 @@
-import './art.js?v=dacd88e03a';
+import './art.js?v=894c609cf3';
 import './copy.js';
 const $ = id => document.getElementById(id);
 function node(tag,parent,content,cls){

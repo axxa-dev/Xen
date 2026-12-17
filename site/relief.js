@@ -256,10 +256,21 @@ const size = new ResizeObserver(entries => {
   for (const {target, contentRect} of entries) {
     const state = titles.get(target);
     if (!state.visible) continue;
+    state.nextSize = contentRect;
     if (state.ready && state.width === contentRect.width && state.height === contentRect.height) continue;
-    state.width = contentRect.width;
-    state.height = contentRect.height;
-    paint(target, state);
+    // Let text layout paint first. If scrolling moves a title past the
+    // viewport before the browser is idle, skip its GPU work entirely.
+    if (state.pending) continue;
+    state.pending = true;
+    const prepare = () => {
+      state.pending = false;
+      if (!state.visible) return;
+      state.width = state.nextSize.width;
+      state.height = state.nextSize.height;
+      paint(target, state);
+    };
+    if (window.requestIdleCallback) requestIdleCallback(prepare, {timeout: 180});
+    else requestAnimationFrame(prepare);
   }
 });
 const view = new IntersectionObserver(entries => {

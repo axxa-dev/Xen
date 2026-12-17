@@ -82,12 +82,16 @@ function navigation(docs, current) {
   }).join('');
 }
 
+export function findDocument(pathname, docs) {
+  const path = pathname.replace(/\/$/, '');
+  return docs.find(d => docURL(d.file) === path || '/docs/' + encodePath(d.file) === path);
+}
+
 export function renderGuide(pathname, publication, repo) {
   const {documents, commit} = publication.data;
   const docs = [...documents].sort((a,b) => section(a.file).localeCompare(section(b.file)) ||
     Number(b.file === 'README.md') - Number(a.file === 'README.md') || a.file.localeCompare(b.file));
-  const path = pathname.replace(/\/$/, '');
-  const doc = docs.find(d => docURL(d.file) === path || '/docs/' + encodePath(d.file) === path);
+  const doc = findDocument(pathname, docs);
   const source = 'https://github.com/' + repo + '/blob/' + commit;
   const revision = '<a class="revision" href="https://github.com/' + repo + '/commit/' + commit + '">' +
     (publication.current ? 'GitHub · ' : 'Saved copy · ') + commit.slice(0, 9) + '</a>';

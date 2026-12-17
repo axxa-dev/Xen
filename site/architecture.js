@@ -169,7 +169,7 @@ async function load() {
     const revision = get('revision');
     revision.href = 'https://github.com/' + source.repository + '/commit/' + source.commit;
     revision.textContent = (source.current ? 'GitHub · ' : 'Saved copy · ') + source.commit.slice(0, 9) + ' ↗';
-    revision.title = 'Last check: ' + new Date(source.checked).toLocaleString();
+    revision.title = source.checked ? 'Last check: ' + new Date(source.checked).toLocaleString() : 'Checking GitHub';
   }
   link(paths, 'Workspace', '#crates/' + root.name).dataset.mode = 'crates';
   for (const flow of flows) link(paths, flow.title, '#' + flow.id + '/1').dataset.mode = flow.id;

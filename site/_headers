@@ -5,3 +5,5 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=()
 /examples/*
   Content-Type: text/plain; charset=utf-8
+/assets/*.woff2
+  Cache-Control: public, max-age=604800

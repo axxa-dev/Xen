@@ -37,19 +37,16 @@ h1{font-size:clamp(70px,7.6vw,120px);line-height:1.1}h2{font-size:clamp(54px,5.7
 p,.footnote,footer{color:var(--mute)}
 .lead h1+p,.split h2+p{font-size:clamp(17px,1.3vw,20px);max-width:435px;margin:20px 0 36px;line-height:1.7}
 .pause{position:absolute;bottom:5%;right:0;font:11px var(--mono);padding:10px 15px;color:var(--mute);letter-spacing:.04em;border-color:var(--line);background:#000000a8}
-.art{position:absolute;right:-9%;width:67%;top:46%;transform:translateY(-50%);aspect-ratio:760/740;pointer-events:none;mask-image:radial-gradient(ellipse 52% 53%,black 58%,transparent 100%)}
+.art{position:absolute;right:-9%;width:67%;top:46%;transform:translateY(-50%);aspect-ratio:760/740;pointer-events:none}
 .art>*{position:absolute;inset:0;width:100%;height:100%}
-.sky{background:radial-gradient(ellipse at 51% 49%,#cf7d2b88 0,#e398471e 43%,transparent 72%)}
-#stars{fill:var(--gold)}
-.spark{animation:glint 4.7s ease-in-out infinite alternate}.spark:nth-child(odd){animation-delay:-3s}
-.orbit{transform-origin:380px 310px;animation:rotate 135s linear infinite}
+.sky{background:radial-gradient(ellipse at 51% 49%,#cf7d2b88 0,#e398471e 43%,transparent 72%);mask-image:radial-gradient(ellipse 52% 53%,black 58%,transparent 100%)}
+.sky:after{content:'';position:absolute;inset:0;opacity:.13;background:url(assets/grain.webp) 0 0/180px 180px}
 .sun{inset:16.5% 25%;width:50%;height:auto;aspect-ratio:1;bottom:auto;border-radius:50%;background:#ffdc95;box-shadow:0 0 3px #ffd89a,0 0 23px #ffb84e,0 0 95px #f9923488,inset 0 0 20px #e07e24}
 .sun div{position:absolute;inset:1.1% .48% .4% 1.1%;border-radius:50%;background:radial-gradient(ellipse at 72% 78%,#31271e,#100e0e 60%,#060609);box-shadow:inset 4px 3px 14px #f8ad5a55}
 .sun:after{content:'';position:absolute;inset:-6%;border-radius:50%;background:repeating-conic-gradient(#ffdc9338 0deg,transparent 1deg,transparent 2.4deg);mask-image:radial-gradient(transparent 62%,black 63%,transparent 71%);animation:rotate 48s linear infinite reverse}
-#terrain{top:50%;height:50%;mask-image:linear-gradient(to bottom,transparent 6%,#000 30%)}
+#terrain{top:50%;height:50%}
 .plane{animation:float 6s ease-in-out infinite alternate;transform:translateY(var(--z))}
 .high{--z:-136px;animation-delay:-3s}.mid{--z:0px;animation-delay:-2s}.low{--z:136px;animation-delay:-1s}
-.dust{opacity:.13;background:url(assets/grain.svg);pointer-events:none}
 .still *,.still *:after{animation-play-state:paused!important}
 @keyframes rotate{to{transform:rotate(360deg)}}@keyframes glint{from{opacity:.18}to{opacity:1}}@keyframes float{to{transform:translateY(calc(var(--z) - 30px))}}
 .chapter{border-top:1px solid var(--line);padding-block:clamp(64px,7vw,110px)}
@@ -137,7 +134,6 @@ footer{border-top:1px solid var(--line);padding:36px 0;flex-wrap:wrap;font-size:
 @media(max-width:365px){.pause{font-size:9px;padding:8px}}
 
 /* Solar: the sky has its own clock, never a pointer-driven camera. */
-#weather{transform-origin:50% 41.89%;animation:rotate 95s linear infinite}
 .glimmer{position:absolute;inset:0;animation:rotate 38s linear infinite reverse}
 .glimmer:after{content:'';position:absolute;left:8%;top:14%;width:14%;height:2px;background:linear-gradient(90deg,transparent,#fff8d8,transparent);box-shadow:0 0 10px 1px #ffbf63;animation:glint 3s ease-in-out infinite alternate}
 .art .comet{inset:12% 18% auto auto;width:17%;height:1px;opacity:0;background:linear-gradient(90deg,#fff3bd,#f0bb674d,transparent);animation:pass 12s linear infinite}
