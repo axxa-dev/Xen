@@ -239,6 +239,8 @@ pub struct Raster {
     pub(crate) frame: usize,
     stats: PrepareStats,
     pub(crate) damage: Regions,
+    /// Corner radius of the window's outline in physical pixels, when the frame asked for a cut.
+    pub(crate) outline: Option<f32>,
 }
 
 fn edges(rect: Rect, scale: f32) -> [f32; 4] {
@@ -369,8 +371,13 @@ impl Raster {
         // Reclaim stale sizes between frames, never while an instance points
         // into the atlas. Leave room for scenes with a large live working set.
         let rebuild = self.atlas.cursor.used > self.cache_budget.max(2 * 1024 * 1024);
-        if rebuild {
+        let outline = scene.window_outline_radius().map(|radius| radius * scale);
+        // The corners are no primitive: a changed outline repaints the frame so that no stale cut is presented.
+        let recut = std::mem::replace(&mut self.outline, outline) != outline;
+        if rebuild || recut {
             self.damage = Regions::FULL;
+        }
+        if rebuild {
             self.atlas = Atlas::default();
             self.runs.clear();
         }
@@ -700,6 +707,51 @@ impl Raster {
         }
     }
 
+    /// Make the rasterized regions of a window buffer whose top byte is alpha presentable: opaque everywhere,
+    /// and outside the outline the frame asked for, clear. Pixels are premultiplied `0xAARRGGBB`.
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn cut(&self, pixels: &mut [u32], width: u32, height: u32, regions: Regions) {
+        let radius = self
+            .outline
+            .unwrap_or(0.)
+            .min(width.min(height) as f32 * 0.5);
+        let reach = radius.ceil() as u32;
+        for region in regions.0 {
+            let [left, top, right, bottom] = region.clipped(width, height).0;
+            for y in top..bottom {
+                let row = &mut pixels[(y * width) as usize..][left as usize..right as usize];
+                for pixel in row.iter_mut() {
+                    *pixel |= 0xff00_0000;
+                }
+                // Rows between the corner bands are done; within a band only the two ends of the row are cut.
+                let dy = if y < reach {
+                    radius - (y as f32 + 0.5)
+                } else if y >= height - reach {
+                    (y as f32 + 0.5) - (height as f32 - radius)
+                } else {
+                    continue;
+                };
+                for x in (left..right).filter(|x| *x < reach || *x >= width - reach) {
+                    let dx = if x < reach {
+                        radius - (x as f32 + 0.5)
+                    } else {
+                        (x as f32 + 0.5) - (width as f32 - radius)
+                    };
+                    let cover = outline_cover(radius, dx, dy);
+                    if cover < 1. {
+                        let pixel = &mut pixels[(y * width + x) as usize];
+                        let a = (cover * 255.).round() as u32;
+                        let scale = |channel: u32| (channel * a + 127) / 255;
+                        *pixel = a << 24
+                            | scale(*pixel >> 16 & 255) << 16
+                            | scale(*pixel >> 8 & 255) << 8
+                            | scale(*pixel & 255);
+                    }
+                }
+            }
+        }
+    }
+
     fn software_region(&self, pixels: &mut [u32], width: u32, height: u32, region: Damage) {
         let [x, y, right_edge, bottom_edge] = region.0.map(|v| v as usize);
         if x >= right_edge || y >= bottom_edge {
@@ -885,8 +937,87 @@ fn blend(dst: &mut u32, src: u32, alpha: u8) {
     }
 }
 
+/// How much of a pixel lies inside a corner of the window's outline, for a pixel centre `dx` and `dy` beyond the
+/// centre of the corner's arc: the measure the GPU presenters use (`outline.wgsl`).
+#[cfg(not(target_os = "android"))]
+fn outline_cover(radius: f32, dx: f32, dy: f32) -> f32 {
+    (radius + 0.5 - dx.max(0.).hypot(dy.max(0.))).clamp(0., 1.)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_cut_frame_is_opaque_inside_the_outline_and_clear_outside_it() {
+        let (mut raster, mut scene) = (Raster::new(), Scene::<()>::default());
+        let frame = |raster: &mut Raster, scene: &mut Scene<()>, radius: Option<f32>| {
+            scene.reset(Rect::new(0., 0., 32., 32.));
+            scene.quad(Rect::new(0., 0., 32., 32.), 0., 0xffffff);
+            if let Some(radius) = radius {
+                scene.window_outline(radius);
+            }
+            raster.prepare(scene, 1.);
+        };
+        frame(&mut raster, &mut scene, Some(8.));
+        let mut pixels = [0; 32 * 32];
+        raster.software(&mut pixels, 32, 32);
+        raster.cut(&mut pixels, 32, 32, Regions::FULL);
+        let at = |pixels: &[u32], x: usize, y: usize| pixels[y * 32 + x];
+        // The four outermost pixels are clear, the middle and the straight edges are opaque.
+        for (x, y) in [(0, 0), (31, 0), (0, 31), (31, 31)] {
+            assert_eq!(at(&pixels, x, y), 0, "{x},{y}");
+        }
+        for (x, y) in [(16, 16), (16, 0), (0, 16), (31, 16), (16, 31), (8, 8)] {
+            assert_eq!(at(&pixels, x, y), 0xffff_ffff, "{x},{y}");
+        }
+        // Along the arc a pixel is partly covered: premultiplied, so no channel exceeds its alpha, and the cut
+        // is the same in all four corners.
+        let edge = at(&pixels, 2, 2);
+        let alpha = edge >> 24;
+        assert!(alpha > 0 && alpha < 255, "{edge:#x}");
+        assert_eq!(edge & 0xff, alpha);
+        for (x, y) in [(29, 2), (2, 29), (29, 29)] {
+            assert_eq!(at(&pixels, x, y), edge, "{x},{y}");
+        }
+        // Only the regions that were rasterized are touched: a buffer kept from the last frame keeps its cut.
+        let mut kept = [0x1234_5678; 32 * 32];
+        raster.cut(
+            &mut kept,
+            32,
+            32,
+            Regions([Damage([10, 10, 20, 20]), Damage([0; 4])]),
+        );
+        assert_eq!(at(&kept, 0, 0), 0x1234_5678);
+        assert_eq!(at(&kept, 9, 10), 0x1234_5678);
+        assert_eq!(at(&kept, 10, 10), 0xff34_5678);
+        // An uncut frame is only made opaque.
+        frame(&mut raster, &mut scene, None);
+        let mut whole = [0; 32 * 32];
+        raster.software(&mut whole, 32, 32);
+        raster.cut(&mut whole, 32, 32, Regions::FULL);
+        assert!(whole.iter().all(|pixel| *pixel == 0xffff_ffff));
+    }
+
+    #[test]
+    fn a_changed_outline_repaints_the_whole_frame() {
+        let (mut raster, mut scene) = (Raster::new(), Scene::<()>::default());
+        let mut frame = |radius: Option<f32>| {
+            scene.reset(Rect::new(0., 0., 64., 64.));
+            scene.quad(Rect::new(0., 0., 64., 64.), 0., 0x202020);
+            if let Some(radius) = radius {
+                scene.window_outline(radius);
+            }
+            raster.prepare(&scene, 2.);
+            (raster.outline, raster.damage.clipped(128, 128).bounds())
+        };
+        let full = Damage([0, 0, 128, 128]);
+        frame(None);
+        // The radius is in scene units and reaches the presenters in physical pixels.
+        assert_eq!(frame(Some(6.)), (Some(12.), full));
+        // The same outline again leaves an unchanged frame undamaged; dropping it repaints.
+        assert_eq!(frame(Some(6.)).1, Damage::default());
+        assert_eq!(frame(None), (None, full));
+    }
+
     use super::*;
     use crate::{Align, Element, Label, Typeface};
 

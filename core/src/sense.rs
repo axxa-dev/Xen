@@ -210,3 +210,24 @@ impl<A: Copy> Scene<A> {
         self.senses.truncate(keep);
     }
 }
+
+impl<A> Scene<A> {
+    /// Cut the window to a rectangle with corners of this radius, in logical scene pixels: what the frame painted
+    /// outside the outline is cleared, and what is behind the window shows there. `0.` keeps square corners.
+    ///
+    /// The cut is made only where the window can be seen through: it was opened as a transparent window and its
+    /// presenter composites alpha on this platform. Everywhere else the frame stays exactly as painted, so paint
+    /// the corners with what an uncut window should show. A frame that does not call this is not cut; the last
+    /// call of a frame stands. A window that fills the screen has no corners to round: leave the call out then.
+    pub fn window_outline(&mut self, radius: f32) {
+        if radius.is_finite() {
+            self.window_outline = Some(radius.max(0.));
+        }
+    }
+
+    /// The corner radius asked for this frame with [`window_outline`](Self::window_outline), in logical scene
+    /// pixels; `None` when the frame asked for no cut.
+    pub fn window_outline_radius(&self) -> Option<f32> {
+        self.window_outline
+    }
+}

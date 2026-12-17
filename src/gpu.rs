@@ -30,8 +30,19 @@ pub(crate) struct Gpu {
     surfaces: HashMap<usize, Live>,
     blank: wgpu::BindGroup,
     solid: Option<(wgpu::RenderPipeline, wgpu::BindGroup)>,
+    /// Present when the surface composites alpha: what cuts the window's outline out of a finished frame.
+    cut: Option<Cut>,
     #[cfg(windows)]
     presented_size: Option<(u32, u32)>,
+}
+
+/// The pass that clears a frame outside the window's outline (`outline.wgsl`).
+struct Cut {
+    pipeline: wgpu::RenderPipeline,
+    bindings: wgpu::BindGroup,
+    window: wgpu::Buffer,
+    /// Width, height and radius last written to `window`.
+    written: [f32; 3],
 }
 
 impl Gpu {
@@ -39,6 +50,7 @@ impl Gpu {
         window: Win,
         backend: Backend,
         hardware_only: bool,
+        clear: bool,
     ) -> Result<Self, (crate::RendererFailure, String)> {
         use crate::RendererFailure as Failure;
         let backends = match backend {
@@ -112,6 +124,16 @@ impl Gpu {
             })
             .or_else(|| caps.formats.first().copied())
             .ok_or_else(|| (Failure::Surface, "No compatible surface format".into()))?;
+        // A window meant to be seen through needs a surface whose alpha the compositor reads. `Inherit` is what
+        // X11 offers for a window with an alpha visual, and compositors read that as premultiplied.
+        use wgpu::CompositeAlphaMode as Alpha;
+        let alpha = clear
+            .then(|| {
+                [Alpha::PreMultiplied, Alpha::Inherit, Alpha::PostMultiplied]
+                    .into_iter()
+                    .find(|mode| caps.alpha_modes.contains(mode))
+            })
+            .flatten();
         let config = wgpu::SurfaceConfiguration {
             color_space: Default::default(),
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -124,7 +146,7 @@ impl Gpu {
                 wgpu::PresentMode::AutoVsync
             },
             desired_maximum_frame_latency: 2,
-            alpha_mode: wgpu::CompositeAlphaMode::Auto,
+            alpha_mode: alpha.unwrap_or(wgpu::CompositeAlphaMode::Auto),
             view_formats: vec![],
         };
         log::debug!(
@@ -148,6 +170,17 @@ impl Gpu {
         let (atlas, bindings) = bind_atlas(&device, &pipeline, &viewport, 64);
         // Transparent, for every draw range that ends without a live surface.
         let blank = bind_surface(&device, &pipeline, 1, 1).1;
+        let cut = match alpha {
+            Some(mode) => {
+                let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+                let cut = Cut::new(&device, format, mode == Alpha::PostMultiplied);
+                if let Some(error) = pollster::block_on(scope.pop()) {
+                    return Err((Failure::Pipeline, format!("{backend:?} outline: {error}")));
+                }
+                Some(cut)
+            }
+            None => None,
+        };
         Ok(Self {
             software_adapter,
             window,
@@ -165,6 +198,7 @@ impl Gpu {
             surfaces: HashMap::new(),
             blank,
             solid: None,
+            cut,
             #[cfg(windows)]
             presented_size: None,
         })
@@ -391,6 +425,38 @@ impl Gpu {
                 }
             }
         }
+        if let (Some(cut), Some(radius)) = (&mut self.cut, raster.outline)
+            && radius > 0.
+        {
+            let window = [
+                width as f32,
+                height as f32,
+                radius.min(width.min(height) as f32 * 0.5),
+            ];
+            if cut.written != window {
+                cut.written = window;
+                self.queue.write_buffer(
+                    &cut.window,
+                    0,
+                    bytemuck::bytes_of(&[window[0], window[1], window[2], 0.]),
+                );
+            }
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&cut.pipeline);
+            pass.set_bind_group(0, &cut.bindings, &[]);
+            pass.draw(0..4, 0..4);
+        }
         let commands = encoder.finish();
         clock.lap();
         self.queue.submit([commands]);
@@ -407,6 +473,75 @@ impl Gpu {
             self.window.request_redraw();
         }
         Ok(())
+    }
+}
+
+impl Cut {
+    /// `straight` is a surface whose colour the compositor multiplies by alpha itself: only alpha is scaled then.
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat, straight: bool) -> Self {
+        let shader = device.create_shader_module(wgpu::include_wgsl!("outline.wgsl"));
+        // The frame under the pass is opaque: scaling it by the corner's cover gives the composited pixel.
+        let scaled = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::SrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let kept = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Window outline"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState {
+                        color: if straight { kept } else { scaled },
+                        alpha: scaled,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let window = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Window outline"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Window outline"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: window.as_entire_binding(),
+            }],
+        });
+        Self {
+            pipeline,
+            bindings,
+            window,
+            written: [0.; 3],
+        }
     }
 }
 

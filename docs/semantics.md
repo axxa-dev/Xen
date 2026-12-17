@@ -80,6 +80,7 @@ For disabled content, wrap the whole component in `Scene::inert` if it has no en
 | `scene.cursor(rectangle, Cursor)` | pointer shape; no event | no |
 | `scene.window_drag(rectangle)` | moves the window; double press toggles maximise; no event | no |
 | `scene.window_resize(border)` | outer border of an undecorated window resizes it; no event | no |
+| `scene.window_outline(radius)` | cuts the finished frame to rounded corners where the window can be seen through; no event | no |
 
 D-0004 defines target resolution, press phases, capture and cancellation. In brief:
 
@@ -249,12 +250,12 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 
 ### The window
 
-[D-0021](decisions/0021-window-options-and-host-capabilities.md). `run_with_options(WindowOptions, app)` describes the window once: `title`, `app_id`, `size`, `min_size`, `max_size`, `position`, `place` (a function from the `Monitor` to a position), `resizable`, `decorations`, `level` (`WindowLevel`), `kind` (`WindowKind::Normal` or `Popup`), `maximized`, `renderer`. `WindowOptions::default()` is the window `run` opens.
+[D-0021](decisions/0021-window-options-and-host-capabilities.md). `run_with_options(WindowOptions, app)` describes the window once: `title`, `app_id`, `size`, `min_size`, `max_size`, `position`, `place` (a function from the `Monitor` to a position), `transparent`, `resizable`, `decorations`, `level` (`WindowLevel`), `kind` (`WindowKind::Normal` or `Popup`), `maximized`, `renderer`. `WindowOptions::default()` is the window `run` opens.
 
 - Sizes are system logical units; positions are the desktop's physical pixels. Wayland neither reports nor accepts a position, and `WindowCommand::Focus` does nothing there.
 - `WindowKind::Popup` takes no keyboard focus when it opens. On X11 it is unmanaged (override-redirect, type notification) and stands where it was put; elsewhere the platform places it.
 - Android honours `WindowCommand::Close` and the renderer and ignores the rest; it has no file drop, no cursor and no window regions.
-- A window composed over a clear background is not offered: no presenter composites per-pixel alpha yet.
+- `transparent(true)` opens a window that can be seen through; `scene.window_outline(radius)` then cuts each frame that calls it to a rectangle with corners of that radius (logical scene pixels; the last call of a frame stands; a frame that does not call it is not cut, which is what a maximised or full-screen window wants). Paint the frame opaque to its full bounds first: Vulkan on Wayland and on X11 under a compositing manager, and the software renderer on X11, make the cut; OpenGL ES, the software renderer on Wayland, Android and a desktop that does not composite present the frame as painted. Scene content has no alpha of its own, and the cut-away corners still receive the pointer.
 - `xen::clipboard::read()` and `write()` are the path the editors use. A `Headless` host keeps its thread on a clipboard in memory. `clipboard::provide(Some(provider))` supplies one where the engine cannot reach the system's (Android); until then both report that nothing happened.
 - Dropped files arrive as paths decoded by `file_uri_path` from one already-split `file:` URI. It does not trim: another host, another scheme, a broken escape, an embedded NUL, surrounding text or any raw control character gives `None`. An escaped control character (`%0A`) is part of the name.
 

@@ -77,6 +77,7 @@ pub struct WindowOptions {
     pub(crate) max_size: Option<(f32, f32)>,
     pub(crate) position: Option<(i32, i32)>,
     pub(crate) place: Option<Place>,
+    pub(crate) transparent: bool,
     pub(crate) resizable: bool,
     pub(crate) decorations: Option<bool>,
     pub(crate) level: WindowLevel,
@@ -95,6 +96,7 @@ impl Default for WindowOptions {
             max_size: None,
             position: None,
             place: None,
+            transparent: false,
             resizable: true,
             decorations: None,
             level: WindowLevel::Normal,
@@ -115,6 +117,7 @@ impl std::fmt::Debug for WindowOptions {
             .field("max_size", &self.max_size)
             .field("position", &self.position)
             .field("place", &self.place.is_some())
+            .field("transparent", &self.transparent)
             .field("resizable", &self.resizable)
             .field("decorations", &self.decorations)
             .field("level", &self.level)
@@ -167,6 +170,19 @@ impl WindowOptions {
     /// [`position`](Self::position), and Wayland ignores it likewise.
     pub fn place(mut self, place: impl Fn(Monitor) -> Option<(i32, i32)> + 'static) -> Self {
         self.place = Some(Box::new(place));
+        self
+    }
+    /// Open a window that can be seen through where a frame cuts it with
+    /// [`Scene::window_outline`](crate::Scene::window_outline): the rounded corners of a window that paints its
+    /// own frame. The default is `false`.
+    ///
+    /// The scene's colours are opaque, so this alone changes nothing a person sees. The cut is made by the Vulkan
+    /// renderer where the compositor reads the surface's alpha (Wayland; X11 under a compositing manager) and by
+    /// the software renderer on X11. The OpenGL ES renderer, the software renderer on Wayland, Android, and a
+    /// desktop that does not composite present the frame uncut, as painted. The cut-away corners still receive
+    /// the pointer.
+    pub fn transparent(mut self, transparent: bool) -> Self {
+        self.transparent = transparent;
         self
     }
     /// Whether a person can resize the window. The default is `true`.
@@ -356,7 +372,7 @@ mod tests {
         let options = WindowOptions::default();
         assert_eq!(options.size, (980., 720.));
         assert_eq!(options.min_size, Some((340., 560.)));
-        assert!(options.resizable && !options.maximized);
+        assert!(options.resizable && !options.transparent && !options.maximized);
         assert_eq!(options.decorations, None);
         assert_eq!(
             (options.level, options.kind),

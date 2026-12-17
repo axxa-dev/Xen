@@ -144,7 +144,8 @@ enum Surface {
     #[cfg(target_os = "android")]
     AndroidCpu(crate::android_cpu::AndroidCpu),
     #[cfg(not(target_os = "android"))]
-    Cpu(softbuffer::Surface<Win, Win>, crate::damage::History),
+    /// The last field is whether the buffer's top byte is an alpha the platform composites.
+    Cpu(softbuffer::Surface<Win, Win>, crate::damage::History, bool),
     Gpu(Box<Gpu>),
 }
 struct Capture<A> {
@@ -258,6 +259,7 @@ impl<T: Render> Host<T> {
                     .unwrap_or_else(|| self.app.caption_height().is_none()),
             )
             .with_surface_size(LogicalSize::new(options.size.0, options.size.1))
+            .with_transparent(options.transparent)
             .with_resizable(options.resizable)
             .with_maximized(options.maximized)
             .with_active(options.kind == WindowKind::Normal)
@@ -322,12 +324,27 @@ impl<T: Render> Host<T> {
                 #[cfg(not(target_os = "android"))]
                 Backend::Software => {
                     let cx = softbuffer::Context::new(win.clone()).map_err(|e| e.to_string())?;
+                    // An X11 window opened transparent has an alpha visual, and the buffer's top byte is its
+                    // alpha. Wayland's shared-memory buffer has no alpha here.
+                    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle as Raw};
+                    let alpha = self.options.transparent
+                        && win.window_handle().is_ok_and(|handle| {
+                            matches!(handle.as_raw(), Raw::Xlib(_) | Raw::Xcb(_))
+                        });
                     break Surface::Cpu(
                         softbuffer::Surface::new(&cx, win.clone()).map_err(|e| e.to_string())?,
                         Default::default(),
+                        alpha,
                     );
                 }
-                b => match Gpu::new(win.clone(), b, self.plan.preference == Renderer::Auto) {
+                b => match Gpu::new(win.clone(), b, self.plan.preference == Renderer::Auto, {
+                    #[cfg(not(target_os = "android"))]
+                    let clear = self.options.transparent;
+                    // Android's surface is opaque whatever the swapchain offers.
+                    #[cfg(target_os = "android")]
+                    let clear = false;
+                    clear
+                }) {
                     Ok(gpu) => {
                         self.plan.status.software_adapter = gpu.software_adapter;
                         break Surface::Gpu(Box::new(gpu));
@@ -669,13 +686,16 @@ impl<T: Render> Host<T> {
             #[cfg(target_os = "android")]
             Surface::AndroidCpu(s) => s.draw(&win.native, &self.raster, w, h, scale, clock),
             #[cfg(not(target_os = "android"))]
-            Surface::Cpu(s, history) => {
+            Surface::Cpu(s, history, alpha) => {
                 s.resize(w.try_into().unwrap(), h.try_into().unwrap())
                     .map_err(|e| e.to_string())?;
                 let mut buf = s.buffer_mut().map_err(|e| e.to_string())?;
                 clock.lap();
                 let regions = history.advance(self.raster.damage, buf.age(), w, h, scale);
                 self.raster.software_regions(&mut buf, w, h, regions);
+                if *alpha {
+                    self.raster.cut(&mut buf, w, h, regions);
+                }
                 clock.lap();
                 win.pre_present_notify();
                 // Expose requests can require a present even without scene changes.
