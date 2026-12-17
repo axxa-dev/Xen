@@ -118,6 +118,29 @@ impl Typeface {
         Cow::Owned(wrapped)
     }
 
+    /// `text` wrapped as [`Self::wrap`] wraps it and cut after `lines` lines, at least one. Where text is left over, the
+    /// last line kept ends in an ellipsis and loses letters from its end until both stand in `width`; a column no letter
+    /// fits in beside the ellipsis keeps the ellipsis alone. Text that stands in `lines` lines is given back as `wrap`
+    /// gives it.
+    pub fn clamp<'t>(&self, text: &'t str, size: f32, width: f32, lines: usize) -> Cow<'t, str> {
+        const CUT: char = '\u{2026}';
+        let wrapped = self.wrap(text, size, width);
+        let Some((end, _)) = wrapped.match_indices('\n').nth(lines.max(1) - 1) else {
+            return wrapped;
+        };
+        let mut kept = wrapped[..end].to_owned();
+        let last = kept.rfind('\n').map_or(0, |at| at + 1);
+        loop {
+            kept.truncate(last + kept[last..].trim_end().len());
+            kept.push(CUT);
+            if kept.len() == last + CUT.len_utf8() || self.width(&kept[last..], size) <= width {
+                return Cow::Owned(kept);
+            }
+            kept.pop();
+            kept.pop();
+        }
+    }
+
     /// Shaped line advances and block height, without frame fallbacks.
     pub fn measure(&self, text: &str, size: f32) -> TextSize {
         self.label(text, size, 0).measure()

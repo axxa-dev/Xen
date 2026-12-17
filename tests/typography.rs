@@ -246,4 +246,33 @@ fn wrapped_text_stands_in_its_column_and_keeps_every_word() {
 
     // A column no letter fits in still ends: one letter a line.
     assert_eq!(face.wrap("ab", 16., 0.), "a\nb");
+
+    // Cut after a number of lines: what stands in them is given back as it was wrapped.
+    assert_eq!(
+        face.clamp(text, 16., column, wrapped.lines().count()),
+        wrapped
+    );
+    assert!(
+        matches!(face.clamp(text, 16., whole, 2), std::borrow::Cow::Borrowed(same) if same == text)
+    );
+    // What does not ends in an ellipsis that still stands in the column, on the last line kept.
+    let cut = face.clamp(text, 16., column, 1);
+    let shown = cut
+        .strip_suffix('\u{2026}')
+        .expect("the cut line ends in an ellipsis");
+    assert!(
+        !shown.is_empty() && text.starts_with(shown) && !shown.ends_with(' '),
+        "{cut:?}"
+    );
+    assert!(face.width(&cut, 16.) <= column);
+    let two = face.clamp(long, 16., narrow, 2);
+    assert_eq!(two.lines().count(), 2);
+    assert_eq!(two.lines().next(), broken.lines().next());
+    assert!(two.ends_with('\u{2026}') && two.lines().all(|line| face.width(line, 16.) <= narrow));
+    // No lines asked for is one line; a column nothing fits in keeps the ellipsis alone.
+    assert_eq!(
+        face.clamp(long, 16., narrow, 0),
+        face.clamp(long, 16., narrow, 1)
+    );
+    assert_eq!(face.clamp("ab", 16., 0., 1), "\u{2026}");
 }
