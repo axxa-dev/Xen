@@ -15,6 +15,7 @@ use std::{
 mod blur;
 mod goo;
 mod paint;
+mod sampling;
 
 // The atlas is a linear stream of tightly packed masks. A glyph can cross any
 // number of texture rows; no per-glyph padding, sampler or allocator is needed.
@@ -255,6 +256,7 @@ pub struct Raster {
     /// Live surfaces of this frame in paint order, each with the instance that draws it.
     pub(crate) surfaces: Vec<(usize, Surface)>,
     cache_budget: usize,
+    reductions: sampling::Cache,
     runs: Vec<TextRun>,
     goos: goo::Cache,
     fallbacks: Vec<usize>,
@@ -478,6 +480,7 @@ impl Raster {
         self.damage = Regions::default();
         self.dirty.clear();
         self.surfaces.clear();
+        self.reductions.set_limit(scene.sampling_cache_bytes);
         self.layers.clear();
         if !scale.is_finite() || scale <= 0.0 {
             self.damage = Regions::FULL;
@@ -594,39 +597,20 @@ impl Raster {
                     rect,
                     clip,
                     ref image,
-                } => {
-                    let (w, h) = image.size();
-                    let asset = image.resource();
-                    let atlas = &mut self.atlas;
-                    let offset = *atlas.images.entry(asset.id()).or_insert_with(|| {
-                        append(&mut atlas.pixels, &mut atlas.cursor, asset.bytes())
-                    });
-                    self.push(
-                        edges(rect, projection),
-                        edges(clip, projection),
-                        0,
-                        h as f32,
-                        [offset, RGBA | w],
-                    );
-                }
+                } => self.prepare_image(
+                    sampling::Source::Picture(image),
+                    edges(rect, projection),
+                    edges(clip, projection),
+                ),
                 Primitive::Surface {
                     rect,
                     clip,
                     ref surface,
-                } => {
-                    // Its pixels never enter the atlas: a new frame costs no cache and no rebuild.
-                    let slot = self.used;
-                    self.push(
-                        edges(rect, projection),
-                        edges(clip, projection),
-                        self.surfaces.len() as u32,
-                        0.,
-                        [surface.version() as u32, SURFACE],
-                    );
-                    if self.used > slot {
-                        self.surfaces.push((slot, surface.clone()));
-                    }
-                }
+                } => self.prepare_image(
+                    sampling::Source::Surface(surface),
+                    edges(rect, projection),
+                    edges(clip, projection),
+                ),
                 Primitive::Shape {
                     rect,
                     clip,
@@ -1078,24 +1062,26 @@ impl Raster {
                 self.software_blur(slot, pixels, width, height);
             } else if stride & SURFACE as usize != 0 {
                 if let Some((_, surface)) = self.surfaces.get(item.color as usize) {
-                    composite(pixels, w, item.rect, [left, top, right, bottom], surface);
+                    composite(
+                        pixels,
+                        w,
+                        item.rect,
+                        [left, top, right, bottom],
+                        surface.size(),
+                        surface.bytes(),
+                        over,
+                    );
                 }
             } else if stride & RGBA as usize != 0 {
-                let [x0, y0, x1, y1] = item.rect;
-                let w = stride & !(RGBA as usize);
-                let h = item.radius as usize;
-                for y in top..bottom {
-                    let row = offset + sample(y, y0, y1, h) * w * 4;
-                    for x in left..right {
-                        let idx = row + sample(x, x0, x1, w) * 4;
-                        let p = &self.atlas.pixels[idx..idx + 4];
-                        blend(
-                            &mut pixels[y * width as usize + x],
-                            u32::from_be_bytes([0, p[0], p[1], p[2]]),
-                            p[3],
-                        );
-                    }
-                }
+                composite(
+                    pixels,
+                    w,
+                    item.rect,
+                    [left, top, right, bottom],
+                    (item.mask[1] & !RGBA, item.radius as u32),
+                    &self.atlas.pixels[offset..],
+                    |dst, p| blend(dst, u32::from_be_bytes([0, p[0], p[1], p[2]]), p[3]),
+                );
             } else if item.mask[1] & (paint::RAMP | paint::SHADOW) != 0 {
                 self.paints
                     .software(item, pixels, w, [left, top, right, bottom]);
@@ -1169,11 +1155,18 @@ fn sample(v: usize, min: f32, max: f32, n: usize) -> usize {
     (((v as f32 + 0.5 - min) / (max - min) * n as f32) as usize).min(n - 1)
 }
 
-// Premultiplied source pixels read where their owner keeps them, over the window buffer.
-fn composite(pixels: &mut [u32], width: usize, rect: [f32; 4], area: [usize; 4], from: &Surface) {
-    let (w, h) = from.size();
+// Nearest reconstruction is shared by pictures and live surfaces. In particular,
+// a natural-size picture walks a contiguous row, with no per-pixel projection.
+fn composite(
+    pixels: &mut [u32],
+    width: usize,
+    rect: [f32; 4],
+    area: [usize; 4],
+    (w, h): (u32, u32),
+    bytes: &[u8],
+    put: impl Fn(&mut u32, &[u8]),
+) {
     let (w, h) = (w as usize, h as usize);
-    let bytes = from.bytes();
     if bytes.is_empty() {
         return;
     }
@@ -1182,21 +1175,22 @@ fn composite(pixels: &mut [u32], width: usize, rect: [f32; 4], area: [usize; 4],
     let unscaled = x1 - x0 == w as f32 && y1 - y0 == h as f32;
     // The source pixel under the centre of destination pixel `i` of `across` is
     // `(2i + 1) * n / (2 * across)`, kept exact by carrying its remainder along the row.
-    let across = ((x1 - x0) as usize).max(1) * 2;
-    let first = (2 * (left as f32 - x0) as usize + 1) * w;
-    let (whole, part) = (2 * w / across, 2 * w % across);
+    // A clipped image can start many pixels offscreen, even on a 32-bit host.
+    let across = u64::from(((x1 - x0) as u32).max(1)) * 2;
+    let first = (2 * u64::from((left as f32 - x0) as u32) + 1) * w as u64;
+    let (whole, part) = (2 * w as u64 / across, 2 * w as u64 % across);
     for y in top..bottom {
         let source = &bytes[sample(y, y0, y1, h) * w * 4..][..w * 4];
         let row = &mut pixels[y * width + left..y * width + right];
         if unscaled {
             let skipped = (left as f32 - x0) as usize * 4;
             for (dst, src) in row.iter_mut().zip(source[skipped..].chunks_exact(4)) {
-                over(dst, src);
+                put(dst, src);
             }
         } else {
             let (mut index, mut rest) = (first / across, first % across);
             for dst in row {
-                over(dst, &source[index.min(w - 1) * 4..][..4]);
+                put(dst, &source[(index as usize).min(w - 1) * 4..][..4]);
                 index += whole;
                 rest += part;
                 if rest >= across {

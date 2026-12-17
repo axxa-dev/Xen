@@ -105,6 +105,82 @@ fn taken(host: &mut Headless<Probe>) -> Vec<(u8, Event)> {
 }
 
 #[test]
+fn observing_a_down_neither_registers_a_target_nor_takes_the_gesture() {
+    #[derive(Default)]
+    struct Window {
+        downs: Vec<(Pointer, (f32, f32), Duration)>,
+        activations: Vec<u8>,
+        captured: bool,
+    }
+    impl Render for Window {
+        type Action = u8;
+        fn render(&mut self, scene: &mut Scene<u8>, _: Rect) -> Option<Duration> {
+            scene.control(Rect::new(0., 0., 60., 40.), BUTTON);
+            scene.inert(Rect::new(40., 0., 20., 40.), |_| {});
+            scene.hit(Rect::new(60., 0., 20., 40.), KNOB);
+            None
+        }
+        fn event(&mut self, target: u8, event: Event) -> bool {
+            match event {
+                Event::Press => self.activations.push(target),
+                Event::Drag(drag) if target == KNOB => {
+                    self.captured = drag.phase == DragPhase::Start
+                }
+                _ => return false,
+            }
+            true
+        }
+        fn touch(&mut self, touch: &Touch) -> bool {
+            touch.id == 9
+        }
+        fn observe_press(&mut self, pointer: Pointer, point: (f32, f32), time: Duration) -> bool {
+            if point.0 == 70. {
+                assert!(self.captured, "capture was decided before observation");
+            }
+            self.downs.push((pointer, point, time));
+            true // Request paint even over an inert area, never intercept a press.
+        }
+    }
+    let mut h = Headless::new(Window::default(), 100, 40);
+    h.frame();
+    let tick = Duration::from_millis(17);
+    h.advance(tick);
+    h.press(Pointer::Mouse, 90., 10.);
+    assert!(h.needs_frame());
+    h.frame();
+    assert_eq!(h.scene().target(90., 10.), None);
+    assert_eq!(h.scene().feedback.pressed, None);
+    h.release(Pointer::Mouse, 90., 10.);
+    h.click(50., 10.);
+    assert_eq!(h.scene().target(50., 10.), None);
+    assert_eq!(h.scene().controls().collect::<Vec<_>>(), [BUTTON]);
+    assert!(h.app().activations.is_empty());
+    h.click(10., 10.);
+    h.advance(tick);
+    assert!(!h.touch(7, TouchPhase::Start, 20.5, 11.));
+    h.frame();
+    assert_eq!(h.scene().feedback.pressed, Some(BUTTON));
+    assert_eq!(h.app().activations, [BUTTON]);
+    h.touch(7, TouchPhase::End, 20.5, 11.);
+    assert_eq!(h.app().activations, [BUTTON, BUTTON]);
+    h.click(70., 10.);
+    assert!(!h.app().captured);
+    assert!(!h.secondary_click(10., 10.));
+    assert!(h.touch(9, TouchPhase::Start, 10., 10.));
+    assert!(h.touch(9, TouchPhase::End, 10., 10.));
+    assert_eq!(
+        h.app().downs,
+        [
+            (Pointer::Mouse, (90., 10.), tick),
+            (Pointer::Mouse, (50., 10.), tick),
+            (Pointer::Mouse, (10., 10.), tick),
+            (Pointer::Touch(7), (20.5, 11.), tick * 2),
+            (Pointer::Mouse, (70., 10.), tick * 2),
+        ]
+    );
+}
+
+#[test]
 fn a_wheel_region_is_asked_first_with_both_axes_and_what_it_declines_scrolls() {
     let mut h = host(Probe {
         takes: true,

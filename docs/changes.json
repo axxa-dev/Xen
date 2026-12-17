@@ -1,6 +1,8 @@
 {
  "unreleased": {
   "Added": [
+   "`Picture::sampling` and `Surface::sampling` select `Sampling::Area` or `Sampling::Nearest` independently. `Scene::sampling_cache_bytes` controls retention of reduced images (D-0035).",
+   "`Render::observe_press(pointer, point, time)` observes primary pointer downs, including over inert space, after routing. Returning true requests paint only (D-0036).",
    "Optional per-frame `FontProvider` for missing outlines, shared by measurement, editors and painting. `Typeface::from_index` selects an OpenType collection member. The separate `xen-fonts` package discovers and queries fonts. Its lazy, bounded coverage walk can return `Poll::Pending` to resume on another frame without caching a miss (D-0034).",
    "`WindowOptions::presentation(Presentation)`: the least delay (`Latest`, the default and the behaviour until now) or the fewest surface buffers (`Queued`) for a GPU renderer.",
    "Cargo feature `wayland-frame` (default) of `xen-ui` and `xen-kit`: the title bar drawn for a decorated window on Wayland compositors that draw none. Built without it, the engine carries no decoration code. `winit` is taken without its default features; `xen-terminal` and `xen-meter` no longer switch the engine's default features on for an application.",
@@ -82,6 +84,7 @@
    "`tools/new-extension.py`: starts an Element, motion style, resource or companion with a passing test. Guide: `docs/user/extensions.md`."
   ],
   "Changed": [
+   "Minified pictures and surfaces now average covered pixels by default on software, GL and Vulkan. For code grids or pixel art choose `Sampling::Nearest`. Natural size and enlargement stay nearest. See `docs/user/migrations/0006-picture-sampling.md`.",
    "Exhaustive `Primitive` matches must handle `Gradient` and `Shadow`. Existing RGB rectangle calls remain valid. See `docs/user/migrations/0003-upstreamed-components.md`.",
    "BREAKING (D-0028): use `motion::Marker` instead of `Drip`, `Tabs::segmented` instead of `Segments`, and a state-bound `Switch` with `SwitchState` instead of `PullSwitch` and `PullState`. Input, captions, fixed seat, lock and motion are independent. See `docs/user/migrations/0004-motion-styles.md`.",
    "Nested scrolling (D-0027): drag locks the first matching axis after slop and carries momentum there. Vertical wheel travel over a horizontal strip now scrolls the enclosing page; Shift+wheel selects the strip.",

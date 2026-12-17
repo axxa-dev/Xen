@@ -193,6 +193,14 @@ impl<T: Render, E: Extension<T::Action>> Render for Extended<T, E> {
     fn take_window_title(&mut self) -> Option<String> {
         self.app.take_window_title()
     }
+    fn observe_press(
+        &mut self,
+        pointer: crate::Pointer,
+        point: (f32, f32),
+        time: Duration,
+    ) -> bool {
+        self.app.observe_press(pointer, point, time)
+    }
     fn touch(&mut self, touch: &Touch) -> bool {
         let over = matches!(touch.phase, TouchPhase::End | TouchPhase::Cancel);
         if touch.phase == TouchPhase::Start {

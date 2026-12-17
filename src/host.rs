@@ -961,6 +961,13 @@ impl<T: Render> Host<T> {
         if self.hover(self.input.mouse, true) {
             self.request_redraw();
         }
+        // The down has already been routed, even if it hit nothing. Observing it
+        // cannot change the offer, capture or hold decision for this gesture.
+        if let Some((kind, pos)) = pressed
+            && self.app.observe_press(sense::pointer(kind), pos, at)
+        {
+            self.request_redraw();
+        }
         result
     }
     fn route_at(&mut self, event: Interaction<T::Action>, at: Duration) -> Result<(), String> {

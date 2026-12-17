@@ -195,6 +195,18 @@ impl FontProvider {
         slot.get_or_init(|| (provider.lookup)(ch)).clone()
     }
 }
+/// How a [Picture] or [Surface] selects source pixels at a different size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Sampling {
+    /// Average covered source pixels on each shrinking axis. Other axes use nearest.
+    #[default]
+    Area,
+    /// Always take the pixel under the destination pixel's centre, even when
+    /// shrinking. Use for code grids, pixel art and other discrete content.
+    Nearest,
+}
+
 /// A shared raster image. Painting scales the full picture to the element bounds
 /// and clips the result, without stretching the visible portion separately.
 #[derive(Clone)]
@@ -202,6 +214,8 @@ pub struct Picture {
     data: Resource,
     width: u32,
     height: u32,
+    /// Sampling for this drawing, independent of other clones of the same pixels.
+    pub sampling: Sampling,
 }
 impl Picture {
     /// Packed straight-alpha RGBA, top row first.
@@ -214,7 +228,14 @@ impl Picture {
             data,
             width,
             height,
+            sampling: Sampling::default(),
         })
+    }
+    /// Choose how to scale this picture without copying its pixels.
+    #[must_use]
+    pub fn sampling(mut self, sampling: Sampling) -> Self {
+        self.sampling = sampling;
+        self
     }
     /// Source width and height in pixels, independent of the painted size.
     pub fn size(&self) -> (u32, u32) {
@@ -238,9 +259,9 @@ impl<A: Copy> Element<A> for &Picture {
     }
 }
 /// A picture whose pixels are replaced while it is shown: the finished frame of another
-/// process, a video, a remote screen. It keeps one identity across frames, so each renderer
-/// keeps one texture for it and the shared atlas never grows with it. Painting scales the
-/// full surface to the element bounds and clips the result.
+/// process, a video, a remote screen. Its identity survives replacement, and its
+/// pixels never enter the shared atlas. Painting scales the full surface to the
+/// element bounds before clipping; [Sampling::Area] can cache a reduced copy.
 #[derive(Clone)]
 pub struct Surface {
     id: usize,
@@ -248,6 +269,8 @@ pub struct Surface {
     width: u32,
     height: u32,
     pixels: Arc<dyn AsRef<[u8]> + Send + Sync>,
+    /// Sampling for this drawing, preserved by [Self::replace].
+    pub sampling: Sampling,
 }
 impl Surface {
     /// Packed premultiplied-alpha RGBA, top row first. The owner of the pixels is kept
@@ -265,8 +288,15 @@ impl Surface {
             width: 0,
             height: 0,
             pixels: Arc::new([0u8; 0]),
+            sampling: Sampling::default(),
         };
         surface.replace(width, height, pixels).then_some(surface)
+    }
+    /// Choose how to scale this surface without copying its pixels.
+    #[must_use]
+    pub fn sampling(mut self, sampling: Sampling) -> Self {
+        self.sampling = sampling;
+        self
     }
     /// Show other pixels, of any size, under the same identity.
     /// Refused pixels (see [`Surface::new`]) return `false` and leave the surface as it was.

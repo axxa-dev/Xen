@@ -194,9 +194,12 @@ These are all the methods of `Render`. The associated type `Action: Copy + Eq` i
 | `take_window_command` | Supply a one-shot `WindowCommand`: `Minimize`, `ToggleMaximize`, `Close`, `Maximize(bool)`, `Fullscreen(bool)`, `Visible(bool)`, `Focus`, `Attention`, `Size`, `Position`, `Level`, `Drag` or `Resize(edge)`. Up to eight are taken after each event. |
 | `take_window_title` | Supply a new window title, taken after each event. |
 | `window_changed` | Receive the `WindowState` once when the window opens and whenever size, position, scale, or the maximised, minimised, full-screen, focused or visible state changes. Return true to redraw. |
+| `observe_press` | Once after a primary pointer down starts the scene's pointer stream, including a miss or a shield. Receives `Pointer`, logical scene point and `Duration` on the `Drag::time` clock. Return true to request a frame only; routing and capture have already run. |
 | `touch` | Receive every touch contact before gesture recognition. `true` for `TouchPhase::Start` takes the contact for its whole life; later phases are reported regardless, and each `Start` gets exactly one `End` or `Cancel`. |
 | `files_hovered` | Asked for each point files are held over (`None` when they leave). `true` accepts a drop at that point. The default refuses. |
 | `files_dropped` | Receive local paths released over an accepted point. Entries that are not local files were left out. |
+
+To react to a down anywhere in the scene, implement `Render::observe_press` without registering a region. This includes primary mouse, touch and pen presses even when a drag takes them. It excludes additional contacts, raw touches taken before routing, native editor or window frame actions handled outside the scene, secondary clicks, releases and keyboard activation. A later frame that removes a control can still cancel its press. Use `Event::Press` for activation and `Render::touch` for all contacts ([D-0036](decisions/0036-press-observation.md)).
 
 ### 4. Derived events
 
@@ -239,7 +242,7 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 - The next frame is asked for at the earlier of the application's delay and the overlay's.
 - With `app.with(a).with(b)`, `b` is outer: first at input, at `frame_started` and at `underlay`; last at `overlay` and at `frame_finished`.
 - A companion's targets take the identities the application gave it. Targets registered in `overlay` are in front of the application's, those registered in `underlay` behind.
-- File drops, the editor, window commands and titles, gestures, scroll physics, the scale and the choice of backend are not offered to companions.
+- Primary down observations, file drops, the editor, window commands and titles, gestures, scroll physics, the scale and the choice of backend are not offered to companions.
 
 ## Veils
 
@@ -273,10 +276,16 @@ Android hardware keys — verified on one phone (Android 16) and an API 30 emula
 - All presenters use the same composition rule; quantization and blending can differ. An unchanged group with unchanged inputs damages nothing. A changed opacity damages the group’s bounds and may affect later backdrop reads.
 - Use `veil` for a single quad: it needs no layer.
 
+## Picture sampling
+
+- `Picture::rgba` accepts straight RGBA. A picture and a live surface both map their full source to the full destination, then clip. The size that matters is the snapped physical size after local transforms, application zoom and system scale, not just the visible part.
+- `Sampling::Area` (default) averages source coverage along shrinking axes in premultiplied, 8-bit RGB code values. A transparent source colour contributes no ink. Natural size and enlarged axes use nearest. `Sampling::Nearest` always takes the source pixel under the destination pixel's centre. Choose it explicitly for pixel art and QR grids. Use `.sampling(mode)` or set the `sampling` field. Clones may use different modes; `Surface::replace` preserves the mode.
+- A raster retains reductions by content and reduced dimensions. `Scene::reset` restores `scene.sampling_cache_bytes` to 16 MiB; change it during composition to override it, including zero for no retention. The oldest insertion leaves first. An uncached size or a successful replacement needs a new reduction; reusing the same source and size does not repeat it while resident. The current frame and GPU resources are not part of this retention budget. See [D-0035](decisions/0035-picture-sampling.md).
+
 ## Live surfaces
 
-- A `Surface` shows pixels made elsewhere that change while it is on screen: the finished frame of another process, a video, a remote screen. `Surface::new(width, height, pixels)` takes packed premultiplied-alpha RGBA, top row first, from any owner that lends bytes (`AsRef<[u8]> + Send + Sync`, so a shared-memory mapping is shown without a copy); `replace` shows other pixels, of any size, under the same identity. Pixels the surface cannot show (no area, fewer than four bytes per pixel) are refused and it keeps what it had.
-- It paints like a `Picture`: the whole surface stretched to the destination, then clipped, nearest pixel. A `Picture` is for pixels that stay (straight alpha, kept in the atlas); a `Surface` is for pixels that change, and costs the atlas nothing however often they do.
+- A `Surface` shows pixels made elsewhere that change while it is on screen: the finished frame of another process, a video, a remote screen. `Surface::new(width, height, pixels)` takes packed premultiplied-alpha RGBA, top row first, from any owner that lends bytes (`AsRef<[u8]> + Send + Sync`); `replace` shows other pixels, of any size, under the same identity. Invalid replacements (no area, overflow or too few bytes) leave the surface unchanged.
+- A surface never enters the atlas. Its original pixels are lent in place; only minification with `Sampling::Area` makes a reduced copy. Give each new frame to `replace` so the renderer sees a new pixel version.
 - Replacing pixels damages the surface's visible destination and any dependent backdrop reads. With unchanged content the surface itself causes no new damage.
 - A GPU device that cannot hold a surface (wider or taller than its texture limit) leaves it out of the frame and keeps drawing the rest.
 - The application asks for the frame that shows new pixels (`Redraw::request`); a surface does not wake the window by itself.

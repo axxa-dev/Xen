@@ -106,6 +106,10 @@ impl Render for App {
         self.note("app take_window_title");
         None
     }
+    fn observe_press(&mut self, _: xen::Pointer, _: (f32, f32), _: Duration) -> bool {
+        self.note("app observe_press");
+        true
+    }
     fn touch(&mut self, _touch: &Touch) -> bool {
         self.note("app touch");
         false
@@ -258,6 +262,7 @@ fn a_companion_paints_under_and_over_the_application_and_its_target_wins() {
     // The badge lies over the application's button: the companion answers it and the application never hears.
     host.click(80., 20.);
     let seen = taken(&log);
+    assert!(seen.contains(&"app observe_press"), "{seen:?}");
     assert!(seen.contains(&"event"), "{seen:?}");
     assert!(
         !seen.contains(&"app event badge") && !seen.contains(&"app event button"),
@@ -426,6 +431,7 @@ fn every_hook_of_the_application_is_reached_through_a_companion() {
     app.focus_changed(true);
     app.window_changed(&WindowState::new((200., 100.), 1.));
     app.take_window_title();
+    assert!(app.observe_press(xen::Pointer::Mouse, (1., 1.), Duration::ZERO));
     app.touch(&touch);
     app.files_hovered(None);
     app.files_dropped(&[], (0., 0.));
@@ -450,6 +456,7 @@ fn every_hook_of_the_application_is_reached_through_a_companion() {
         "focus_changed",
         "window_changed",
         "take_window_title",
+        "observe_press",
         "touch",
         "files_hovered",
         "files_dropped",

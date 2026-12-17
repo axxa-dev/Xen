@@ -1,7 +1,7 @@
 //! Windowless stage measurement: cargo run --release --example measure_surface.
-//! A live surface that shows other pixels on every frame, as the frames of another process do.
+//! Cached pictures, a continuously resizing picture and live frame replacement.
 use std::{hint::black_box, sync::Arc, time::Instant};
-use xen::{Element, Raster, Rect, Scene, Surface};
+use xen::{Element, Picture, Raster, Rect, Scene, Surface};
 
 const WARMUP: usize = 10;
 const SAMPLES: usize = 101;
@@ -26,52 +26,110 @@ fn frame(width: u32, height: u32, step: u8, opaque: bool) -> Arc<[u8]> {
     pixels.into()
 }
 
-fn measure(source: (u32, u32), window: (u32, u32), opaque: bool) {
-    let view = Rect::new(0., 0., window.0 as f32, window.1 as f32);
+fn live(source: (u32, u32), window: (u32, u32), opaque: bool) {
     let frames = [0, 1].map(|step| frame(source.0, source.1, step, opaque));
     let mut surface = Surface::new(source.0, source.1, Lent(frames[0].clone())).unwrap();
+    let name = format!(
+        "{}x{} shown at {}x{} opaque={opaque}",
+        source.0, source.1, window.0, window.1
+    );
+    let uploaded = measure(&name, window, |scene, view, step| {
+        surface.replace(source.0, source.1, Lent(frames[step % 2].clone()));
+        surface.paint(scene, view);
+    });
+    assert_eq!(uploaded, 0, "live pixels never enter the atlas");
+}
+
+fn pictures(name: &str, count: usize, source: (u32, u32), window: (u32, u32), resize: bool) {
+    let images: Vec<_> = (0..count)
+        .map(|step| {
+            Picture::rgba(
+                source.0,
+                source.1,
+                frame(source.0, source.1, step as u8, true),
+            )
+            .unwrap()
+        })
+        .collect();
+    measure(name, window, |scene, view, step| {
+        for (index, image) in images.iter().enumerate() {
+            let rect = if resize {
+                let side = (28 + 2 * step) as f32;
+                Rect::new(0., 0., side, side)
+            } else if count > 1 {
+                Rect::new((index % 8 * 40) as f32, (index / 8 * 40) as f32, 40., 40.)
+            } else {
+                view
+            };
+            image.paint(scene, rect);
+        }
+    });
+}
+
+fn measure(
+    name: &str,
+    window: (u32, u32),
+    mut paint: impl FnMut(&mut Scene<()>, Rect, usize),
+) -> usize {
+    let mut uploaded = 0;
+    let mut first = 0;
+    let view = Rect::new(0., 0., window.0 as f32, window.1 as f32);
     let mut scene = Scene::<()>::default();
     let mut raster = Raster::new();
     let mut pixels = vec![0; (window.0 * window.1) as usize];
-    let mut samples = [const { Vec::new() }; 3];
+    let mut samples = [const { Vec::new() }; 4];
     for step in 0..WARMUP + SAMPLES {
         let start = Instant::now();
-        surface.replace(source.0, source.1, Lent(frames[step % 2].clone()));
         scene.reset(view);
         scene.quad(view, 0., 0x12171d);
-        surface.paint(&mut scene, view);
+        paint(&mut scene, view, step);
         let built = Instant::now();
         raster.prepare(black_box(&scene), 1.);
         let prepared = Instant::now();
         raster.software(&mut pixels, window.0, window.1);
         black_box(&pixels);
         let drawn = Instant::now();
-        assert_eq!(raster.stats().atlas_bytes, 0);
+        uploaded += raster.stats().atlas_bytes;
+        if step == 0 {
+            first = (drawn - start).as_nanos();
+        }
         if step >= WARMUP {
-            let stages = [built - start, prepared - built, drawn - prepared];
+            let stages = [
+                built - start,
+                prepared - built,
+                drawn - prepared,
+                drawn - start,
+            ];
             for (out, elapsed) in samples.iter_mut().zip(stages) {
                 out.push(elapsed.as_nanos());
             }
         }
     }
-    print!(
-        "{}x{} shown at {}x{} opaque={opaque}",
-        source.0, source.1, window.0, window.1
-    );
-    for (stage, mut times) in ["compose", "prepare", "software"].into_iter().zip(samples) {
+    print!("{name} first={first}");
+    for (stage, mut times) in ["compose", "prepare", "software", "total"]
+        .into_iter()
+        .zip(samples)
+    {
         times.sort_unstable();
-        let p50 = times[SAMPLES / 2];
-        let p95 = times[(95 * SAMPLES).div_ceil(100) - 1];
-        print!(" {stage}={p50}/{p95}");
+        print!(
+            " {stage}={}/{}",
+            times[SAMPLES / 2],
+            times[(95 * SAMPLES).div_ceil(100) - 1]
+        );
     }
     println!();
+    uploaded
 }
 
 fn main() {
+    println!("CPU full redraw of pictures; warmup={WARMUP} samples={SAMPLES} p50/p95 ns");
+    pictures("64x512² at 40²", 64, (512, 512), (320, 320), false);
+    pictures("natural 1920x1080", 1, (1920, 1080), (1920, 1080), false);
+    pictures("resize 512² to 28..248²", 1, (512, 512), (256, 256), true);
     println!("CPU full redraw of one live surface; warmup={WARMUP} samples={SAMPLES} p50/p95 ns");
     for opaque in [true, false] {
-        measure((1280, 720), (1280, 720), opaque);
-        measure((1920, 1080), (1920, 1080), opaque);
-        measure((1280, 720), (1920, 1080), opaque);
+        live((1280, 720), (1280, 720), opaque);
+        live((1920, 1080), (1920, 1080), opaque);
+        live((1280, 720), (1920, 1080), opaque);
     }
 }

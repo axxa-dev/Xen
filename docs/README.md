@@ -60,5 +60,7 @@ Workspace: `xen-scene` (`core/`) defines the scene and event vocabulary; `xen-ui
 | D-0032 | [A logical group maps into the frame once](decisions/0032-layer-transform.md) |
 | D-0033 | [A backdrop read interrupts paint order](decisions/0033-backdrop-blur.md) |
 | D-0034 | [An application may supply the last face](decisions/0034-font-provider.md) |
+| D-0035 | [Sampling belongs to the picture](decisions/0035-picture-sampling.md) |
+| D-0036 | [Observe a primary down without routing it again](decisions/0036-press-observation.md) |
 
 A new decision gets the next number. A superseded decision stays in the directory with the status “Superseded by D-NNNN”.

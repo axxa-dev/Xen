@@ -66,7 +66,7 @@ impl Rect {
 mod paint;
 pub use paint::{Gradient, GradientGeometry, GradientStop, Paint, Shadow};
 mod resource;
-pub use resource::{FontProvider, Picture, Resource, Surface};
+pub use resource::{FontProvider, Picture, Resource, Sampling, Surface};
 mod shape;
 pub use shape::{
     Cap, Cover, Fill, Inked, Join, Outline, Part, Segment, Shape, ShapeBuilder, Stroke,
@@ -232,6 +232,8 @@ pub enum Primitive {
         opacity: f32,
     },
 }
+const DEFAULT_SAMPLING_CACHE_BYTES: usize = 16 * 1024 * 1024;
+
 /// Reusable storage for one frame. Begin with [`Scene::reset`] or [`Scene::reset_at`].
 /// Later drawing covers earlier drawing; targets are searched in reverse registration order by kind.
 pub struct Scene<A> {
@@ -254,6 +256,11 @@ pub struct Scene<A> {
     /// Text multiplier relative to the application zoom.
     /// Labels apply it during painting; raw primitives do not.
     pub text_scale: f32,
+    /// Budget for retained [Sampling::Area] reductions in each raster, charged
+    /// for RGBA bytes, keys and surface handles. Oldest insertions go first.
+    /// Reset restores 16 MiB; set to zero each frame to disable retention.
+    /// This does not limit the frame being drawn or the renderer's textures.
+    pub sampling_cache_bytes: usize,
     /// Fallback faces in lookup order. Register them before measuring or painting each frame.
     pub fallback_fonts: Vec<Resource>,
     /// Optional last resort. Register via [FontProvider::install] so transient
@@ -292,6 +299,7 @@ impl<A> Default for Scene<A> {
             ui_scale: 1.,
             system_scale: 1.,
             text_scale: 1.,
+            sampling_cache_bytes: DEFAULT_SAMPLING_CACHE_BYTES,
             fallback_fonts: Vec::new(),
             font_provider: None,
             font_deferred: None,
@@ -425,6 +433,7 @@ impl<A: Copy> Scene<A> {
         self.ui_scale = 1.;
         self.system_scale = 1.;
         self.text_scale = 1.;
+        self.sampling_cache_bytes = DEFAULT_SAMPLING_CACHE_BYTES;
         self.fallback_fonts.clear();
         self.font_provider = None;
         if let Some(deferred) = &self.font_deferred {

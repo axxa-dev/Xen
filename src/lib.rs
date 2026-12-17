@@ -266,6 +266,15 @@ pub trait Render {
     fn take_window_title(&mut self) -> Option<String> {
         None
     }
+    /// Observe the start of a primary pointer gesture anywhere in the scene,
+    /// including empty or shielded space. The point is in logical scene units;
+    /// time is on the same input clock as [Drag::time]. Routing has already run:
+    /// returning true requests a frame only, never consumes or redirects input.
+    /// Excludes secondary buttons, keyboard activation, window frame actions,
+    /// additional contacts and touches taken before routing (see [Self::touch]).
+    fn observe_press(&mut self, _pointer: Pointer, _point: (f32, f32), _time: Duration) -> bool {
+        false
+    }
     /// One contact of a touch screen, before any gesture is recognised from it. The answer to
     /// [`TouchPhase::Start`] decides the contact: `true` takes it for its whole life, so that it never presses,
     /// drags, scrolls or joins a pinch, and requests a frame; `false` leaves it to the usual routing. Later phases
