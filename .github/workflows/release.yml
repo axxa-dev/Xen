@@ -1,7 +1,7 @@
 name: Development release
 # Explicit request only (Actions, Run workflow), from main. Runs the gate, tags v<version> on this commit, creates the
 # GitHub pre-release with the notes of docs/changes.json and, when asked, publishes every crate to crates.io through
-# Trusted Publishing (D-0040). Nothing runs on push, tag or schedule.
+# Trusted Publishing (D-0040); the first publication of a crate uses the stored token instead. Nothing runs on push, tag or schedule.
 on:
   workflow_dispatch:
     inputs:
@@ -71,11 +71,15 @@ jobs:
     if: inputs.registry
     needs: [identity, github]
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Nine new crates take about 45 minutes: crates.io accepts five new crates at once, then one every ten minutes.
+    timeout-minutes: 150
     environment: release
     permissions:
       contents: read
       id-token: write
+    env:
+      # Set only until every crate exists and trusts this workflow; without it the job uses Trusted Publishing.
+      STORED_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,7 +87,8 @@ jobs:
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth
+        if: env.STORED_TOKEN == ''
       - name: Every crate, in dependency order
         env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish --locked --workspace
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
+        run: sh tools/publish.sh
