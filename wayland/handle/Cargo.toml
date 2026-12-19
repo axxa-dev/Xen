@@ -1,0 +1,19 @@
+[package]
+name = "xen-wayland-handle"
+version.workspace = true
+edition = "2024"
+description = "Window handle of a Wayland surface, used by the XEN UI engine; not an application API"
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["wayland", "gui"]
+categories = ["gui", "os::unix-apis"]
+
+# Only where the windowing system exists: on every other system this crate is empty.
+[target.'cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))'.dependencies]
+raw-window-handle = "0.6.2"
+wayland-client = "0.31.15"
+# The system library, loaded when the program runs: a renderer needs the library's own pointers.
+wayland-backend = { version = "0.3.17", features = ["client_system", "dlopen", "rwh_06"] }

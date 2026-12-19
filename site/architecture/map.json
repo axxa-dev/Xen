@@ -1,0 +1,304 @@
+{
+  "schema": "xen/architecture@1",
+  "packages": [
+    {
+      "name": "xen-android-ime",
+      "version": "0.1.0-dev.1",
+      "description": "Android text-input bridge used by the XEN UI engine; not an application API",
+      "manifest": "android/ime/Cargo.toml",
+      "files": [
+        "android/ime/src/lib.rs"
+      ],
+      "features": [],
+      "dependencies": [],
+      "aliases": {},
+      "conditions": {}
+    },
+    {
+      "name": "xen-appkit",
+      "version": "0.1.0-dev.1",
+      "description": "An AppKit window and its event loop behind a safe interface, used by the XEN UI engine; not an application API",
+      "manifest": "appkit/Cargo.toml",
+      "files": [
+        "appkit/src/lib.rs",
+        "appkit/src/view.rs"
+      ],
+      "features": [],
+      "dependencies": [],
+      "aliases": {},
+      "conditions": {}
+    },
+    {
+      "name": "xen-fonts",
+      "version": "0.1.0-dev.1",
+      "description": "Application-owned font discovery, queries and outline fallback for XEN",
+      "manifest": "extensions/fonts/Cargo.toml",
+      "files": [
+        "extensions/fonts/src/android.rs",
+        "extensions/fonts/src/catalog.rs",
+        "extensions/fonts/src/coverage.rs",
+        "extensions/fonts/src/lib.rs",
+        "extensions/fonts/src/linux.rs",
+        "extensions/fonts/src/tests.rs"
+      ],
+      "features": [],
+      "dependencies": [
+        "xen-ui"
+      ],
+      "aliases": {
+        "xen-ui": "xen"
+      },
+      "conditions": {}
+    },
+    {
+      "name": "xen-kit",
+      "version": "0.1.0-dev.1",
+      "description": "Standard components for the XEN UI engine: button, switch, slider, tabs, text field, list, dialog, with an explicit theme",
+      "manifest": "kit/Cargo.toml",
+      "files": [
+        "kit/src/button.rs",
+        "kit/src/controls.rs",
+        "kit/src/dialog.rs",
+        "kit/src/field.rs",
+        "kit/src/glide.rs",
+        "kit/src/lib.rs",
+        "kit/src/list.rs",
+        "kit/src/motion.rs",
+        "kit/src/motion/exchange.rs",
+        "kit/src/motion/geometry.rs",
+        "kit/src/motion/params.rs",
+        "kit/src/motion/pull.rs",
+        "kit/src/motion/slime.rs",
+        "kit/src/popup.rs",
+        "kit/src/scrollbar.rs",
+        "kit/src/strip.rs",
+        "kit/src/switch.rs",
+        "kit/src/theme.rs",
+        "kit/src/tooltip.rs"
+      ],
+      "features": [
+        "bundled-font",
+        "default"
+      ],
+      "dependencies": [
+        "xen-ui"
+      ],
+      "aliases": {
+        "xen-ui": "xen"
+      },
+      "conditions": {}
+    },
+    {
+      "name": "xen-meter",
+      "version": "0.1.0-dev.1",
+      "description": "Frame meter for the XEN UI engine: what the frames of a run cost, as numbers and as a strip an application places",
+      "manifest": "extensions/meter/Cargo.toml",
+      "files": [
+        "extensions/meter/src/lib.rs"
+      ],
+      "features": [],
+      "dependencies": [
+        "xen-ui"
+      ],
+      "aliases": {
+        "xen-ui": "xen"
+      },
+      "conditions": {}
+    },
+    {
+      "name": "xen-reach",
+      "version": "0.1.0-dev.1",
+      "description": "A leading-edge selection marker for the XEN component kit",
+      "manifest": "extensions/reach/Cargo.toml",
+      "files": [
+        "extensions/reach/src/lib.rs"
+      ],
+      "features": [],
+      "dependencies": [
+        "xen-kit",
+        "xen-ui"
+      ],
+      "aliases": {
+        "xen-ui": "xen"
+      },
+      "conditions": {}
+    },
+    {
+      "name": "xen-scene",
+      "version": "0.1.0-dev.1",
+      "description": "Scene, layout, event and key vocabulary of the XEN UI engine; no window, GPU or file knowledge",
+      "manifest": "core/Cargo.toml",
+      "files": [
+        "core/src/blur.rs",
+        "core/src/clip.rs",
+        "core/src/control.rs",
+        "core/src/described.rs",
+        "core/src/event.rs",
+        "core/src/keyboard.rs",
+        "core/src/layout.rs",
+        "core/src/lib.rs",
+        "core/src/paint.rs",
+        "core/src/resource.rs",
+        "core/src/sense.rs",
+        "core/src/shape.rs",
+        "core/src/transform.rs",
+        "core/src/transition.rs"
+      ],
+      "features": [],
+      "dependencies": [],
+      "aliases": {},
+      "conditions": {}
+    },
+    {
+      "name": "xen-terminal",
+      "version": "0.1.0-dev.1",
+      "description": "Terminal input component for the XEN UI engine: inline draft and direct key input placed on a character grid; no VT parser or transport",
+      "manifest": "extensions/terminal/Cargo.toml",
+      "files": [
+        "extensions/terminal/src/lib.rs"
+      ],
+      "features": [],
+      "dependencies": [
+        "xen-ui"
+      ],
+      "aliases": {
+        "xen-ui": "xen"
+      },
+      "conditions": {}
+    },
+    {
+      "name": "xen-ui",
+      "version": "0.1.0-dev.1",
+      "description": "UI rendering engine: a scene composed per frame, one event path, software, OpenGL ES, Vulkan and Metal backends",
+      "manifest": "Cargo.toml",
+      "files": [
+        "src/android_cpu.rs",
+        "src/clipboard.rs",
+        "src/damage.rs",
+        "src/editor.rs",
+        "src/extension.rs",
+        "src/font_tests.rs",
+        "src/gpu.rs",
+        "src/gpu/blur.rs",
+        "src/host.rs",
+        "src/host/android.rs",
+        "src/host/android_tests.rs",
+        "src/host/appkit.rs",
+        "src/host/appkit_keys.rs",
+        "src/host/headless.rs",
+        "src/host/port.rs",
+        "src/host/sense.rs",
+        "src/host/stroke.rs",
+        "src/host/tests.rs",
+        "src/host/unix.rs",
+        "src/host/wayland.rs",
+        "src/host/wayland/cursor.rs",
+        "src/host/wayland/files.rs",
+        "src/host/wayland/frame.rs",
+        "src/host/wayland/seat.rs",
+        "src/host/wayland/text.rs",
+        "src/host/win32.rs",
+        "src/host/win32_keys.rs",
+        "src/host/x11.rs",
+        "src/host/x11/devices.rs",
+        "src/host/x11/files.rs",
+        "src/host/x11/ibus.rs",
+        "src/host/xkb.rs",
+        "src/input.rs",
+        "src/kinetic.rs",
+        "src/label.rs",
+        "src/lib.rs",
+        "src/raster.rs",
+        "src/raster/blur.rs",
+        "src/raster/goo.rs",
+        "src/raster/goo/filter.rs",
+        "src/raster/paint.rs",
+        "src/raster/sampling.rs",
+        "src/renderer.rs",
+        "src/slant.rs",
+        "src/testfont.rs",
+        "src/timing.rs",
+        "src/typeface.rs",
+        "src/vector.rs",
+        "src/window.rs"
+      ],
+      "features": [
+        "bundled-font",
+        "default",
+        "frame-metrics"
+      ],
+      "dependencies": [
+        "xen-android-ime",
+        "xen-appkit",
+        "xen-scene",
+        "xen-wayland-handle",
+        "xen-win32",
+        "xen-x11-handle"
+      ],
+      "aliases": {},
+      "conditions": {
+        "xen-android-ime": "cfg(target_os = \"android\")",
+        "xen-appkit": "cfg(target_os = \"macos\")",
+        "xen-wayland-handle": "cfg(all(unix, not(target_vendor = \"apple\"), not(target_os = \"android\")))",
+        "xen-win32": "cfg(windows)",
+        "xen-x11-handle": "cfg(all(unix, not(target_vendor = \"apple\"), not(target_os = \"android\")))"
+      }
+    },
+    {
+      "name": "xen-vector",
+      "version": "0.1.0-dev.1",
+      "description": "SVG reader for the XEN UI engine: the painted outlines of a file as one tintable vector shape; no rasterizer, text or images",
+      "manifest": "extensions/vector/Cargo.toml",
+      "files": [
+        "extensions/vector/src/lib.rs"
+      ],
+      "features": [],
+      "dependencies": [
+        "xen-scene"
+      ],
+      "aliases": {},
+      "conditions": {}
+    },
+    {
+      "name": "xen-wayland-handle",
+      "version": "0.1.0-dev.1",
+      "description": "Window handle of a Wayland surface, used by the XEN UI engine; not an application API",
+      "manifest": "wayland/handle/Cargo.toml",
+      "files": [
+        "wayland/handle/src/lib.rs"
+      ],
+      "features": [],
+      "dependencies": [],
+      "aliases": {},
+      "conditions": {}
+    },
+    {
+      "name": "xen-win32",
+      "version": "0.1.0-dev.1",
+      "description": "A Win32 window and its message loop behind a safe interface, used by the XEN UI engine; not an application API",
+      "manifest": "win32/Cargo.toml",
+      "files": [
+        "win32/src/files.rs",
+        "win32/src/lib.rs",
+        "win32/src/text.rs"
+      ],
+      "features": [],
+      "dependencies": [],
+      "aliases": {},
+      "conditions": {}
+    },
+    {
+      "name": "xen-x11-handle",
+      "version": "0.1.0-dev.1",
+      "description": "Window handle of an X11 window, used by the XEN UI engine; not an application API",
+      "manifest": "x11/handle/Cargo.toml",
+      "files": [
+        "x11/handle/src/lib.rs"
+      ],
+      "features": [],
+      "dependencies": [],
+      "aliases": {},
+      "conditions": {}
+    }
+  ]
+}

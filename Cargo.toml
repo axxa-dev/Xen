@@ -1,0 +1,79 @@
+[workspace]
+members=["core", "android/ime", "wayland/handle", "x11/handle", "win32", "appkit", "extensions/terminal", "extensions/vector", "extensions/meter", "kit", "extensions/reach", "extensions/fonts"]
+resolver="3"
+[workspace.package]
+version="0.1.0-dev.2"
+license="Apache-2.0"
+repository="https://github.com/axxa-dev/Xen"
+homepage="https://xen.axxa.dev"
+rust-version="1.95"
+[workspace.dependencies]
+android-activity={version="0.6.2",features=["native-activity"]}
+ndk={version="0.9.0",default-features=false,features=["rwh_06"]}
+unicode-segmentation="1.13"
+ttf-noto-sans={version="0.1.2",features=["bold"]}
+read-fonts="0.47"
+[package]
+name="xen-ui"
+version.workspace=true
+edition="2024"
+description="UI rendering engine: a scene composed per frame, one event path, software, OpenGL ES, Vulkan and Metal backends"
+license.workspace=true
+rust-version.workspace=true
+repository.workspace=true
+homepage.workspace=true
+readme=".github/README.md"
+include=["/src/**","/examples/**","/tests/**","/android/java/**","/.github/README.md","/docs/assets/motion.png","/docs/assets/hero.png","/.github/CONTRIBUTING.md","/.github/SECURITY.md","/LICENSE-APACHE","/NOTICE"]
+keywords=["gui","ui","rendering","graphics","android"]
+categories=["gui","rendering","graphics"]
+[package.metadata.docs.rs]
+all-features=true
+targets=["x86_64-unknown-linux-gnu","aarch64-linux-android"]
+[lib]
+name="xen"
+[features]
+default=["bundled-font"]
+bundled-font=["dep:ttf-noto-sans"]
+frame-metrics=[]
+[dependencies]
+xen-scene={path="core",version="=0.1.0-dev.2"}
+# Each backend feature applies only where `wgpu` has that backend: `metal` and `vulkan-portability` on Apple
+# systems, `gles` and `vulkan` on the others. `vulkan-portability` adds no library to the build; at run time
+# Vulkan on macOS needs a loader and a driver (MoltenVK) the user installed.
+wgpu={version="31.0.1",default-features=false,features=["std","wgsl","gles","vulkan","metal","vulkan-portability"]}
+bytemuck={version="1",features=["derive"]}
+pollster="1.0.3"
+read-fonts.workspace=true
+harfrust="0.16"
+ab_glyph_rasterizer="0.1.10"
+tiny-skia={version="0.12.0",default-features=false,features=["std","simd"]}
+unicode-segmentation.workspace=true
+log="0.4"
+ttf-noto-sans={workspace=true,optional=true}
+[dev-dependencies]
+ttf-noto-sans.workspace=true
+[target.'cfg(not(target_os = "android"))'.dependencies]
+arboard={version="3.6",default-features=false}
+softbuffer={version="0.4.8",default-features=false,features=["x11","wayland","wayland-dlopen","x11-dlopen"]}
+# The hosts of Linux and the other free Unix systems (D-0041).
+[target.'cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))'.dependencies]
+xen-wayland-handle={path="wayland/handle",version="=0.1.0-dev.2"}
+xen-x11-handle={path="x11/handle",version="=0.1.0-dev.2"}
+x11rb={version="0.14.0",default-features=false,features=["allow-unsafe-code","dl-libxcb","cursor","randr","resource_manager","xinput","xkb"]}
+wayland-client="0.31.15"
+wayland-protocols={version="0.32.13",features=["client","staging","unstable"]}
+wayland-cursor="0.31.14"
+kbvm={version="0.2.0",default-features=false,features=["compose","log","x11"]}
+rustix={version="1.1",default-features=false,features=["std","event","process","system"]}
+# The host of macOS (D-0041).
+[target.'cfg(target_os = "macos")'.dependencies]
+xen-appkit={path="appkit",version="=0.1.0-dev.2"}
+# The host of Windows (D-0041).
+[target.'cfg(windows)'.dependencies]
+xen-win32={path="win32",version="=0.1.0-dev.2"}
+[target.'cfg(target_os = "android")'.dependencies]
+xen-android-ime={path="android/ime",version="=0.1.0-dev.2"}
+android-activity.workspace=true
+ndk.workspace=true
+[profile.dev]
+debug=0

@@ -1,0 +1,24 @@
+[package]
+name="xen-fonts"
+version.workspace=true
+edition="2024"
+description="Application-owned font discovery, queries and outline fallback for XEN"
+license.workspace=true
+rust-version.workspace=true
+repository.workspace=true
+homepage.workspace=true
+readme="README.md"
+keywords=["gui","ui","xen-extension"]
+categories=["gui"]
+[lib]
+name="xen_fonts"
+[dependencies]
+xen={package="xen-ui",path="../..",version="=0.1.0-dev.2",default-features=false}
+read-fonts.workspace=true
+[target.'cfg(target_os = "linux")'.dependencies]
+fontconfig={version="0.11",features=["dlopen"]}
+[target.'cfg(target_os = "android")'.dependencies]
+roxmltree="0.21"
+[dev-dependencies]
+ttf-noto-sans.workspace=true
+roxmltree="0.21"
