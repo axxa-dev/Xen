@@ -1,0 +1,26 @@
+[package]
+name="xen-draw"
+version.workspace=true
+edition="2024"
+description="Drawing of the XEN UI engine without a window: faces, shaping and labels, and a CPU canvas for outlines, pictures, clips and affine maps"
+license.workspace=true
+rust-version.workspace=true
+repository.workspace=true
+homepage.workspace=true
+readme="README.md"
+keywords=["gui","ui","text","canvas","rasterizer"]
+categories=["gui","graphics","rendering"]
+[lib]
+name="xen_draw"
+[features]
+default=["bundled-font"]
+bundled-font=["dep:ttf-noto-sans"]
+[dependencies]
+xen-scene={path="../core",version="=0.1.0-dev.3"}
+read-fonts.workspace=true
+harfrust="0.16"
+tiny-skia={version="0.12.0",default-features=false,features=["std","simd"]}
+log="0.4"
+ttf-noto-sans={workspace=true,optional=true}
+[dev-dependencies]
+ttf-noto-sans.workspace=true

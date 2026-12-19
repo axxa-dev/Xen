@@ -1,0 +1,94 @@
+name: Quality gate
+# The delivery gate on the pinned compiler, the declared minimum Rust version, every feature subset and the packaging check.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: gate-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+jobs:
+  gate:
+    name: Gate (pinned compiler)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The compiler rust-toolchain.toml declares
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          # The gate skips the Android lint pass when the target is missing; here that is a failure.
+          rustup target list --installed | grep -qx aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Gate tools
+        run: cargo install cargo-nextest --version 0.9.140 --locked
+      - run: sh tools/gate.sh
+  minimum:
+    name: Minimum Rust version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The compiler Cargo.toml declares as the minimum
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["rust-version"])')
+          rustup toolchain install "$version" --profile minimal --target aarch64-linux-android
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo check --locked --workspace --all-targets
+      - run: cargo check --locked -p xen-draw -p xen-ui -p xen-kit --no-default-features --all-targets
+      - run: cargo check --locked --workspace --target aarch64-linux-android
+      - run: cargo test --locked --workspace
+  features:
+    name: Feature combinations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Feature tools
+        run: cargo install cargo-hack --version 0.6.48 --locked
+      # The gate builds the default features and none; an application may choose any subset.
+      - name: The engine and the kit compile with every subset of their features
+        run: cargo hack check --locked --feature-powerset -p xen-draw -p xen-ui -p xen-kit --all-targets
+  package:
+    name: Packaging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: One development version in every manifest
+        run: python3 tools/version.py
+      - name: Every crate builds from its archive
+        run: cargo package --locked --workspace
+      - name: Site worker tests
+        run: |
+          npm ci
+          npm test

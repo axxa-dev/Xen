@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="theme-color" content="#000000">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Try me · Component Studio · XEN</title>
+  <meta name="description" content="Explore XEN, a native Rust UI engine. Try the controls, inspect event handlers and copy complete examples.">
+  <link rel="canonical" href="https://xen.axxa.dev/try">
+  <meta property="og:title" content="Try me · Component Studio · XEN">
+  <meta property="og:description" content="Explore XEN, a native Rust UI engine. Try the controls, inspect event handlers and copy complete examples.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://xen.axxa.dev/try">
+  <meta property="og:image" content="https://xen.axxa.dev/assets/social.jpg?v=0de9f0eda4">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="assets/mark.svg?v=a5ce977a7c" type="image/svg+xml">
+  <link rel="preload" href="assets/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css?v=f6c4592144">
+  <script type="module" src="relief.js?v=101c6a77c3"></script>
+  <script type="module" src="repository.js?v=d4a42d0234"></script>
+  <link rel="stylesheet" href="studio.css">
+  <link rel="modulepreload" href="copy.js">
+  <link rel="modulepreload" href="studio.js">
+  <link rel="modulepreload" href="motion.js">
+  <script type="module" src="try.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="wrap">
+  <a class="brand" href="/" aria-label="XEN home"><img src="assets/mark.svg?v=a5ce977a7c" width="40" height="40" alt="X">EN</a>
+  <a class="repository" href="https://github.com/axxa-dev/Xen" rel="external noopener noreferrer" aria-label="XEN on GitHub">GitHub
+    <span class="stars" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 1.2 10.1 5.5 14.8 6.2 11.4 9.5 12.2 14.2 8 12 3.8 14.2 4.6 9.5 1.2 6.2 5.9 5.5Z"/></svg><span class="count"></span></span>
+  </a>
+  <nav aria-label="Main">
+    <span aria-current="page">Try me</span>
+    <a href="/architecture" >Architecture</a>
+    <a href="/docs">Docs</a>
+    <a href="/apps">Apps</a>
+    <a href="/#events">Events</a>
+    <a class="pill" href="/#start">Get started <span aria-hidden="true">↗</span></a>
+  </nav>
+</header>
+<main id="main">
+<section class="wrap chapter" id="try">
+  <div class="intro"><div><p class="kicker">XEN &nbsp; / &nbsp; Try me</p><h1>Component <em>Studio.</em></h1></div><p>Choose a component and use it. Watch the event, read the handler, then take the whole Rust program with you.</p></div>
+  <noscript>Enable JavaScript to interact, or open the <a href="examples/segments.rs">Segments example</a>.</noscript>
+  <div class="desktop">
+    <button id="launch" hidden><img src="assets/mark.svg?v=a5ce977a7c" width="42" height="42" alt="">Open Studio</button>
+    <section id="studio" aria-label="XEN Studio application demo">
+      <div class="titlebar">
+        <div class="lights">
+          <button id="close" title="Close Studio" aria-label="Close Studio">×</button>
+          <button id="mini" title="Minimize" aria-label="Minimize">−</button>
+          <button id="zoom" title="Expand" aria-label="Expand">⤢</button>
+        </div>
+        <strong>Studio <span>/ Component lab</span></strong>
+        <button id="inspect" aria-pressed="true" aria-controls="editor">&lt;/&gt; Code</button>
+      </div>
+      <div class="lab" id="workspace">
+        <aside class="library"><h3>Components</h3><div id="choices" aria-label="Components" role="group"></div></aside>
+    <article class="inspect"><div class="bar"><h3 id="piece"></h3><button id="reset">↺ Reset</button></div>
+      <div id="instrument"><canvas width="720" height="200" aria-hidden="true"></canvas><span></span></div>
+      <div id="stage"></div><div id="timeline" hidden>
+      <button id="replay" title="Play the current transition from its first frame">↻ Replay</button>
+      <input id="scrub" type="range" min="0" max="40" value="0" aria-label="Inspect motion frame">
+      <span id="instant"></span></div><p id="hint"></p>
+      <div class="inspector"><div class="bar"><b>Event trace</b><span id="count"></span></div>
+      <output id="signal"></output><p id="meaning"></p><div id="state"></div></div>
+    </article>
+    <article class="code" id="editor"><div class="bar"><div id="views" role="group" aria-label="Rust source"><button data-part="render">Paint</button><button data-part="event">Events</button><button data-part="main">main.rs</button></div><button id="copy">Copy</button></div>
+    <pre tabindex="0" aria-label="Rust source"><code id="source"></code></pre>
+    <div class="bar"><a id="download" download="main.rs">Download main.rs ↓</a><button id="full">Copy full program</button></div></article>
+  </div>
+      <div class="statusline"><span>Interactive preview</span><span id="filename"></span></div>
+    </section>
+  </div>
+  <div class="footnote"><span id="model"></span><a href="#start">Run natively ↓</a></div>
+</section>
+<section class="wrap chapter" id="start"><p class="kicker">Get started</p><h2>Run it <em>locally.</em></h2>
+<div class="steps"><article><h3>New project</h3><p>Use Rust 1.95+ and run <code>cargo new lamp</code>. XEN is on crates.io as development pre-releases: require one exactly, because any of them can change the API.</p></article>
+<article><h3>Cargo.toml</h3><p>Add these lines under <code>[dependencies]</code> in the new project.</p><pre><code id="deps">xen = { package = "xen-ui", version = "=0.1.0-dev.3" }
+xen-kit = "=0.1.0-dev.3"</code></pre><button id="copydeps">Copy dependencies</button></article>
+<article><h3>main.rs</h3><p>Copy a <a href="#try">full example</a> into <code>lamp/src/main.rs</code>. Run <code>cargo run</code> inside lamp. The examples use <code>Renderer::Auto</code>: Vulkan → OpenGL ES → software, and Metal first on macOS. To require a backend without fallback, replace it with <code>Renderer::Exact(xen::Backend::Vulkan)</code>.</p></article></div>
+<p class="limits">Working with a coding agent? Give it the <a href="https://github.com/axxa-dev/Xen/blob/main/skills/xen/SKILL.md" rel="external noopener noreferrer">XEN skill ↗</a>: the model, the kit controls and a headless test in one file whose examples are compiled with the engine. Agents can also start from <a href="/llms.txt">llms.txt</a>.</p>
+<p class="limits">0.1.0 is under active development. Pin a revision for repeatable builds. Native testing covers Linux and one Android phone. Platform screen reader support is not available yet. <a href="assets/OFL.txt">Newsreader</a> · <a href="assets/space-OFL.txt">Space Grotesk</a> · <a href="assets/jakarta-OFL.txt">Plus Jakarta Sans</a></p></section>
+<div id="notice" role="status"></div>
+</main>
+<footer class="wrap"><a class="brand" href="/" aria-label="XEN home"><img src="assets/mark.svg?v=a5ce977a7c" width="32" height="32" alt="X">EN</a><span>0.1.0 · In development</span><a href="/architecture">Architecture</a><a href="#main">Back to top ↑</a></footer>
+</body>
+</html>
