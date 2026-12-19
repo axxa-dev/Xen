@@ -1,0 +1,14 @@
+.applications{border-top:1px solid var(--line);padding-block:clamp(32px,5vw,72px) 72px}
+.applications h1{width:fit-content;font-size:clamp(36px,5vw,72px);line-height:1.12;letter-spacing:-.04em}
+.applications article{display:grid;grid-template-columns:46% minmax(0,1fr);grid-template-rows:auto auto auto auto;align-content:center;position:relative;isolation:isolate;border-block:1px solid var(--line);min-height:clamp(400px,38vw,536px);margin-top:40px;padding:48px;overflow:hidden;background:#0b0b0c}
+.applications article h2{grid-column:1;font-size:clamp(40px,4vw,60px);margin-bottom:20px}
+.applications article p{grid-column:1;margin:0 0 16px;font-size:clamp(16px,1.3vw,19px);line-height:1.65;color:#d4d0cb}
+.applications article p:has(img){position:absolute;inset:0;grid-column:1/-1;z-index:-1;margin:0}
+.applications img{display:block;width:100%;height:100%;object-fit:contain;object-position:right center;mask-image:linear-gradient(to right,transparent 36%,black 65%)}
+.applications article strong{font-weight:500;color:var(--gold)}
+.applications article p:last-child{margin:12px 0 0;font-size:15px;word-spacing:6px;color:var(--line)}
+.applications article a{word-spacing:normal;color:var(--gold);white-space:nowrap;display:inline-block;padding-block:6px}
+.applications article a:hover{text-decoration:underline;text-underline-offset:4px}
+.applications .revision{display:inline-block;margin-top:24px;color:var(--mute);font:13px var(--mono)}
+@media(max-width:1000px){.applications article{padding:32px;grid-template-columns:54% 46%}.applications img{object-fit:cover;mask-image:linear-gradient(to right,transparent 46%,black 74%)}}
+@media(max-width:720px){.applications article{display:flex;flex-direction:column;align-items:flex-start;padding:0 0 24px;margin-top:28px}.applications article p:has(img){position:relative;order:-1;width:100%;height:clamp(228px,62vw,324px);margin-bottom:8px}.applications article img{mask-image:linear-gradient(black 74%,transparent);object-position:88% 26%}.applications article p,.applications article h2{padding-inline:20px}.applications article p:last-child{word-spacing:0;font-size:14px}}

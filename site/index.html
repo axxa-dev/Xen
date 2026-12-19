@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="theme-color" content="#000000">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Native interfaces in Rust · XEN</title>
+  <meta name="description" content="Explore XEN, a native Rust UI engine. Try the controls, inspect event handlers and copy complete examples.">
+  <link rel="canonical" href="https://xen.axxa.dev/">
+  <meta property="og:title" content="Native interfaces in Rust · XEN">
+  <meta property="og:description" content="Explore XEN, a native Rust UI engine. Try the controls, inspect event handlers and copy complete examples.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://xen.axxa.dev/">
+  <meta property="og:image" content="https://xen.axxa.dev/assets/social.jpg?v=0de9f0eda4">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="assets/mark.svg?v=a5ce977a7c" type="image/svg+xml">
+  <link rel="preload" href="assets/umbra.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css?v=f6c4592144">
+  <link rel="modulepreload" href="copy.js">
+  <link rel="modulepreload" href="art.js?v=894c609cf3">
+  <script type="module" src="relief.js?v=101c6a77c3"></script>
+  <script type="module" src="repository.js?v=d4a42d0234"></script>
+  <script type="module" src="home.js?v=1fb933f915"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="wrap">
+  <a class="brand" href="/" aria-label="XEN home"><img src="assets/mark.svg?v=a5ce977a7c" width="40" height="40" alt="X">EN</a>
+  <a class="repository" href="https://github.com/axxa-dev/Xen" rel="external noopener noreferrer" aria-label="XEN on GitHub">GitHub
+    <span class="stars" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 1.2 10.1 5.5 14.8 6.2 11.4 9.5 12.2 14.2 8 12 3.8 14.2 4.6 9.5 1.2 6.2 5.9 5.5Z"/></svg><span class="count"></span></span>
+  </a>
+  <nav aria-label="Main">
+    <a href="/try">Try me</a>
+    <a href="/architecture" >Architecture</a>
+    <a href="/docs">Docs</a>
+    <a href="/apps">Apps</a>
+    <a href="/#events">Events</a>
+    <a class="pill" href="/#start">Get started <span aria-hidden="true">↗</span></a>
+  </nav>
+</header>
+<main id="main">
+<section class="hero wrap" aria-labelledby="hero-title">
+  <div class="art" aria-hidden="true">
+    <div class="sky"></div>
+    <canvas id="weather" width="1" height="1"></canvas>
+    <div class="sun"><div></div><i class="glimmer"></i></div>
+    <canvas id="terrain" width="1" height="1"></canvas>
+    <svg id="stack" viewBox="0 0 760 740">
+      <defs>
+        <linearGradient id="glass" x2="1" y2=".5"><stop stop-color="#9e683d" stop-opacity=".6"/><stop offset=".32" stop-color="#35241d" stop-opacity=".9"/><stop offset=".67" stop-color="#100f14" stop-opacity=".9"/><stop offset="1" stop-color="#70432a" stop-opacity=".7"/></linearGradient>
+        <linearGradient id="rim"><stop stop-color="#b87642"/><stop offset=".27" stop-color="#fff5cd"/><stop offset=".48" stop-color="#b77a3a"/><stop offset=".8" stop-color="#fbca87"/><stop offset="1" stop-color="#b26027"/></linearGradient>
+        <linearGradient id="edge"><stop stop-color="#ae6320"/><stop offset=".35" stop-color="#e1ab60"/><stop offset=".5" stop-color="#ffde9a"/><stop offset=".51" stop-color="#9b541f"/><stop offset="1" stop-color="#43231a"/></linearGradient>
+        <pattern id="mesh" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="#ffdf93" stroke-opacity=".38"/></pattern>
+        <g id="slab"><path d="M-160 0v7l160 160 160-160v-7L0 160Z" fill="url(#edge)"/>
+        <path d="M0 -160 160 0 0 160 -160 0Z" fill="url(#glass)" stroke="url(#rim)" stroke-width="2"/>
+        <path d="M0 -147 147 0 0 147 -147 0Z" fill="none" stroke="#f7cb87" stroke-opacity=".44"/>
+        <path d="M0 -140 140 0 0 140 -140 0Z" fill="url(#mesh)" transform="rotate(0)"/></g>
+      </defs>
+      <g transform="translate(380 405) scale(1.43 .64)">
+        <g class="plane low"><use href="#slab"/></g>
+        <g class="plane mid"><use href="#slab"/><circle r="86" fill="none" stroke="#fcca7f" stroke-width="2"/></g>
+        <g class="plane high"><use href="#slab"/><image href="assets/mark.svg?v=a5ce977a7c" x="-73" y="-73" width="146" height="146"/></g>
+      </g>
+    </svg>
+    <div class="comet"></div>
+  </div>
+  <div class="lead"><p class="kicker">Native UI engine for Rust</p>
+  <h1 id="hero-title">One scene.<br><em>Three renderers.</em></h1>
+  <p>Compose your interface in Rust. Draw it with software, OpenGL ES or Vulkan. Keep the state in your hands.</p>
+  <div class="actions"><a class="gold" href="/try">Try me <span>↗</span></a><a class="link" href="/architecture">Explore the architecture <span>↗</span></a></div></div>
+  <button class="pause" id="motion" aria-pressed="false">Pause motion</button>
+</section>
+<section class="wrap chapter" id="events"><div class="intro"><div><p class="kicker">Event field guide</p><h2>From input<br>to <em>intent.</em></h2></div><p>Give each target an ID. The host resolves the gesture, then your <code>Render::event</code> decides what it means. Return <code>true</code> to consume the event and request a frame.</p></div>
+<div id="guide"></div></section>
+<section class="wrap chapter split" id="structure"><div><p class="kicker">Inside XEN</p><h2>Explore the <em>workspace</em></h2><p>Follow a frame from application input to pixels. Inspect each crate and its dependencies at the same revision as the <a href="/docs">documentation</a>.</p><a class="link" href="/architecture">Open the interactive map ↗</a></div>
+<a class="orbital" href="/architecture" aria-label="Open the architecture map"><img src="assets/astrolabe.svg" loading="lazy" alt="" width="400" height="400"></a></section>
+<section class="wrap chapter" id="start"><p class="kicker">Get started</p><h2>Run it <em>locally.</em></h2>
+<div class="steps"><article><h3>New project</h3><p>Use Rust 1.95+ and run <code>cargo new lamp</code>. XEN is on crates.io as development pre-releases: require one exactly, because any of them can change the API.</p></article>
+<article><h3>Cargo.toml</h3><p>Add these lines under <code>[dependencies]</code> in the new project.</p><pre><code id="deps">xen = { package = "xen-ui", version = "=0.1.0-dev.2" }
+xen-kit = "=0.1.0-dev.2"</code></pre><button id="copydeps">Copy dependencies</button></article>
+<article><h3>main.rs</h3><p>Copy a <a href="/try">full example</a> into <code>lamp/src/main.rs</code>. Run <code>cargo run</code> inside lamp. The examples use <code>Renderer::Auto</code>: Vulkan → OpenGL ES → software, and Metal first on macOS. To require a backend without fallback, replace it with <code>Renderer::Exact(xen::Backend::Vulkan)</code>.</p></article></div>
+<p class="limits">Working with a coding agent? Give it the <a href="https://github.com/axxa-dev/Xen/blob/main/skills/xen/SKILL.md" rel="external noopener noreferrer">XEN skill ↗</a>: the model, the kit controls and a headless test in one file whose examples are compiled with the engine. Agents can also start from <a href="/llms.txt">llms.txt</a>.</p>
+<p class="limits">0.1.0 is under active development. Pin a revision for repeatable builds. Native testing covers Linux and one Android phone. Platform screen reader support is not available yet. <a href="assets/OFL.txt">Newsreader</a> · <a href="assets/space-OFL.txt">Space Grotesk</a> · <a href="assets/jakarta-OFL.txt">Plus Jakarta Sans</a></p></section>
+<div id="notice" role="status"></div>
+</main>
+<footer class="wrap"><a class="brand" href="/" aria-label="XEN home"><img src="assets/mark.svg?v=a5ce977a7c" width="32" height="32" alt="X">EN</a><span>0.1.0 · In development</span><a href="/architecture">Architecture</a><a href="#main">Back to top ↑</a></footer>
+</body>
+</html>
