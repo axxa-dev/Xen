@@ -1,0 +1,321 @@
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+#![doc = include_str!("../.github/README.md")]
+pub use xen_draw::{Align, Label, TextSize, Typeface};
+pub use xen_scene::*;
+mod editor;
+mod extension;
+pub use editor::{Editor, InputKind, Placement};
+pub use extension::{Extend, Extended, Extension};
+#[cfg(any(test, target_os = "android"))]
+mod android_cpu;
+pub mod clipboard;
+mod damage;
+mod gpu;
+mod host;
+mod input;
+mod kinetic;
+pub use kinetic::ScrollPhysics;
+#[cfg(all(test, not(target_os = "android")))]
+mod font_tests;
+mod raster;
+mod renderer;
+#[cfg(test)]
+mod testfont;
+mod timing;
+mod window;
+/// The Android activity handle required by the Android entry points.
+#[cfg(target_os = "android")]
+pub use android_activity::AndroidApp;
+#[cfg(not(target_os = "android"))]
+pub use host::headless::Headless;
+pub use host::{run, run_with_options, run_with_renderer};
+pub use raster::{PrepareStats, Raster};
+pub use renderer::{Presentation, Renderer, RendererFailure, RendererStatus};
+use std::time::Duration;
+pub use window::{
+    FileHover, Monitor, ResizeEdge, WindowKind, WindowLevel, WindowOptions, WindowState,
+    file_uri_path,
+};
+/// A specific rendering implementation. Use [`Renderer`] to choose a fallback policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    /// Rasterize into a CPU pixel buffer without a GPU adapter.
+    Software,
+    /// Use the OpenGL backend, including OpenGL ES on supported devices.
+    OpenGl,
+    /// Use the Vulkan backend. On macOS this is Vulkan translated to Metal by a loader and driver the user
+    /// installed (MoltenVK); without them the request fails.
+    Vulkan,
+    /// Use the Metal backend, the graphics interface of Apple systems. Not part of a build for any other system.
+    Metal,
+}
+
+impl Backend {
+    /// Validate an explicit choice without probing the platform or falling back.
+    /// The caller sets its default only when no value was supplied.
+    /// Accepted names are `software`, `gl`, `vulkan` and `metal`, matched exactly.
+    pub const fn from_name(name: &str) -> Result<Self, &'static str> {
+        match name.as_bytes() {
+            b"software" => Ok(Self::Software),
+            b"gl" => Ok(Self::OpenGl),
+            b"vulkan" => Ok(Self::Vulkan),
+            b"metal" => Ok(Self::Metal),
+            _ => Err("software | gl | vulkan | metal"),
+        }
+    }
+}
+
+/// A thread-safe request for a future frame, not a queue of events. Publish
+/// your data before requesting; multiple requests may share a single frame.
+#[derive(Clone)]
+pub struct Redraw(std::sync::Weak<dyn Fn() + Send + Sync>);
+
+impl Redraw {
+    /// Wake the host from any thread. Once the host releases its waker this is a no-op.
+    pub fn request(&self) {
+        // A worker finishing after the loop exits must not retain its native waker.
+        if let Some(wake) = self.0.upgrade() {
+            wake();
+        }
+    }
+}
+
+/// Application-owned replies for one current request. A request may report
+/// progress and completion. Starting another discards even unread old results.
+pub struct Replies<T>(Option<std::sync::mpsc::Receiver<T>>);
+
+impl<T> Default for Replies<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<T> Replies<T> {
+    /// Replace the current request and get a callback suitable for a worker.
+    /// Each successful send publishes the value before asking for a frame.
+    /// The callback neither borrows the model nor keeps a window alive.
+    pub fn start(
+        &mut self,
+        redraw: Option<&Redraw>,
+    ) -> impl Fn(T) + Clone + Send + Sync + 'static + use<T>
+    where
+        T: Send + 'static,
+    {
+        let (send, receive) = std::sync::mpsc::channel();
+        self.0 = Some(receive);
+        let redraw = redraw.cloned();
+        move |value| {
+            if send.send(value).is_ok()
+                && let Some(redraw) = &redraw
+            {
+                redraw.request();
+            }
+        }
+    }
+
+    /// Take one pending result without waiting. Drain until `None` in each
+    /// frame, since several arrivals can share a single wake.
+    pub fn take(&mut self) -> Option<T> {
+        use std::sync::mpsc::TryRecvError;
+        match self.0.as_ref()?.try_recv() {
+            Ok(value) => Some(value),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                self.cancel();
+                None
+            }
+        }
+    }
+
+    /// Discard this request's queue. Future callbacks for it do not wake the host.
+    /// This does not cancel the underlying work or retract a wake already requested.
+    pub fn cancel(&mut self) {
+        self.0 = None;
+    }
+}
+
+#[test]
+fn redraw_does_not_keep_a_closed_loop_alive() {
+    use std::sync::{Arc, mpsc};
+    let (tx, rx) = mpsc::channel();
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || tx.send(()).unwrap());
+    let handle = Redraw(Arc::downgrade(&wake));
+    handle.request();
+    assert_eq!(rx.try_recv(), Ok(()));
+    drop(wake);
+    handle.request();
+    assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+}
+
+/// A one-shot request returned by [`Render::take_window_command`]. Android has one full-screen surface and
+/// honours only [`Close`](Self::Close); a headless host has no window and drops them all.
+///
+/// It is `Eq` and `Hash` so that an application's action type can carry one (a caption button whose action is
+/// the command it sends).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum WindowCommand {
+    /// Ask the desktop window manager to minimize the window.
+    Minimize,
+    /// Switch the desktop window between maximized and restored states.
+    ToggleMaximize,
+    /// Exit the desktop loop or ask the Android activity to finish through its input bridge.
+    /// Without [the bridge](Render::native_ime), only the system can close an Android window.
+    Close,
+    /// Maximise the window, or restore it.
+    Maximize(bool),
+    /// Cover the whole screen without a frame, or return to a window.
+    Fullscreen(bool),
+    /// Show the window or hide it without closing it. A hidden window draws nothing and receives no input.
+    Visible(bool),
+    /// Bring the window to the front and give it the keyboard. Wayland lets a window ask only with an activation
+    /// token it does not have here, so it does nothing there.
+    Focus,
+    /// Ask for the person's attention (a flashing task bar entry, a bouncing icon) without taking the keyboard.
+    Attention,
+    /// Give the content this size, in whole system logical units. The window manager may refuse or adjust it.
+    Size(u32, u32),
+    /// Put the outer top-left corner here, in the desktop's physical pixels. Wayland ignores it.
+    Position(i32, i32),
+    /// Change where the window stands among the others.
+    Level(WindowLevel),
+    /// Let the pointer that is pressed right now move the window: answer a press with it to make any gesture a
+    /// caption. Without a pressed pointer the platform refuses.
+    Drag,
+    /// Let the pointer that is pressed right now resize the window from this edge.
+    Resize(ResizeEdge),
+}
+
+/// Application state and hooks for one host run. The same application outlives surface
+/// changes and composes a fresh scene whenever the host needs updated drawing or targets.
+pub trait Render {
+    /// Application-defined target identity. Keep it stable across frames and reordering;
+    /// equal values denote the same logical target.
+    type Action: Copy + Eq;
+    /// A one-shot request. Returning None retains the current surface, including a fallback.
+    fn take_renderer_change(&mut self) -> Option<Renderer> {
+        None
+    }
+    /// Report the selected backend and preceding failures after surface attachment
+    /// or reuse for a renderer change.
+    fn renderer_changed(&mut self, _status: RendererStatus) {}
+    /// Called on the event-loop thread before composition. Together with [`Self::frame_finished`],
+    /// lets a watchdog tell a stuck driver or blocked present from an idle loop.
+    fn frame_started(&mut self) {}
+    /// Called when a draw attempt returns, even on failure or when unchanged pixels were reused.
+    /// This does not imply that the display has shown the frame.
+    fn frame_finished(&mut self) {}
+    /// Zoom requested for the viewport in system logical units (not zoomed units).
+    /// The host clamps finite results to 0.25–4 and uses one for non-finite results.
+    fn ui_scale(&self, _width: f32, _height: f32) -> f32 {
+        1.
+    }
+    /// The single delivery path for targeted input. Return true to consume
+    /// the event and request a frame. Accepting [`DragPhase::Start`] captures
+    /// the pointer for this target until release or cancellation; declining
+    /// leaves press, scroll and swipe recognition available.
+    fn event(&mut self, _target: Self::Action, _event: Event) -> bool {
+        false
+    }
+    /// Opt in to a client-drawn caption. Unclaimed space in this strip drags the window.
+    /// Return its height in logical scene pixels, or `None` for system decorations.
+    fn caption_height(&self) -> Option<f32> {
+        None
+    }
+    /// Take one pending window request, returning `None` if there is none.
+    /// Android handles only close requests and requires a native input bridge.
+    fn take_window_command(&mut self) -> Option<WindowCommand> {
+        None
+    }
+    /// Called once per run, not once per surface or frame. Keep subscriptions
+    /// in the app and cancel them when it drops. No window is required here.
+    fn mounted(&mut self, _redraw: Redraw) {}
+    /// Return the focused editor and its target for [`Event::Input`] notifications.
+    /// Return `None` when no field is active. The editor remains owned by the application.
+    fn editor(&mut self) -> Option<(Self::Action, &mut Editor)> {
+        None
+    }
+    /// Consume a press before the active editor and navigation commands see it.
+    /// Return `true` to request a frame and stop routing, `false` to continue.
+    fn key(&mut self, _key: &Keystroke) -> bool {
+        false
+    }
+    /// Releases are delivered here only, never to the editor or navigation.
+    /// Return `true` to request a frame, `false` for no redraw from this hook.
+    fn key_up(&mut self, _key: &Keystroke) -> bool {
+        false
+    }
+    /// The held modifiers changed, including when no key reaches the
+    /// application (a pointer gesture reads them here). Return true to redraw.
+    fn modifiers_changed(&mut self, _mods: Modifiers) -> bool {
+        false
+    }
+    /// The window gained or lost the keyboard; a loss is reported once,
+    /// before an active drag is cancelled. Return true to redraw.
+    fn focus_changed(&mut self, _focused: bool) -> bool {
+        false
+    }
+    /// The window's size, position, scale, or its maximised, minimised, full-screen, focused or visible state
+    /// changed; also called once when the window opens. Return true to redraw.
+    fn window_changed(&mut self, _state: &WindowState) -> bool {
+        false
+    }
+    /// A new title for the window, taken after each event like [`take_window_command`](Self::take_window_command).
+    fn take_window_title(&mut self) -> Option<String> {
+        None
+    }
+    /// Observe the start of a primary pointer gesture anywhere in the scene,
+    /// including empty or shielded space. The point is in logical scene units;
+    /// time is on the same input clock as [Drag::time]. Routing has already run:
+    /// returning true requests a frame only, never consumes or redirects input.
+    /// Excludes secondary buttons, keyboard activation, window frame actions,
+    /// additional contacts and touches taken before routing (see [Self::touch]).
+    fn observe_press(&mut self, _pointer: Pointer, _point: (f32, f32), _time: Duration) -> bool {
+        false
+    }
+    /// One contact of a touch screen, before any gesture is recognised from it. The answer to
+    /// [`TouchPhase::Start`] decides the contact: `true` takes it for its whole life, so that it never presses,
+    /// drags, scrolls or joins a pinch, and requests a frame; `false` leaves it to the usual routing. Later phases
+    /// of every contact are still reported here, and their answer only requests a frame.
+    fn touch(&mut self, _touch: &Touch) -> bool {
+        false
+    }
+    /// Files are held over the window at `hover.point`, or left it without being dropped (`None`). Return `true`
+    /// for a point where a drop would be taken: the platform then shows that the drop is accepted, a frame is
+    /// requested, and a release delivers [`files_dropped`](Self::files_dropped). The default refuses every drop.
+    /// For `None` the answer only requests a frame.
+    fn files_hovered(&mut self, _hover: Option<FileHover>) -> bool {
+        false
+    }
+    /// Files were dropped at `point` (logical scene pixels) after [`files_hovered`](Self::files_hovered) accepted
+    /// that point. `paths` are local paths; entries that are not local files were left out. Return true to redraw.
+    fn files_dropped(&mut self, _paths: &[std::path::PathBuf], _point: (f32, f32)) -> bool {
+        false
+    }
+    /// Request the platform text input bridge. The default is `false`.
+    /// Android asks once after [mounting](Self::mounted); desktop and headless hosts
+    /// never call this hook. If construction fails, [`run`] returns an error naming the cause.
+    ///
+    /// On Android, returning `true` requires an activity extending `dev.xen.ui.XenActivity`,
+    /// `minSdk` ≥ 30 and `compileSdk` ≥ 33. Name the native library in `android.app.lib_name`
+    /// and load it in a static initializer.
+    fn native_ime(&self) -> bool {
+        false
+    }
+
+    /// Measures for a press, hold, drag, scroll, swipe and double press. The
+    /// host samples them on each new press and for each wheel direction decision.
+    fn gestures(&self) -> Gestures {
+        Gestures::default()
+    }
+    /// Settings for touch release on this viewport. Return None for a surface
+    /// that must stop immediately. Wheel and mouse input never add momentum.
+    fn scroll_physics(&self, _target: Self::Action) -> Option<ScrollPhysics> {
+        Some(ScrollPhysics::default())
+    }
+    /// Compose drawing and targets in logical scene bounds, including any content offset.
+    /// Return a delay from frame start to request another frame, or `None` to add no deadline.
+    /// The host may recompose for hit testing without presenting pixels.
+    fn render(&mut self, s: &mut Scene<Self::Action>, bounds: Rect) -> Option<Duration>;
+}

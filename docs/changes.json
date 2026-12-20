@@ -1,0 +1,264 @@
+{
+ "unreleased": {
+  "Added": [],
+  "Changed": [],
+  "Fixed": [],
+  "Development": [],
+  "Documentation": []
+ },
+ "releases": [
+  {
+   "version": "0.1.0-dev.4",
+   "date": "2026-12-20",
+   "changes": {
+    "Added": [
+     "`Stencil` in `xen-draw`: the coverage of one outline at one scale, made once and kept by the caller. `Frame::stencil` mixes a colour through it with its origin at a point of the map, moved to the nearest whole pixel, inside the clip. A line of text that stands from frame to frame costs its ink, not its edges."
+    ],
+    "Changed": [
+     "A canvas covers a small or crowded outline filled by the non-zero rule (a box of at most 1024 pixels, or at most 64 pixels for each segment) by exact area accumulation, the rasterizer of the engine's glyph masks, and a stroke wider than a pixel is outlined by a stroker the canvas keeps. Larger plain shapes, even-odd fills and hairlines are drawn as before. Edge pixels may differ by a few levels from 0.1.0-dev.3.",
+     "On the reference consumer's canvas benchmark, one run each on the same machine: 1,500 short strokes went from 7.25 ms to 3.36 ms, 30 strokes from 141 µs to 67 µs, three lines of text from 338 µs to 139 µs filled and to 15 µs from stencils; its canvas helper used 0.39 ms of CPU a frame, not 1.13 ms, on the light scene and 3.84 ms, not 9.17 ms, on the dense one."
+    ],
+    "Fixed": [],
+    "Development": [
+     "`ab_glyph_rasterizer` is declared once, by the workspace, for the engine and for `xen-draw`."
+    ],
+    "Documentation": [
+     "D-0043 and `docs/architecture.md` say which rasterizer covers which outline and what a `Stencil` is; migration 0012 says when a consumer keeps one."
+    ]
+   }
+  },
+  {
+   "version": "0.1.0-dev.3",
+   "date": "2026-12-19",
+   "changes": {
+    "Added": [
+     "`xen-draw` (`draw/`), a package below the engine with what the engine draws with (D-0043): the text (`Typeface`, `Label`, `Align`, `TextSize`, shaping and fallback) and a CPU canvas. It links no window host, so a tool, a server or a helper process uses it alone; on Android a library without an activity could not link `xen-ui`. `xen-ui` re-exports the text types, so an application changes nothing.",
+     "`Canvas` and `Frame` in `xen-draw`: outlines filled or stroked in a colour and an opacity, pictures (`Image`), rectangular clips and full affine maps (`Affine`), drawn immediately into premultiplied pixels the caller owns. One clip mask serves any depth of clips, and a clip whose sides stay upright costs its own area, not the frame's.",
+     "`Typeface::outline(text, size, align, fallbacks, provider)`: the contours of shaped text as an `Outline`, with the fallbacks a label would take, each line placed about zero as `Align` says and not snapped to pixels. Text is drawn on a canvas, or as part of a `Shape`, through it.",
+     "`Typeface::embedded` and `Resource::embedded` borrow bytes that live as long as the program instead of copying them: a face compiled in with `include_bytes!` no longer costs its size on the heap.",
+     "`Outline` implements `Extend<Segment>`. `Label::measure_with` (an explicit fallback list and provider) and `Label::step` are public."
+    ],
+    "Changed": [
+     "`xen-fonts` depends on `xen-scene` and `xen-draw`, not on `xen-ui`: a process without a window finds the system's faces. Its API is unchanged.",
+     "The `bundled-font` feature lives in `xen-draw`; the feature of `xen-ui` and of `xen-kit` forwards to it. `xen-ui` no longer depends on HarfRust or tiny-skia directly."
+    ],
+    "Fixed": [],
+    "Development": [
+     "The gate and CI cover `xen-draw` in both font configurations; `tools/publish.sh` publishes it after `xen-scene` and before `xen-ui`."
+    ],
+    "Documentation": [
+     "D-0043 records the drawing layer; `docs/architecture.md` has a section on drawing without a window; migration 0012 says what a consumer may adopt."
+    ]
+   }
+  },
+  {
+   "version": "0.1.0-dev.2",
+   "date": "2026-12-19",
+   "changes": {
+    "Added": [
+     "Windows and macOS open through hosts of their own, `xen-win32` and `xen-appkit` (D-0041). On Windows the window probe and the gallery ran in a guest on all three backends; on macOS a window was driven by hand in a guest on the software renderer, on Metal and on Vulkan. The roadmap lists what was and was not observed on each.",
+     "`Backend::Metal` (`metal`): XEN draws on the GPU on macOS through the system's own interface, and `Renderer::Auto` tries it first there (D-0042). `Backend::Vulkan` is also in the build on macOS, for a Vulkan loader and MoltenVK the user installed; an explicit request without them fails and says what is missing. Checked in a macOS 14 guest with an AMD card passed to it, at scale 1 and 2."
+    ],
+    "Changed": [
+     "BREAKING: `xen-ui` does not depend on `winit` on any platform (D-0041). Wayland, X11, Win32, AppKit and Android each have a host written against the system's own interface, behind one internal port; the public API of `xen`, `xen_kit` and the extensions is unchanged. Four platform crates appear in the tree and are parts of `xen-ui`, not application APIs: `xen-wayland-handle`, `xen-x11-handle`, `xen-win32`, `xen-appkit`. Remove a `winit` dependency or patch that existed only for XEN (migration 0010).",
+     "BREAKING: the Cargo feature `wayland-frame` of `xen-ui` and `xen-kit` is removed. The engine paints the frame of a decorated Wayland window itself, as an ordinary scene, where the compositor draws none; an application that paints its own caption gets none of it.",
+     "BREAKING: the minimum Rust version is 1.95 (was 1.92).",
+     "On Linux a session that sets `WAYLAND_DISPLAY` or `WAYLAND_SOCKET` gets the Wayland host, otherwise `DISPLAY` gets the X11 host, and with neither `run` returns an error. On X11 the scale comes from `Xft.dpi` and without it from the density of the screen (`WINIT_X11_SCALE_FACTOR` is not read), and input methods are reached through IBus; XIM is not spoken. Without a running IBus, dead keys and compose sequences work from the keymap.",
+     "Dependencies are at their current releases: `android-activity` 0.6.2, `jni` 0.22.5, `x11rb` 0.14, `windows-sys` 0.101, `kbvm` 0.2, `objc2` 0.6. A consumer's lock file that holds an older `jni` 0.22 or `android-activity` 0.6 must update them (migration 0010).",
+     "On Android `xen-ui` no longer depends on `winit`: the host reads the activity through `android-activity` alone, and `xen::AndroidApp` is `android_activity::AndroidApp`, the same type under its own name (D-0041). An application that reached `ndk` or the activity types through `winit::platform::android::activity` depends on `android-activity` 0.6 itself, and can drop `winit` and a `winit-android` patch from its Android build (migration 0009).",
+     "BREAKING: `Backend` has a fourth variant, `Metal`; a `match` without a wildcard arm adds it. On macOS `Renderer::Auto` now tries Metal, then Vulkan, then the software renderer, where it used to end on the software renderer (migration 0011).",
+     "Faster, with the same pixels. A window's first frame no longer waits for the keyboard: the layout text and the table of compose sequences are read when the loop first rests, or by the first key if it comes sooner; with the software renderer the first frame came after 4 to 5 ms where it had taken 10 to 13 ms. A GPU device opens without the pipelines that validate indirect draws, which XEN never issues (first frame 51 to 46 ms on OpenGL ES, 55 to 50 ms on Vulkan, one AMD card). The software renderer's backdrop blur takes a quarter to a third of the time, a scaled live surface about 60%, a page of small solid rectangles about 80%. Figures and their limits are in the engineering log (E-072).",
+     "On Wayland a frame that changes no pixel is no longer presented, as on X11 (D-0039): nothing is attached or committed and no frame callback is asked for, so a pointer moving over content that does not react costs the compositor nothing. A frame the compositor waits for (a configure's acknowledgement, a scale, the surface's regions) is always presented. `WindowOptions::present_unchanged(true)` presents every frame, as before. An application that relied on the compositor's frame callback to pace frames that change nothing is now paced by the delay its `render` returns.",
+     "On Windows, macOS and Android a frame that changes no pixel is no longer presented either (D-0039). Windows: the host draws the frames an application asks for itself instead of invalidating the window, so a `WM_PAINT` is always the system's and is presented whole; a pointer moving over content that does not react presents nothing (19 presentations before, measured in a guest on software, OpenGL and Vulkan). Android: a frame the host drew for its own reasons queues no buffer; the activity's request to redraw, a resume, a new size or configuration and a new window are always presented (30 buffers before for 30 moves of a contact that change nothing, measured on a phone on software, OpenGL ES and Vulkan). macOS: as on Windows, the host draws the frames an application asks for itself instead of marking the view, so a view update is always the system's (19 presentations before for a pointer over content that does not change, none now, measured in a guest with a passed-through GPU on software, Metal and Vulkan). `WindowOptions::present_unchanged(true)` presents every frame, as before."
+    ],
+    "Development": [
+     "`sh tools/gate.sh --probes` runs the input probes on both Linux hosts, Wayland and X11, on every backend, and `bench/window.py`: every window operation against a window manager. `bench/windows` is the same probe for a real window on Windows.",
+     "CI compiles `xen-ui` and `xen-kit` with every subset of their features. A `Platform checks` workflow, started by hand, runs the gallery in real windows on software, OpenGL ES and Vulkan under a headless compositor, the tests on Windows and macOS, and `tools/frame-cost.py`: instruction counts of the windowless measurement examples against the previous snapshot.",
+     "`python3 tools/deploy.py dev` plans, and with `--publish` performs, the atomic snapshot publication: one signed root commit on `main`, the previous tip kept as `backup/main-<sha7>`.",
+     "`tools/version.py` also sets and checks the development version named in the README, the agent guide and the site's Get started steps.",
+     "GitHub's files live in `.github/` (`README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, the pull request template); the names in the root are links to them. `xen-ui` ships its README as `.github/README.md`, so the README's relative links resolve from that directory on GitHub and on crates.io.",
+     "`.github/CHANGELOG.md` is generated from `docs/changes.json` by `python3 tools/release-notes.py --changelog`. The gate compares the two and checks the root links.",
+     "The repository has issue forms for defects and feature requests, a pull request template, discussion forms for questions, ideas and projects built with XEN, funding links and private vulnerability reporting.",
+     "`bench/macos/` holds what a macOS guest with a passed-through GPU needs for the GPU checks: a virtual display for a card without a monitor, its launch agent, and a libvirt hook that sets the card's memory window before the guest starts. `docs/development.md` describes the guest.",
+     "`bench/ab.py` runs the pixel probe on two builds in alternating order and `bench/rest.py` measures the time to the first frame and what a window costs at rest; `bench/stages.py` takes the build and the backends to profile. `docs/development.md` describes measuring a change against the build before it.",
+     "`bench/repaint.py --accelerated` runs the real-window repaint probe on the machine's GPU: the private X display is then a rootful Xwayland on a headless Weston, where the private compositor can take a hardware driver's buffer. `bench/windows` has a `repaint-probe` that does on Windows what `bench/repaint.py` does on Linux, `bench/macos/repaint.py` the same for a macOS guest, and the Android device probe a check, G5, that moves of a contact which change no pixel queue no buffer."
+    ],
+    "Documentation": [
+     "`skills/xen/SKILL.md`: a guide for coding agents that build applications with XEN. Its Rust examples are documentation tests of `xen-kit`.",
+     "A XEN application on Android needs no patched `winit`: the host reads activity events itself and does not run `winit`'s Android event loop. The README limit and migration note 0008 said otherwise.",
+     "The README list of primitives matches the engine: gradients, shadows, outlines, backdrop blur, group opacity and transforms exist.",
+     "Peersus is listed among the applications built with XEN.",
+     "The architecture map on the site can be dragged with the mouse when it is larger than its frame.",
+     "`0.1.0-dev.1` is on crates.io. The README and the site's Get started steps depend on the registry (`xen = { package = \"xen-ui\", version = \"=0.1.0-dev.1\" }`) instead of a path."
+    ]
+   }
+  },
+  {
+   "version": "0.1.0-dev.1",
+   "date": "2026-12-18",
+   "changes": {
+    "Added": [
+     "`WindowOptions::present_unchanged(true)` requests a presentation even for an unchanged application frame (D-0039).",
+     "Kit `Scrollbar` and `ScrollbarState` display and adjust a caller-owned offset on either axis. Track presses page or jump; touch can pass through. The bar supports themed or explicit looks (thickness, colour and coverage of track and thumb at rest, under the mouse and while dragged), marked tracks, `Scrollbar::track` for the track geometry without painting, and reduced-motion-aware auto-hide. `StripState::scroll_to` accepts measured positions (D-0038).",
+     "`Scene::scroll_control` registers a focused wheel control without a second panning viewport. `pointer_target` returns a device-aware `PointerTarget`; `scroll_gestures_at` and `scroll_control_axis` expose the host's candidate and navigation lookups (D-0038).",
+     "`Picture::sampling` and `Surface::sampling` select `Sampling::Area` or `Sampling::Nearest` independently. `Scene::sampling_cache_bytes` controls retention of reduced images (D-0035).",
+     "`Render::observe_press(pointer, point, time)` observes primary pointer downs, including over inert space, after routing. Returning true requests paint only (D-0036).",
+     "Optional per-frame `FontProvider` for missing outlines, shared by measurement, editors and painting. `Typeface::from_index` selects an OpenType collection member. The separate `xen-fonts` package discovers and queries fonts. Its lazy, bounded coverage walk can return `Poll::Pending` to resume on another frame without caching a miss (D-0034).",
+     "`WindowOptions::presentation(Presentation)`: the least delay (`Latest`, the default and the behaviour until now) or the fewest surface buffers (`Queued`) for a GPU renderer.",
+     "Cargo feature `wayland-frame` (default) of `xen-ui` and `xen-kit`: the title bar drawn for a decorated window on Wayland compositors that draw none. Built without it, the engine carries no decoration code. `winit` is taken without its default features; `xen-terminal` and `xen-meter` no longer switch the engine's default features on for an application.",
+     "`Scene::control_with_drag`, `hit_with_drag` and `target_with_drag` expose `DragOffer`: immediate, direction-gated, unclaimed-axis or scroll-only pointer handling (D-0027).",
+     "`Switch::activation_bounds(row)` makes the whole labelled row operable while preserving the original track dimensions and a single keyboard stop.",
+     "Named text supports `Typeface::italic` and signed `Typeface::slant`, using native variations or an upright outline shear (D-0030).",
+     "`Scene::clip_rounded` clips composed children, scrolling content and spatial registrations to four independent corners (D-0031).",
+     "`Scene::transform` and `Scene::scale_about` project a logical group and its interaction regions together (D-0032).",
+     "`Scene::backdrop_blur` filters earlier paint with animatable Gaussian sigma and an explicit `Blur` sampling grid (D-0033).",
+     "`PrepareStats` counts rounded groups, mapping records, backdrop reads and Gaussian taps.",
+     "Linear and radial `Gradient` fills with alpha stops and ordered dithering in `Scene::quad` and `Scene::veil` (D-0029).",
+     "`Scene::shadow` draws analytic outer shadows, coloured glows and inset rims for rounded rectangles.",
+     "`PrepareStats` reports visible gradient and shadow counts and paint parameter upload bytes.",
+     "`Progress::advance(now, target, duration)` returns linear progress and exact remaining time without requesting a frame; `update` delegates to it.",
+     "`xen_kit::motion`: open `Style` contract and configurable `Snap`, `Slide`, `Slime` and `Pull` for switches, tabs, selectable list and strip rails, and standalone markers. The gallery controls style, time and drops live.",
+     "`xen-reach` demonstrates an external style. The `motion` template of `tools/new-extension.py` starts one under the Element port.",
+     "`Gestures::scroll_ratio` and `swipe_ratio` tune gesture direction independently. `Scene::scroll_targets_at` exposes the shield-bounded candidates at a point.",
+     "Kit `Glide::sample` gives a caller-controlled round trip for text within an existing target.",
+     "Kit `OverflowLine` with `GlideState` supports hover, focus, touch, automatic travel, reduced motion and manual scrolling.",
+     "Kit `Strip` keeps a selected variable-width control visible without overriding subsequent manual scrolling.",
+     "Kit `TooltipState` and `Tooltip` select one delayed, passive caption and paint it outside the anchor's clip.",
+     "Kit `PopupPlacement` and `PopupSide` place an anchored panel inside explicit usable bounds (D-0026).",
+     "`Label::measure_at_height` measures scaled text with the same height constraint used to paint it.",
+     "`Replies<T>` publishes worker results before waking the host and discards obsolete requests.",
+     "`Scene::on_scroll_axis` selects continuous horizontal scrolling across child controls, including two-axis wheel routing (D-0027).",
+     "`ListState` exposes a fitted range, measured jumps, borrowed section anchors and minimal span reveal.",
+     "`RowFlow` places measured controls in wrapping rows of varying height.",
+     "`Scene::shape_arc` reveals a clockwise portion of a cached circular stroke without rebuilding its mask.",
+     "`Progress`: reversible unit motion on the scene clock with an explicit sampling interval.",
+     "`Role::Link` identifies an independently labelled link region in the scene.",
+     "`Scene::quad` and `veil` accept a scalar or four independent radii (D-0025).",
+     "`Event`, `Drag` and `DragPhase` in `xen-scene`, re-exported by `xen`.",
+     "`Render::event(target, event) -> bool`: the single entry point both hosts call for targeted input.",
+     "`Element::on_press`; `on_click` remains an alias until 0.2.",
+     "`Scene::target_with_bounds`, `Scene::has_target`, `Scene::has_scroll_target`.",
+     "`Drag::bounds`: the target's visible rectangle captured on press.",
+     "`Scene::inert(bounds, paint)`: paint content, discard the interactions it registered and shield pointer targets and wheel regions beneath (D-0012).",
+     "`Scene::modal(paint)`: discard every target, wheel region, key binding and tab stop registered earlier in the frame, then paint (D-0012).",
+     "Package `xen-kit`: `Theme`, `Button`, `Switch`, `Slider`, `Tabs`, `TextField`, `List`, `Dialog`, built only on the public API (D-0012).",
+     "`Typeface::label`, `Typeface::measure`, `Label::measure_in`: labels with an application face and measurement that includes the frame's fallback faces (D-0011).",
+     "Cargo feature `bundled-font` (default). Without it the engine embeds no font and frame text uses the registered fallback faces (D-0011).",
+     "Android: `focus_changed(true)` on regained focus; hardware keys reach `key`, `key_up`, `modifiers_changed` and an editor without an input bridge. Run on a phone and an emulator.",
+     "`kit/examples/gallery` with `--demo`, and the real-input `KIT_PROBE`; `APP_ONLY=1` in `bench/run.sh`.",
+     "`xen::Headless` and `xen::Pointer`: the host state machine without a window, with a virtual clock, software pixels and lookup by role and name, for application and component tests (D-0014). Not available when compiling for Android.",
+     "Described regions: `Scene::describe`, `Scene::described`, `Scene::name`, `Description`, `Described`, `Role`, `Value` in `xen-scene`. A region's name defaults to the text painted inside it (D-0015).",
+     "`xen-kit`: every control describes its role, name and value; `.named(..)` on `Button`, `Switch`, `Slider`, `TextField`, `List`, `Dialog`.",
+     "`xen-kit`: `Button::bare()` keeps the target, feedback, focus ring, description and disabled shielding and paints no surface (D-0016).",
+     "`xen-kit`: `ListRow`; theme tokens `background`, `border`, `selected`, `on_selected`, `selection` (D-0016).",
+     "Rustdoc for every public item in all five crates; `#![warn(missing_docs)]` everywhere. The README is the crate documentation of `xen-ui` and its example is compiled as a doctest.",
+     "Manifests declare `license = \"Apache-2.0\"`, `rust-version = \"1.92\"`, descriptions and categories.",
+     "`Primitive::Goo` and `Scene::goo(color, soft, halo, shapes)`: rounded shapes merged into one body in one ink (Gaussian of the union coverage cut at a threshold), with an optional glow; rasterized once per frame into a coverage mask shared by software, OpenGL and Vulkan, free while unchanged (D-0018).",
+     "Element::padded, clipped, aspect_ratio, background and overlay, plus Rect::fit_aspect (D-0020).",
+     "`Typeface::weight(u16)`: a position on a variable face's weight axis (`wght`). Measuring, shaping and drawing follow it, every weight of one face shares its bytes, and a face without the axis is drawn as it is. `Primitive::Text` carries the `weight` of its run.",
+     "`WindowCommand` implements `Debug`, so an application's action type that holds one can derive it.",
+     "`Shape`: a vector drawing with no colour of its own, built from `Outline`s that are filled (`Fill::NonZero`, `Fill::EvenOdd`) or drawn as lines (`Stroke`, `Cap`, `Join`). `Scene::shape(rect, &shape, color)` and `Shape::ink(color)` draw it in any ink; the engine covers the pixels of the destination at the scale of the frame, once per size, on all three backends (`Primitive::Shape`).",
+     "`xen-svg` (`extensions/svg`): `xen_svg::shape(bytes)` reads the painted outlines of an SVG file into one `Shape`. It keeps paths, basic shapes, transforms, the view box, fill rules, line widths, ends and corners; it keeps no colour and opens no other file.",
+     "`Typeface::wrap(text, size, width)`: the text with a line break wherever its words would pass the width, for a label in a column; existing breaks are kept, an over-wide word breaks between its letters, and text that fits is returned without a copy.",
+     "`Surface` and `Primitive::Surface`: a picture whose pixels are replaced while it is shown (the frame of another process, a video, a remote screen). Premultiplied RGBA read where its owner keeps it, one identity across frames, nothing in the atlas; software reads the pixels in place and OpenGL and Vulkan keep one texture per surface, written only when the pixels change. `cargo run --example surface [software|gl|vulkan]` shows one.",
+     "`Scene::system_scale`: the system scale of the frame being composed, so the application can ask for pixels at the size a `Surface` will cover.",
+     "`Scene::veil(rect, radius, color, opacity)`: a quad that lets what is under it show through, for scrims and shadows. `Primitive::Quad` has an `opacity` field (one for `Scene::quad`); code that builds or fully matches that variant names it.",
+     "`Typeface::clamp(text, size, width, lines)`: text wrapped as `Typeface::wrap` wraps it and cut after `lines` lines, the last line kept ending in an ellipsis that still stands in the column.",
+     "`run_with_options(WindowOptions, app)`: title, application id, size and limits, position or a `place` function of the `Monitor`, resizable, decorations, `WindowLevel`, `WindowKind::{Normal, Popup}`, maximised, renderer (D-0021).",
+     "`WindowCommand::{Maximize, Fullscreen, Visible, Focus, Attention, Size, Position, Level, Drag, Resize}`; the host takes up to eight commands after each event. The type stays `Copy + Eq + Hash`, so an action can carry one; `Size` is in whole logical units. `Render::take_window_title`.",
+     "`Render::window_changed(&WindowState)`: size, position, scale and the maximised, minimised, full-screen, focused and visible state, reported when the window opens and on every change.",
+     "`Scene::window_drag`, `Scene::window_resize`, `Scene::cursor` with `Cursor`: a painted caption, a resize border and pointer shapes as registered regions.",
+     "`Scene::on_wheel`, `on_hover`, `on_hold`, `on_gesture` and `Event::{Wheel, Hover, Hold, Pinch, Rotate}` with `HoverPhase`, `GesturePhase` and `HOLD` (D-0022).",
+     "`Drag::pointer` (`Pointer::{Mouse, Touch, Pen}`), `Drag::time` and `Drag::new`; `Keystroke::code` with `KeyCode`, the physical key.",
+     "`Render::touch(&Touch)`: every touch contact before gesture recognition; accepting `TouchPhase::Start` takes the contact.",
+     "`Render::files_hovered` and `Render::files_dropped`; `FileHover`; `file_uri_path`, which reads one `file:` URI entry strictly.",
+     "`xen::clipboard::{read, write}` for applications, and `clipboard::provide` with `clipboard::Provider` for a platform whose clipboard the engine cannot reach.",
+     "`Headless::{wheel_by, touch, files_hover, drop_files, window}`.",
+     "`Editor::reveal`: paint a password readable while set; the keyboard hint and the refusal to cut or copy are unchanged.",
+     "`WindowOptions::transparent` and `Scene::window_outline(radius)`: rounded corners for a window that paints its own frame, cut by Vulkan (Wayland, composited X11) and by the software renderer on X11; other presenters show the frame as painted. `examples/outline.rs`.",
+     "`Scene::opacity(opacity, paint)`: a layer composed as a whole over what is under it, for any content, nestable; `Primitive::LayerStart` and `LayerEnd` (D-0023). `examples/layers.rs`.",
+     "`Render::gestures` and `Gestures`: the application sets how long a hold rests, how far a press and a swipe travel, and whether and how soon a second press on a caption is a double press.",
+     "`Scene::window_backdrop(color)`: the colour of every pixel a frame does not cover, including the part of an Android surface under the system bars. Black unless asked for.",
+     "Companions: `Extension<A>` and `Extend::with` attach a package to a run beside the application. It sees keys, contacts and targeted events first, paints under and over the application, and follows frames, window state and backend. Works on every host, `Headless` included (D-0024).",
+     "`xen-meter` (`extensions/meter/`): a companion that measures what the frames of a run cost; it paints only with a painter the application gives it.",
+     "`tools/new-extension.py`: starts an Element, motion style, resource or companion with a passing test. Guide: `docs/user/extensions.md`."
+    ],
+    "Changed": [
+     "The SVG reader is the crate `xen-vector` (library `xen_vector`, directory `extensions/vector/`); `xen-svg` on crates.io belongs to another project. See migration 0008.",
+     "Every crate has the version `0.1.0-dev.N` and is published to crates.io as a pre-release; workspace crates and `winit` are required exactly (D-0040). Depend on `xen-ui = \"=0.1.0-dev.N\"`.",
+     "Linux X11 skips the GPU or software transfer for an unchanged application frame, while still composing, scheduling and running frame hooks. Native redraws always present (D-0039).",
+     "Text uses HarfRust and read-fonts, with one unhinted coverage rasterizer for bundled and named faces. Wayland titles use Skrifa. Engine and provider calls are unchanged; edge antialiasing may differ. BREAKING for direct fontdb type users: xen-fonts owns its family and rank types; localized names carry BCP 47 tags. See docs/user/migrations/0007-font-types.md (D-0037).",
+     "Minified pictures and surfaces now average covered pixels by default on software, GL and Vulkan. For code grids or pixel art choose `Sampling::Nearest`. Natural size and enlargement stay nearest. See `docs/user/migrations/0006-picture-sampling.md`.",
+     "Exhaustive `Primitive` matches must handle `Gradient` and `Shadow`. Existing RGB rectangle calls remain valid. See `docs/user/migrations/0003-upstreamed-components.md`.",
+     "BREAKING (D-0028): use `motion::Marker` instead of `Drip`, `Tabs::segmented` instead of `Segments`, and a state-bound `Switch` with `SwitchState` instead of `PullSwitch` and `PullState`. Input, captions, fixed seat, lock and motion are independent. See `docs/user/migrations/0004-motion-styles.md`.",
+     "Nested scrolling (D-0027): drag locks the first matching axis after slop and carries momentum there. Vertical wheel travel over a horizontal strip now scrolls the enclosing page; Shift+wheel selects the strip.",
+     "Text with a named face is shaped once per line and reused at every size, scale and position (`Typeface::keep_shaped` bounds what is kept): scrolling a page of shaped text no longer shapes it again each frame.",
+     "BREAKING (D-0025): match `Primitive::Quad { radii: Radii([tl, tr, br, bl]), .. }` instead of `radius`. Scalar painting calls still work. See `docs/user/migrations/0003-upstreamed-components.md`.",
+     "`ListState::content` keeps its measured offset when the wheel step changes; only uniform `paint` rescales by stride.",
+     "BREAKING (D-0010): Render::event now defaults to false without forwarding. Replace Render::{activate, scroll, swipe, begin_drag, drag, cancel_drag, edited} with event(target, Event); editor returns Option<(Self::Action, &mut Editor)>. Event::Input(Input) replaces Edit: Changed becomes Type; Submit, Cancel, Next, Previous, Complete, Blur and Dismiss keep their names. Render::keystroke and key_released become key(&Keystroke) and key_up(&Keystroke); modifiers_changed takes Modifiers. Removed winit KeyEvent, LogicalKey, ModifiersState and NamedKey re-exports. xen-scene adds Keystroke (key, text, modifiers, repeat; new, text, modifiers, repeat builders), KeyValue::{Named, Character, Dead, Unidentified}, XEN NamedKey, xen_named_keys! and Modifiers (SHIFT, CONTROL, ALT, META; shift, control, alt, meta, is_empty). Render hooks and Ime are available everywhere, including native_ime; Ime is uninhabited off Android. InputKind::{TerminalDraft, TerminalDirect} become Draft and Direct. Added InputKind::painted, Placement::{caret, contains, nearest}, Editor::{place_with, placement, take_placement, set_caret, drain, release_pointer} and desktop Editor::key. Removed xen::terminal; add package xen-terminal (extensions/terminal) for xen_terminal::{TerminalInput, Grid, Key, Modes, Colors}.",
+     "A declined event no longer starts a frame by itself; activations used to redraw unconditionally.",
+     "A pointer sequence that delivered a scroll no longer produces a swipe or a press on release.",
+     "BREAKING: `Button` and `ButtonStyle` left `xen-scene`. `xen_kit::Button::new(id, child, &theme)` replaces them; `ButtonStyle` no longer exists (D-0012).",
+     "BREAKING: `Element::on_click` is removed; use `on_press` (D-0013).",
+     "`Typeface::width` returns the widest line, each line shaped separately, equal to what is painted (D-0011).",
+     "`Label` alignment and shrinking and `Editor` caret positions use fallback-face advances for glyphs the primary face lacks (D-0011).",
+     "Shielded areas (disabled controls, `inert`) also block wheel regions beneath them (D-0012).",
+     "Window focus gain and loss are each reported once per transition on every platform.",
+     "`examples/pulse` owns the benchmark corpus; `bench/` includes it from there.",
+     "`xen-kit` (breaking): the `List` row painter receives one `ListRow { index, bounds, selected, action }` instead of `(index, bounds)`.",
+     "`xen-kit` (breaking in behaviour): `List` rows are passive unless `on_select` is given; `List::new(..).row(..)` is now valid without `on_select` and registers no per-row target or fill.",
+     "`xen-kit`: `Tabs::on_select` and `List::on_select` take `FnMut(usize) -> A`, called exactly once per visible item in ascending order while painting.",
+     "`xen-kit` (breaking for exhaustive `Theme` literals): selected tabs and rows read `selected`/`on_selected`, text selection reads `selection`, dialog and field outlines read `border`. Built-in themes keep their appearance. Derive themes with `..Theme::dark()`; adding tokens is not considered a breaking change.",
+     "`xen-android-ime`: host-only operations (`Ime::finish`, `route_back`, `take_back`, `take`, `show`, `hide`, `Change`, `Geometry`, the JNI entry points) and `xen_scene::xen_named_keys!` are hidden from documentation and outside the stability promise.",
+     "Packaging: xen-ui publishes only sources, examples, tests, android/java, README, LICENSE-APACHE and NOTICE; xen-scene, xen-kit, xen-terminal and xen-android-ime each ship a README, LICENSE-APACHE and NOTICE. No API change.",
+     "Breaking (D-0017): `Render::native_ime(&self) -> bool` replaces `native_ime(Redraw) -> Option<Ime>`; the host builds the Android text bridge itself and `xen::Ime` is no longer public. `xen_android_ime::Ime::new` takes `&AndroidApp` and returns a `Result`; a requested bridge that cannot be built is an error from `run`.",
+     "Breaking (D-0018): `Slime` and `SlimeState` are removed from `xen-scene`; `Motion::Slime` is `Motion::Squeeze` and `Motion::Swallow` is `Motion::Stretch`. The motion lab moved to `xen-kit` (`cargo run -p xen-kit --example motion`).",
+     "Desktop gallery, motion and pulse examples select Vulkan, OpenGL ES then software automatically unless the caller provides an exact backend. Benchmarks explicitly select and verify the requested renderer.",
+     "`Rect::new` is a `const fn`.",
+     "`Pointer` moved from the headless host to `xen-scene` and gained `Pen`; `xen::Pointer` still names it.",
+     "Android: no editor is offered to autofill services or password managers. The engine has no autofill contract yet, and a password field was reaching them.",
+     "`Typeface::clamp` fills the line it cuts: the last line kept goes on with the word the wrap carried below it and loses letters until the ellipsis fits, so `update available` in a narrow column reads `update avai…` instead of `update…`. A line its own paragraph ends is unchanged."
+    ],
+    "Fixed": [
+     "An X11 exposure restores the whole software image even alongside a partial edit. A simultaneous outline and backdrop change updates both, and live surface damage compares the full pixel generation (D-0039).",
+     "A captured mouse drag now resolves hover at release even when there is no later movement. Releasing outside a control no longer leaves it highlighted at the original position.",
+     "macOS: a window without a title bar or a resizable frame is drawn. Asking the system whether it is maximized resized it for a moment, and the report of that resize asked again without end; for such a window the answer is now what the host last set.",
+     "Scroll target, momentum and drag capture are dropped when their target is absent from the newly composed scene; a captured drag receives exactly one cancellation.",
+     "Resize, surface detach, suspension and focus loss cancel the gesture completely on desktop and Android, including drag capture and editor selection dragging.",
+     "A change in the fallback font list invalidates cached text runs instead of leaving glyphs chosen from the old list.",
+     "The measured width of multiline `Typeface` text no longer differs from the painted width.",
+     "A label containing a glyph drawn from a fallback face is no longer centered or end-aligned with the wrong width.",
+     "Android: moving focus from one editor to another no longer closes the keyboard (the host defers hiding while a press is unresolved, and the Java field is replaced only after the new one has focus).",
+     "Android 12 and later: a cancelled keyboard animation is no longer reported as a dismissal.",
+     "Android: a password field also asks the keyboard for no suggestions.",
+     "Selection markers do not request frames outside the clip and catch up from the scene clock on return.",
+     "Pull switches inside a page now take horizontal drags and leave vertical movement to scrolling. `Gesture::yield_horizontal` optionally gives a matching horizontal parent priority. `dominance` defaults to zero so the application's press-time axis measure decides. The optional `settle` window suppresses input independently of motion and permits scrolling."
+    ],
+    "Development": [
+     "The gate compiler is pinned in `rust-toolchain.toml`; CI runs the gate, the minimum Rust version, the dependency audit, the license policy and the packaging check. `tools/version.py` sets the development version.",
+     "`sh tools/gate.sh [--demo] [--probes]` is the delivery gate; tests run with cargo-nextest in both font configurations.",
+     "`tools/gate.sh` also runs doctests and a strict documentation build, and keeps compiler scratch files in `target/tmp`.",
+     "tools/gate.sh first checks that every crate's LICENSE-APACHE and NOTICE are identical to the root files; docs/development.md documents the packaging rehearsal, a private temporary directory for the probes and a scheduling scope for comparisons on a busy machine.",
+     "`bench/android/probe` (an application built only on the public API, with its own test keyboard) and `bench/android/device.py` run 22 lifecycle, focus, key, text and gesture checks per backend on an emulator or, with `--physical --model`, on a phone, restoring every setting they touch.",
+     "`bench/android/lifecycle.py` asserts an interrupted transition from the application's own state and runs on a phone as well.",
+     "`cargo run -p xen-kit --release --example slime_strips` renders window-free contact sheets of the slime components under `target/slime/`; `cargo run --release --example measure_goo` measures goo preparation and software raster as their own stage; the gallery has nine pieces.",
+     "`cargo run --release --example measure_surface` measures a live surface that shows other pixels on every frame, at its own size and stretched, on the CPU renderer."
+    ],
+    "Documentation": [
+     "`docs/user/handoff.md`: what this round added, what was measured, what is open and the steps to publish the packages.",
+     "Documented the engine contract in semantics.md, architecture.md, decisions D-0001 … D-0009 and the roadmap.",
+     "architecture.md and semantics.md rechecked claim by claim against the code.",
+     "Decisions D-0011 (text), D-0012 (shields, kit, theme), D-0013 (event vocabulary).",
+     "Root `README.md` with the model, crates, measured numbers and stated limits. Decisions D-0014 (headless host), D-0015 (described regions; platform accessibility declared a limit of 0.2), D-0016 (kit surface after review against a consumer).",
+     "xen-terminal is described as what it is: a terminal input component placed on a character grid, without a VT parser or transport (manifest description and README).",
+     "Android packaging requirements for the text bridge (architecture.md, user migration note 0002); README limits state what was run on a phone and on an emulator.",
+     "D-0017 (text bridge requested, not constructed) and D-0018 (goo primitive, slime components) with their NOTICE entry.",
+     "D-0019: XEN is in development at version 0.1.0; the version does not change in this stage, a development release is a `v0.1.0-dev.N` tag, there is no registry upload and no alias period. \"0.2\" in earlier entries means the first development release.",
+     "Public checkout: illustrated quick start, contribution and security guides, and separate project and upstream attributions in NOTICE.",
+     "Interactive Studio with ten standalone Rust examples, a component event guide, native motion frames and a Cargo-derived architecture map.",
+     "Solar-only illustration with independent motion; Studio is served directly at /try."
+    ]
+   }
+  }
+ ]
+}
