@@ -1,0 +1,18 @@
+[package]
+name="xen-terminal"
+version.workspace=true
+edition="2024"
+description="Terminal input component for the XEN UI engine: inline draft and direct key input placed on a character grid; no VT parser or transport"
+license.workspace=true
+rust-version.workspace=true
+repository.workspace=true
+homepage.workspace=true
+readme="README.md"
+keywords=["gui","terminal","ui"]
+categories=["gui"]
+[lib]
+name="xen_terminal"
+[dependencies]
+xen={package="xen-ui",path="../..",version="=0.1.0-dev.5",default-features=false}
+unicode-segmentation.workspace=true
+unicode-width="0.2"
