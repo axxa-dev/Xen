@@ -1,0 +1,15 @@
+[package]
+name="checklist"
+version="0.1.0"
+edition="2024"
+publish=false
+[workspace]
+[dependencies]
+xen={package="xen-ui",path="../../.."}
+xen-kit={path="../../../kit"}
+[profile.small]
+inherits="release"
+lto="fat"
+codegen-units=1
+panic="abort"
+strip="symbols"

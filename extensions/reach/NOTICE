@@ -1,0 +1,216 @@
+XEN
+Copyright 2026 axxa.dev (DarkPhilosophy)
+
+XEN is distributed under the Apache License, Version 2.0. See LICENSE-APACHE.
+The following notices apply to their respective contributions.
+
+Adapted software
+----------------
+
+gpui-pre (ibisjp), 57937dff6419bb3b3e380f73f0b2e7061a585360, Apache-2.0: geometry.rs Bounds::intersect and scene.rs primitive clipping adapted to a flat logical rectangle and ordered command buffer.
+
+gpui-mobile (itsbalamurali), 391d8b5bf9803020cf6eba09c5d0758d21fd17f5, Apache-2.0 option: frame_pacer.rs clock scheduling adapted to a single-owner event loop, with explicit animation deadlines.
+
+winit (rust-windowing), 0.31.0-beta.5, b3ae182325380e092d003f72c9268cda182df0b5, Apache-2.0: from winit-common, the correspondences between XKB keysyms and named keys and between evdev scan codes and physical keys, and what a key event means (its logical value, its text, its repeat), restated over Xen's own NamedKey, KeyCode and Keystroke in src/host/xkb.rs; from winit-x11, the formula that turns a screen's size in pixels and millimetres into a scale, in src/host/x11.rs. No event loop, window or backend code is taken; Xen does not depend on winit.
+
+Upstream copyright and license notice retained for the GPUI-derived code:
+Copyright 2022 - 2025 Zed Industries, Inc.
+
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+Peersus, 032c04545657, Apache-2.0: crates/peersus-ui/src/segments.rs (slime selector: drain, gathered drop, pour with elastic recoil, twelve drops, goo filter constants) and crates/peersus-ui/src/segments/pull.rs (two-way pull switch, adapted there from Athena crates/athena-ui/src/slime_switch.rs, Apache-2.0): choreography, easing functions and constants ported to kit/src/slime/ on top of the Goo primitive; the blur-and-threshold filter is restated as the definition of Primitive::Goo and rasterized by Xen's own code. Text is not stretched, rotated or blurred, the dashed glyph outline became a clipped reveal, and the inward swipe leaves parent scrolling intact.
+
+Peersus attribution:
+Peersus
+Copyright 2026 axxa.dev (DarkPhilosophy)
+
+This product includes software developed by axxa.dev
+(https://github.com/DarkPhilosophy).
+
+Text dependencies
+-----------------
+
+read-fonts 0.47.0 and font-types 0.12.7 (Fontations): Copyright (c) 2019
+Fontations Developers. MIT OR Apache-2.0; Apache-2.0 option, see LICENSE-APACHE.
+
+ab_glyph_rasterizer 0.1.10 (independent area rasterizer): Apache-2.0.
+stable_deref_trait 1.2.1: Copyright (c) 2017 Robert Grosse, MIT OR
+Apache-2.0; Apache-2.0 option. See LICENSE-APACHE.
+
+harfrust 0.16.2 (HarfBuzz), MIT; accompanying Unicode data, Unicode-3.0:
+
+The MIT License (MIT)
+
+Copyright (c) HarfBuzz developers
+Copyright (c) 2020 Yevhenii Reizner
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2026 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+
+synstructure 0.14.0 (build-time), MIT:
+
+Copyright 2016 Nika Layzell
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+yoke and yoke-derive 0.8.4, zerofrom and zerofrom-derive 0.1.8:
+
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 2020-2024 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+
+SPDX-License-Identifier: Unicode-3.0
+
+—
+
+Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
+ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
+
+Bundled fonts
+-------------
+
+Noto Sans (Google), through the ttf-noto-sans crate 0.1.2 (gifnksm/ttf-noto-sans, MIT OR Apache-2.0): the Regular and Bold font files, distributed by that crate with an Apache-2.0 license file, are embedded in the binary only when the `bundled-font` feature is enabled (the default). No Noto Sans font file is stored in this repository.
+
+Plus Jakarta Sans (website only): Copyright 2020 The Plus Jakarta Sans Project Authors.
+The variable font from google/fonts (ofl/plusjakartasans) was converted to WOFF2.
+SIL Open Font License 1.1, see site/assets/jakarta-OFL.txt.
+
+Space Grotesk (website only): Copyright 2020 The Space Grotesk Project Authors.
+The variable font from google/fonts (ofl/spacegrotesk) was converted to WOFF2.
+SIL Open Font License 1.1, see site/assets/space-OFL.txt.
+
+Newsreader (website only): Copyright 2020 The Newsreader Project Authors.
+The regular and italic web fonts in site/assets/newsreader.woff2 and
+site/assets/newsreader-italic.woff2 are distributed under the SIL Open Font
+License, Version 1.1. See site/assets/OFL.txt. These files are not embedded
+in the Rust crates.
+
+Design references (no code included)
+------------------------------------
+
+Makepad (makepad/makepad), 15cf31c3a0f67f762acf7c382b8322554b6415d3, MIT: design reference only, platform/src/draw_damage.rs (add_damage_rect, compute_pass_damage). No upstream code or assets included. Xen uses two fixed regions in its software buffer-age history, not Makepad's pass walker or GPU repaint masks.
+Freya (marc2332/freya), main as read on 2026-12-15, MIT: design reference only for the on_<event> naming convention and for letting an element own its hit area. No upstream code or assets included. Xen has no retained element tree, keyed diff or event bubbling.
+Slint (slint-ui/slint), 53dee762, GPL-3.0-only OR Slint royalty-free OR commercial: design reference only for property direction (inputs versus emitted events), single-handler callbacks, declared states and viewport-driven models, described in docs/decisions/0006-no-own-language.md. No upstream code, assets or generated output included; Xen has no language, compiler or property graph.
+Rust/UI (rust-ui.com/docs/components, consulted 2026-12-16): design reference only for slots and aspect-constrained elements. No upstream code or assets included.
+
+Rune (anomalyco/rune), 6df64091, MIT: design reference only for what a text-heavy page may cost and for which pointer, selection and glyph features applications ask for. No upstream code or assets included; Xen has no grid element, element tree or runtime of that kind.
+
+Unicode data
+------------
+
+draw/src/emoji.rs holds the ranges of the property Emoji_Presentation of the Unicode Character Database 16.0.0, Copyright © 1991-2024 Unicode, Inc., used under the Unicode License v3 (https://www.unicode.org/license.txt).
+
+Test material
+-------------
+
+Quicksand (The Quicksand Project Authors, https://github.com/andrew-paglinawan/QuicksandFamily), SIL Open Font License 1.1: tests/assets/Quicksand[wght].ttf, the published variable font file unchanged, read only by the weight-axis tests; its licence is tests/assets/Quicksand-OFL.txt. It is not part of the engine or of any built program.
+
+draw/tests/fonts: drawn for the tests by tools/test-fonts.py, squares only, no upstream material.

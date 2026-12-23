@@ -1,0 +1,8 @@
+[workspace]
+[package]
+name="pulse-freya"
+version="0.1.0"
+edition="2024"
+publish=false
+[dependencies]
+freya="=0.6.0-alpha.5"
