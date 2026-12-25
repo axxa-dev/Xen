@@ -1,0 +1,340 @@
+"""Drive the `windows` example on private compositors and read their pixels; see docs/development.md.
+
+The example names several windows from its state (D-0050) and is told on its standard input which. Input is injected
+into the compositor, the example says on its standard output which window it reached, and what is on the screen is read
+from the composed picture: each window has a colour of its own.
+"""
+
+import argparse
+import statistics
+import sys
+import time
+from pathlib import Path
+
+from PIL import Image, ImageChops
+
+import places
+
+# By number, as the example paints them.
+COLOURS = (0x203040, 0x703020, 0x207030, 0x602070, 0x707020, 0x207070)
+SIZE, STRIP = (360, 240), 40
+LEFT_ALT, F4, A, B = 56, 62, 30, 48
+
+
+class Windows:
+    """The example in a place: what it said last of each window, and the windows on the screen."""
+
+    def __init__(self, place, client, out):
+        self.place, self.client, self.out, self.state, self.said = place, client, out, {}, []
+
+    def take(self, line):
+        self.said.append(line)
+        words = line.split()
+        if len(words) > 1 and words[1] == 'state':
+            self.state[int(words[0])] = dict(word.split('=') for word in words[2:])
+
+    def until(self, what, holds, timeout=5):
+        """Reads until a line satisfies `holds`, and returns it."""
+        _, line, before = self.client.until(what, holds, timeout)
+        for one in (*before, line):
+            self.take(one)
+        return line
+
+    def tell(self, line):
+        self.client.tell(line)
+
+    def settle(self, pause=.3):
+        """Reads until nothing is said for a while, and returns what was."""
+        said = self.client.quiet(pause)
+        for line in said:
+            self.take(line)
+        return said
+
+    def picture(self, name):
+        path = self.out / f'{name}.png'
+        self.place.eye(path)
+        with Image.open(path) as image:
+            return image.convert('RGB')
+
+    def boxes(self, picture):
+        """Where each window's page is seen: the bounds of its colour."""
+        found = {}
+        for number, colour in enumerate(COLOURS):
+            want = tuple(colour >> shift & 255 for shift in (16, 8, 0))
+            apart = ImageChops.difference(picture, Image.new('RGB', picture.size, want)).convert('L')
+            box = apart.point(lambda value: 255 if value == 0 else 0).getbbox()
+            if box and box[2] - box[0] > 20 and box[3] - box[1] > 20:
+                found[number] = box
+        return found
+
+    def shown(self, name, numbers, timeout=5):
+        """Waits until exactly these windows are on the screen, and returns where."""
+        deadline = time.monotonic() + timeout
+        while True:
+            picture = self.picture(name)
+            boxes = self.boxes(picture)
+            if set(boxes) == set(numbers):
+                return picture, boxes
+            assert time.monotonic() < deadline, f'{name}: {sorted(boxes)} on the screen, not {sorted(numbers)}'
+            time.sleep(.05)
+
+    def point(self, name, number, numbers):
+        """A point of a window's page that no other window covers, away from its text, buttons and edges."""
+        picture, boxes = self.shown(name, numbers)
+        want = tuple(COLOURS[number] >> shift & 255 for shift in (16, 8, 0))
+        left, top, right, bottom = boxes[number]
+        # An edge resizes the window.
+        clear = [(x, y) for y in range(bottom - 24, top + 24, -7) for x in range(right - 24, left + 24, -7)
+                 if all(picture.getpixel((x + dx, y + dy)) == want for dx in (-12, 0, 12) for dy in (-12, 0, 12))]
+        assert clear, f'{name}: window {number} is covered'
+        return clear[0]
+
+    def reach(self, x, y):
+        """Brings the pointer to a point as a hand does. An X server inside Weston loses a press that follows the very
+        motion that brought the pointer over the window."""
+        self.place.move(x - 12, y - 6)
+        time.sleep(.05)
+        self.place.glide(x, y, 4)
+        time.sleep(.1)
+
+    def stand(self, number, numbers):
+        """Drags the window on top by its strip to a place of its own, so that none covers another."""
+        goal = 40 + 420 * (number % 3), 110 + 330 * (number // 3)
+        _, boxes = self.shown(f'opened-{number}', numbers)
+        left, top = boxes[number][:2]
+        grip = left + 250, top - STRIP // 2
+        self.reach(*grip)
+        self.place.press()
+        time.sleep(.05)
+        self.place.glide(grip[0] + goal[0] - left, grip[1] + goal[1] - top)
+        time.sleep(.05)
+        self.place.release()
+        deadline = time.monotonic() + 5
+        while True:
+            _, boxes = self.shown(f'stands-{number}', numbers)
+            if all(abs(at - to) < 12 for at, to in zip(boxes[number], goal)):
+                return
+            assert time.monotonic() < deadline, f'window {number} was dragged to {goal} and is at {boxes[number]}'
+
+    def click(self, name, number, numbers):
+        self.reach(*self.point(name, number, numbers))
+        self.place.press()
+        time.sleep(.03)
+        self.place.release()
+        return self.until(f'{name}: a press in window {number}', lambda line: ' press ' in line)
+
+    def type(self, name, code):
+        self.place.key(code, True)
+        time.sleep(.03)
+        self.place.key(code, False)
+        return self.until(f'{name}: text', lambda line: ' text ' in line)
+
+    def focused(self):
+        return [number for number, state in self.state.items() if state['focused'] == '1']
+
+
+def close_as_a_person(windows):
+    """What closes the focused window in this place, or None where nothing on the keyboard does."""
+    def shortcut():
+        windows.place.key(LEFT_ALT, True)
+        windows.place.key(F4, True)
+        windows.place.key(F4, False)
+        windows.place.key(LEFT_ALT, False)
+    return shortcut if windows.place.name == 'Mutter' else None
+
+
+def scenario(windows):
+    """One run from its first window to its last. Returns the milliseconds from naming a window to its first frame."""
+    first = []
+
+    def opened(number):
+        line = windows.until(f'the first frame of {number}', lambda line: line.startswith(f'{number} first'), 20)
+        first.append((number, float(line.split()[2])))
+
+    opened(0)
+    windows.settle()
+    assert windows.state[0]['windows'] == '1', windows.state
+    windows.stand(0, [0])
+
+    # A window is named: it opens, with a size, a scene and a focus of its own.
+    windows.tell('show 1')
+    opened(1)
+    windows.settle()
+    assert windows.state[1]['size'] == 'x'.join(map(str, SIZE)), windows.state[1]
+    windows.stand(1, [0, 1])
+
+    # What a person does reaches the window it was done to; what they share is one.
+    assert windows.click('press-0', 0, [0, 1]) == '0 press 1'
+    windows.settle()
+    assert windows.focused() == [0], windows.state
+    assert windows.type('type-0', A) == '0 text "a"'
+    assert windows.click('press-1', 1, [0, 1]) == '1 press 2'
+    windows.settle()
+    assert windows.focused() == [1], windows.state
+    assert windows.type('type-1', B) == '1 text "b"'
+    assert windows.click('again-0', 0, [0, 1]) == '0 press 3'
+    assert windows.type('again-type-0', B) == '0 text "ab"'
+
+    # A size asked of one is not the other's.
+    windows.settle()
+    windows.tell('1 size 420 300')
+    windows.until('the size of window 1', lambda line: line.startswith('1 state size=420x300'))
+    windows.settle()
+    assert windows.state[0]['size'] == 'x'.join(map(str, SIZE)), windows.state[0]
+
+    # One made ready is not seen, and appears finished.
+    windows.tell('ready 2')
+    windows.settle(.5)
+    windows.shown('ready', [0, 1])
+    windows.tell('show 2')
+    opened(2)
+    windows.settle()
+    windows.stand(2, [0, 1, 2])
+    windows.tell('ready 2')
+    windows.shown('hidden', [0, 1])
+    windows.tell('show 2')
+    opened(2)
+    windows.stand(2, [0, 1, 2])
+    windows.settle()
+
+    # One no longer named goes, and nothing more is said of it.
+    windows.tell('drop 2')
+    windows.shown('dropped', [0, 1])
+    late = [line for line in windows.settle() if line.startswith('2 ')]
+    assert not late, late
+    # Named and let go of in one breath, many times over.
+    for _ in range(5):
+        windows.tell('show 3')
+        windows.tell('drop 3')
+    windows.settle()
+    windows.shown('breath', [0, 1])
+
+    # The person closes one only if the application lets it go.
+    shortcut = close_as_a_person(windows)
+    if shortcut:
+        windows.tell('keep 1 on')
+        windows.click('focus-1', 1, [0, 1])
+        shortcut()
+        windows.until('window 1 is asked', lambda line: line == '1 asked')
+        windows.settle()
+        windows.shown('kept', [0, 1])
+        windows.tell('keep 1 off')
+        shortcut()
+        windows.until('window 1 is asked again', lambda line: line == '1 asked')
+    else:
+        windows.tell('drop 1')
+    windows.shown('closed', [0])
+    windows.settle()
+    assert windows.click('after', 0, [0]).startswith('0 press')
+
+    # The window the run began with closes like any other, and the run ends with its last window.
+    windows.tell('show 4')
+    opened(4)
+    windows.stand(4, [0, 4])
+    windows.tell('0 close')
+    windows.shown('orphan', [4])
+    windows.settle()
+    assert windows.click('orphan-press', 4, [4]).startswith('4 press')
+    assert windows.type('orphan-type', A) == '4 text "a"'
+    assert windows.client.process.poll() is None
+    windows.tell('drop 4')
+    assert windows.client.process.wait(5) == 0
+    windows.settle(.05)
+    return first
+
+
+def paced(windows):
+    """How many frames a second each of two windows draws that always have something new, then the second one alone while
+    nobody sees the first. A renderer that waits for the screen must not make one window wait for the other."""
+    def pace(number, seconds=2):
+        windows.settle(.02)
+        windows.until('a whole second', lambda line: line.startswith(f'{number} pace'))
+        lines = [windows.until('the pace', lambda line: line.startswith(f'{number} pace')) for _ in range(seconds)]
+        return min(int(line.split()[2]) for line in lines)
+
+    windows.until('the first frame', lambda line: line.startswith('0 first'), 20)
+    windows.settle()
+    windows.stand(0, [0])
+    windows.tell('show 1')
+    windows.until('the first frame of 1', lambda line: line.startswith('1 first'))
+    windows.stand(1, [0, 1])
+    windows.tell('0 spin on')
+    windows.tell('1 spin on')
+    both = pace(0), pace(1)
+    alone = {}
+    # The second one over the first, larger: nothing of the first is seen.
+    windows.tell('1 size 700 420')
+    windows.settle(.05)
+    _, boxes = windows.shown('large', [0, 1])
+    left, top = boxes[1][:2]
+    windows.reach(left + 250, top - STRIP // 2)
+    windows.place.press()
+    time.sleep(.05)
+    windows.place.glide(left + 250 - 440, top - STRIP // 2 - 60)
+    windows.place.release()
+    windows.shown('covered', [1])
+    alone['covered'] = pace(1)
+    # One nobody sees is told what a person does all the same, when it has the keyboard.
+    windows.tell('0 minimize')
+    time.sleep(.3)
+    alone['minimized'] = pace(1)
+    return both, alone
+
+
+def timed(windows, count):
+    """The milliseconds from naming a window to its first frame, `count` times over beside one that stays."""
+    windows.until('the first frame', lambda line: line.startswith('0 first'), 20)
+    windows.settle()
+    took = []
+    for _ in range(count):
+        windows.tell('show 1')
+        line = windows.until('the first frame of 1', lambda line: line.startswith('1 first'))
+        took.append(float(line.split()[2]))
+        windows.settle(.1)
+        windows.tell('drop 1')
+        windows.settle(.1)
+    return took
+
+
+def main():
+    arguments = argparse.ArgumentParser(description=__doc__)
+    arguments.add_argument('example', type=Path)
+    arguments.add_argument('out', type=Path)
+    arguments.add_argument('--places', default='weston,mutter,kwin')
+    arguments.add_argument('--backends', default='software,gl,vulkan')
+    arguments.add_argument('--times', type=int, default=10)
+    arguments.add_argument('--pace', action='store_true', help='only how the windows share the thread they are drawn by')
+    asked = arguments.parse_args()
+    example, failed = asked.example.resolve(), 0
+    for name in asked.places.split(','):
+        for backend in asked.backends.split(','):
+            out = asked.out.resolve() / f'{name}-{backend}'
+            out.mkdir(parents=True, exist_ok=True)
+            with places.open(name, out) as place:
+                try:
+                    if asked.pace:
+                        with place.client(example, backend, 'frameless', RUST_BACKTRACE='1') as client:
+                            both, alone = paced(Windows(place, client, out))
+                        # A compositor that draws in software may give fewer than its screen shows.
+                        slow = min(alone.values()) < .8 * min(both)
+                        failed += slow
+                        print(f'{name} {backend}: {"SLOW" if slow else "ok"}; frames a second {both[0]} and {both[1]}, '
+                              + ', '.join(f'{pace} with the other {how}' for how, pace in alone.items()), flush=True)
+                        continue
+                    with place.client(example, backend, RUST_BACKTRACE='1') as client:
+                        windows = Windows(place, client, out)
+                        first = scenario(windows)
+                    renderer = next(line for line in windows.said if line.startswith('renderer'))
+                    with place.client(example, backend) as client:
+                        took = timed(Windows(place, client, out), asked.times)
+                    print(f'{name} {backend}: ok; {renderer}; first frames '
+                          + ' '.join(f'{number}:{ms:.1f}' for number, ms in first)
+                          + f'; a second window in {statistics.median(took):.1f} ms, at most {max(took):.1f}', flush=True)
+                except (AssertionError, RuntimeError) as error:
+                    failed += 1
+                    print(f'{name} {backend}: FAILED: {error}; see {out}', flush=True)
+    return failed
+
+
+if __name__ == '__main__':
+    sys.exit(main())

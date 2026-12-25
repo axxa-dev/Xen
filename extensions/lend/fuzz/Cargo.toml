@@ -1,0 +1,22 @@
+[package]
+name="xen-lend-fuzz"
+version="0.0.0"
+edition="2024"
+publish=false
+[package.metadata]
+cargo-fuzz=true
+[[bin]]
+name="loan"
+path="loan.rs"
+test=false
+doc=false
+bench=false
+[dependencies]
+libfuzzer-sys="0.4"
+xen-lend={path=".."}
+# With faces for the texts of the cases: one without a name, and one with.
+xen={package="xen-ui",path="../../..",default-features=false,features=["bundled-font"]}
+ttf-noto-sans="0.1.2"
+[profile.release]
+debug=1
+[workspace]

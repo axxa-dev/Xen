@@ -1,0 +1,18 @@
+[package]
+name = "xen-x11-handle"
+version.workspace = true
+edition = "2024"
+description = "Window handle of an X11 window, used by the XEN UI engine; not an application API"
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["x11", "gui"]
+categories = ["gui", "os::unix-apis"]
+
+# Only where the windowing system exists: on every other system this crate is empty.
+[target.'cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))'.dependencies]
+raw-window-handle = "0.6.2"
+# The system library, loaded when the program runs: a renderer needs the library's own connection.
+x11rb = { version = "0.14.0", default-features = false, features = ["allow-unsafe-code", "dl-libxcb"] }

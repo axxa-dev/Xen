@@ -1,0 +1,32 @@
+[package]
+name="xen-lend"
+version.workspace=true
+edition="2024"
+description="Shows a view of one application of the XEN UI engine in another, once the person agreed in both"
+license.workspace=true
+rust-version.workspace=true
+repository.workspace=true
+homepage.workspace=true
+readme="README.md"
+keywords=["gui","ui","ipc","xen-extension"]
+categories=["gui"]
+[lib]
+name="xen_lend"
+# Set by the fuzzer when it builds the package, see `fuzz/`.
+[lints.rust]
+unexpected_cfgs={level="warn",check-cfg=["cfg(fuzzing)"]}
+[dependencies]
+xen={package="xen-ui",path="../..",version="=0.1.0-dev.7",default-features=false}
+# Digests of faces and pixels, and of what both sides of a pairing give their word on. `pure` needs no C compiler.
+blake3={version="1.8",default-features=false,features=["pure"]}
+getrandom="0.4"
+# The one the engine writes to.
+log="0.4"
+snow={version="0.10.3",default-features=false,features=["std","use-blake2","use-chacha20poly1305","use-curve25519","use-getrandom"]}
+[dev-dependencies]
+xen={package="xen-ui",path="../..",version="=0.1.0-dev.7"}
+ttf-noto-sans.workspace=true
+[target.'cfg(target_os = "linux")'.dependencies]
+# What the system says of the process at the other end. `rustix` has the call too, and is unsound where the process has
+# no number here (bytecodealliance/rustix#1698).
+nix={version="0.32",default-features=false,features=["event","fs","poll","socket","user"]}
