@@ -1,0 +1,14 @@
+# Another program for `bench/carry.py`: not a member of the workspace, and nothing of the engine is in it.
+[package]
+name = "foreign"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+rustix = { version = "1.1", features = ["event", "fs"] }
+wayland-client = "0.31.15"
+x11rb = "0.14.0"
+wayland-protocols = { version = "0.32.13", features = ["client"] }

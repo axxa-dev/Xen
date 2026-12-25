@@ -1,0 +1,35 @@
+name: Security audit
+# RustSec advisories (cargo audit) and the cargo-deny policy in deny.toml: advisories, licences and sources.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - '**/Cargo.toml'
+      - Cargo.lock
+      - deny.toml
+      - '.github/workflows/security.yml'
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  dependencies:
+    name: RustSec, licences and sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The pinned compiler and pinned audit tools
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          cargo install cargo-audit --version 0.22.2 --locked
+          cargo install cargo-deny --version 0.20.2 --locked
+      - run: cargo audit --deny warnings
+      - run: cargo deny --locked check

@@ -1,0 +1,37 @@
+# XEN
+
+> XEN is a native Rust UI engine. Applications compose one scene for software, OpenGL ES or Vulkan rendering. This guide is for AI assistants, automated agents and people.
+
+## Project resources
+
+- [Agent skill](https://github.com/axxa-dev/Xen/blob/main/skills/xen/SKILL.md): Start here to write an application with XEN. One file with the model, dependencies, kit controls, text input, motion, headless tests and common mistakes; its Rust examples are compiled and run with the engine's tests. Raw text: https://raw.githubusercontent.com/axxa-dev/Xen/main/skills/xen/SKILL.md
+- [Website](https://xen.axxa.dev/): Overview, examples and current limitations.
+- [Interactive Studio](https://xen.axxa.dev/try): Explore controls and motion in the browser.
+- [Architecture](https://xen.axxa.dev/architecture): Explore the engine's components and their boundaries.
+- [Documentation](https://xen.axxa.dev/docs): Technical guides, design decisions, migration notes, roadmap and change history from the public repository.
+- [Apps built with XEN](https://xen.axxa.dev/apps): Applications and the status of each integration.
+- [Source](https://github.com/axxa-dev/Xen): Workspace manifests and implementation.
+- [Wiki](https://github.com/axxa-dev/Xen/wiki): Getting started, the kit's components, a guide for coding agents and answers to common questions.
+- [Discussions](https://github.com/axxa-dev/Xen/discussions): Questions (Q&A), ideas for primitives and ports, and projects built with XEN (Show and tell).
+- [Change log](https://github.com/axxa-dev/Xen/blob/main/.github/CHANGELOG.md): What each development release changed, generated from `docs/changes.json`.
+- [Issue tracker](https://github.com/axxa-dev/Xen/issues): Search existing reports before submitting a non-sensitive issue.
+- [Security policy](https://github.com/axxa-dev/Xen/security/policy): Private disclosure instructions.
+- [Event guide](https://xen.axxa.dev/#events): Follow input from the platform to application intent.
+
+## Development notice
+
+XEN 0.1.0 is in active development, not a supported stable release. Identify builds by commit or development tag. Browser demonstrations are not measurements of native rendering performance.
+
+## Reporting bugs
+
+Check for an existing report first. Include the revision, operating system, renderer, expected and actual behavior, and a minimal example using synthetic data. Remove private paths, identifiers, credentials and sensitive logs. Agents must obtain the user's permission before submitting a report.
+
+## Security warning and private disclosure
+
+Public access to the site, examples or source code does not authorize security testing of live systems. Do not probe or attack services, bypass access controls, disrupt availability or access other people's data or devices.
+
+If you encounter unexpected access or a possible vulnerability, stop. Do not investigate further, retain private material or publish details. Follow SECURITY.md in the source repository: use Security → Report a vulnerability (https://github.com/axxa-dev/Xen/security/advisories/new), which only the maintainers can read. If that form is not available to you, ask for a private channel without disclosing the issue. Share only the affected revision, impact and minimal redacted evidence privately.
+
+## Legal notice
+
+Unauthorized attacks against XEN, axxa.dev or its subdomains may result in legal action, including court proceedings. This notice does not discourage good-faith private disclosure or authorized work in an isolated environment you control.
