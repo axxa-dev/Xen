@@ -1,0 +1,93 @@
+/* The guide to the events, and beside it a small scene whose input is written down. */
+.field{display:grid;grid-template-columns:minmax(0,11fr) minmax(0,13fr);gap:clamp(28px,4vw,64px);align-items:start}
+.field details{position:relative}.field details:before{content:'';position:absolute;inset:-1px 0 auto;height:2px;background:var(--gold);transform:scaleX(0);transform-origin:left;transition:transform .45s cubic-bezier(.2,.8,.2,1)}
+.field .heard:before,.field [open]:before{transform:none}.field summary{transition:color .18s}.field .heard summary{color:var(--gold)}
+.recorder{position:sticky;top:24px;border:1px solid var(--line);border-radius:18px;overflow:hidden;background:radial-gradient(90% 50% at 50% 104%,#a8622a33,transparent),#030303}.recorder:empty{min-height:470px}
+.targets{display:grid;grid-template-columns:auto minmax(0,1fr);gap:18px 28px;padding:24px 26px 20px}
+.target{display:grid;align-content:start;gap:8px;min-width:0}.target code{font-size:12px;color:var(--mute);transition:color .18s}.target.named code{color:var(--gold)}
+.target.named :is(.lamp,.rows,input[type=text]){border-color:var(--gold)}
+.lamp{min-width:108px;height:40px;border:1px solid #ffffff3d;border-radius:10px;font-size:15px}.lamp[aria-pressed=true]{background:var(--gold);border-color:var(--gold);color:#17100a;font-weight:600}
+.targets input[type=range]{width:100%;height:40px;margin:0;accent-color:var(--gold);cursor:ew-resize;touch-action:pan-y}
+.rows{height:92px;width:108px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#6c5a3d transparent;border:1px solid #ffffff3d;border-radius:10px}.rows span{display:block;padding:4px 12px;font-size:14px;color:#d9d4cc}
+.target[data-kind="Scroll & swipe"]{grid-row:2/4}
+.targets input[type=text]{width:100%;height:40px;padding:0 14px;color:var(--white);background:#ffffff0a;border:1px solid #ffffff3d;border-radius:10px;font-size:15px}
+.stars{display:flex;gap:4px}.stars button{width:34px;height:34px;background:#ffffff40;clip-path:path('M17 3Q17 17 31 17Q17 17 17 31Q17 17 3 17Q17 17 17 3Z');transition:background-color .18s}.stars button:hover{background:#f2cb90b0}.stars .lit{background:var(--gold)}
+.stars button:focus-visible{outline:0;background:var(--white)}
+.paper{display:block;width:100%;height:172px;border-top:1px solid var(--line)}
+.resolved{display:flex;justify-content:space-between;align-items:baseline;gap:16px;min-height:52px;padding:14px 26px;border-top:1px solid var(--line);font-size:13px;color:var(--mute)}
+.resolved code{color:var(--gold);font-size:13.5px;overflow-wrap:anywhere}.resolved span{flex:none;font-variant-numeric:tabular-nums}
+
+/* Several windows: one desk, and on it what the state names. */
+.desk{position:relative;isolation:isolate;height:clamp(500px,44vw,604px);border:1px solid var(--line);border-radius:18px;overflow:hidden;user-select:none;-webkit-user-select:none;background:radial-gradient(76% 62% at 50% 118%,#a8622a3d,#5b34141f 52%,transparent),#020202}
+.desk.moves,.desk.moves *{cursor:grabbing}
+.plate{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;mask-image:radial-gradient(78% 88% at 50% 50%,black 30%,transparent)}
+.grid{fill:none;stroke:#f2cb90;stroke-opacity:.12;stroke-width:.7}
+.ticks{fill:none;stroke:#f2cb90;stroke-opacity:.26;stroke-width:.7}
+.dust{fill:#ffe9c8;fill-opacity:.5}
+.frame,.berth,.pane{position:absolute;left:0;top:0}
+.frame{overflow:hidden;border:1px solid #ffffff30;background:#070708;box-shadow:0 20px 56px #000d;transition:border-color .18s,opacity .18s}
+.frame.front{border-color:#f2cb907a}.frame.takes{border-color:var(--gold)}.frame.held{box-shadow:0 26px 70px #000}.frame.near{opacity:.8}
+/* Where two windows touch, the one that is attached has a clasp. */
+.frame[data-clasp]:after{content:'';position:absolute;background:var(--gold)}
+.frame:is([data-clasp=right],[data-clasp=left]):after{top:calc(var(--clasp) - 18px);width:3px;height:36px}.frame:is([data-clasp=top],[data-clasp=bottom]):after{left:calc(var(--clasp) - 18px);width:36px;height:3px}
+.frame[data-clasp=left]:after{left:0}.frame[data-clasp=right]:after{right:0}.frame[data-clasp=bottom]:after{bottom:0}.frame[data-clasp=top]:after{top:0}
+.grip{position:absolute;z-index:1;right:0;bottom:0;width:20px;height:20px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 62%,#ffffff4d 62% 67%,transparent 67% 77%,#ffffff4d 77% 82%,transparent 82%)}.grip:hover{filter:brightness(2)}
+.berth{z-index:980;border:1px dashed var(--gold);border-radius:12px;background:#f2cb9018;pointer-events:none}
+.note{position:absolute;left:50%;bottom:16px;translate:-50% 0;z-index:997;max-width:calc(100% - 32px);padding:7px 16px;border:1px solid var(--line);border-radius:99px;background:#050506e0;font-size:14px;line-height:1.45;color:#ded9d1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}.note:empty{display:none}
+/* A name is what is moved: alone it is a title, beside others a tab. The rest of the bar is the window. */
+.pane{display:flex;flex-direction:column}.pane.after{border-left:1px solid #ffffff30}.pane.below{border-top:1px solid #ffffff30}
+.bar{display:flex;flex:none;align-items:center;gap:8px;height:38px;padding:0 13px 0 7px;border-bottom:1px solid var(--line);cursor:grab;touch-action:none}
+.bar small{flex:none;margin-left:auto;font-size:12px;color:var(--mute);white-space:nowrap}.bar small[hidden]{display:none}.front .bar small{color:#c9b48e}
+.names{display:flex;min-width:0;gap:4px}
+.names>*{flex:0 1 auto;min-width:28px;height:26px;padding:0 11px;border-radius:7px;font-size:13px;font-style:normal;line-height:26px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.names [role=tab]{background:#ffffff12;color:#d9d4cc;cursor:grab;touch-action:none}.names [role=tab]:hover{background:#ffffff24;color:var(--white)}
+.names [aria-selected=true]:not(:only-child){background:var(--gold);color:#17100a;font-weight:600}.names [role=tab]:only-child{padding:0 6px;background:none;font-weight:500}.names [role=tab]:only-child:hover{background:#ffffff14}.now .names :only-child{color:var(--white)}
+.names .gap{line-height:24px;border:1px dashed var(--gold);color:var(--gold)}
+.names :focus-visible{outline-offset:-2px}
+.chart{flex:1;min-height:0;container-type:size}
+.chart svg{display:block;width:100%;height:100%}
+.figure{fill:none;stroke:#f2cb90;stroke-opacity:.62;stroke-width:1.1;stroke-linecap:round}
+.star{fill:#fff6e2}.first{fill:#ffdf9f;fill-opacity:.85}
+.desk text{font:9px var(--body);fill:#c9c2b6}
+@container (max-width:250px) or (max-height:130px){.desk text{font-size:12.5px}}@container (max-width:150px) or (max-height:84px){.desk text{display:none}}
+.ledger{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(24px,3vw,48px);margin-top:28px}
+.ledger>div{border-top:1px solid var(--line);padding-top:16px;min-width:0}
+.ledger h3{font:500 16px/1.4 var(--body);letter-spacing:normal;margin-bottom:12px}
+.ledger pre,.ledger ol{margin:0;padding:0;min-height:222px;font:13px/1.7 var(--mono);color:var(--mute)}
+.ledger pre{white-space:pre-wrap}.now{color:var(--gold)}
+.ledger ol{list-style:none}.ledger li{display:grid;grid-template-columns:minmax(0,11fr) minmax(0,10fr);gap:16px}
+.ledger li code{font:inherit;color:#ded9d1}.ledger li:last-child span{color:var(--gold)}
+.ledger li span{overflow-wrap:anywhere}
+#windows .footnote{justify-content:flex-start;margin-top:24px;max-width:88ch;font-size:14px;color:var(--mute)}#windows .footnote a{color:var(--gold)}
+
+/* The applications: the one a person looks at has the room. */
+.gallery{display:flex;gap:12px;height:clamp(420px,39vw,540px)}.gallery[hidden]{display:none}
+.panel{position:relative;flex:1 1 0;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;padding:22px;overflow:hidden;border:1px solid var(--line);border-radius:18px;background:#0b0b0c;transition:flex-grow .5s cubic-bezier(.2,.8,.2,1),border-color .2s}
+.panel img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:var(--at,78%) 40%}
+.panel:is([data-app=heresia],[data-app=peersus]){--at:87%}
+.panel:before{content:'';position:absolute;inset:38% 0 0;z-index:1;background:linear-gradient(transparent,#070708d9 58%,#070708)}
+.panel :is(h3,small,p){position:relative;z-index:1}
+.panel h3{font-size:clamp(24px,2.1vw,30px);line-height:1.2;color:var(--white)}
+.panel small{margin-top:4px;font-size:14px;color:var(--gold);white-space:nowrap}
+.panel p{width:min(380px,(min(86vw,1280px) - 278px)*.42);max-height:0;font-size:15px;line-height:1.55;color:#d4d0cb;opacity:0;overflow:hidden;transition:max-height .5s cubic-bezier(.2,.8,.2,1),opacity .25s}
+.panel:hover,.panel:focus-visible{border-color:#f2cb907a;color:inherit}
+.gallery:not(:has(.panel:hover,.panel:focus-visible)) .panel:first-child,.panel:hover,.panel:focus-visible{flex-grow:3}
+.gallery:not(:has(.panel:hover,.panel:focus-visible)) .panel:first-child p,.panel:hover p,.panel:focus-visible p{max-height:132px;padding-top:12px;opacity:1}
+.panel.later{border-style:dashed;border-color:#ffffff30;background:url(assets/astrolabe.svg) 50% 26%/clamp(150px,13vw,190px) no-repeat #050506}
+.panel.later:before{background:none}
+.intro>.link{flex:none;margin-bottom:12px}
+
+@media(max-width:1000px){.ledger,.field{grid-template-columns:100%}.recorder{position:relative;top:0}.gallery:not([hidden]){display:grid;grid-template-columns:1fr 1fr;height:auto}.gallery .panel{min-height:400px}.panel img{height:68%}.panel:before{inset:34% 0 0;background:linear-gradient(transparent,#0b0b0cd9 46%,#0b0b0c 58%)}.gallery .panel p{width:min(100%,340px);max-height:none;padding-top:10px;opacity:1}.panel.later{grid-column:1/-1;min-height:200px;background-position:calc(100% - 48px) 50%}}
+@media(max-width:760px){
+  .note{bottom:10px;padding:6px 12px;font-size:12px}
+  .bar{height:32px;gap:4px;padding:0 8px 0 4px}.bar small{font-size:11px}.names>*{height:23px;padding:0 7px;font-size:12px;line-height:23px}.names [role=tab]:only-child{padding:0 5px}.names .gap{line-height:21px}
+  .targets{padding:18px 16px 14px;gap:16px 18px}.lamp{min-width:92px}.rows{width:92px}.resolved{display:grid;gap:4px;padding:12px 16px;min-height:74px}
+  .desk{height:548px;border-radius:14px}.intro>.link{margin:16px 0 0}
+  /* One beside the other, as on a wide screen: a hand moves along them. */
+  .gallery:not([hidden]){display:flex;height:440px;margin-inline:-5.5vw;padding-inline:5.5vw;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain}
+  .gallery .panel{flex:0 0 min(78vw,330px)!important;min-height:0;padding:20px;scroll-snap-align:center}
+  .gallery .panel p{width:100%;font-size:14.5px}
+  .gallery .panel.later{background-position:50% 22%;background-size:200px}
+  .ledger li{grid-template-columns:100%;gap:0}.ledger li+li{margin-top:6px}.ledger ol{min-height:250px}
+}
+@media(prefers-reduced-motion:reduce){.panel,.panel p{transition:none}}

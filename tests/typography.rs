@@ -1,0 +1,320 @@
+use xen::{Align, Element, Label, Primitive, Raster, Rect, Scene, TextSize, Typeface};
+
+fn reset(scene: &mut Scene<()>, view: Rect) {
+    scene.reset(view);
+    #[cfg(not(feature = "bundled-font"))]
+    Typeface::new(ttf_noto_sans::REGULAR)
+        .unwrap()
+        .fallback(scene);
+}
+
+#[test]
+fn typeface_measures_the_widest_independently_shaped_line() {
+    let face = Typeface::new(ttf_noto_sans::REGULAR).unwrap();
+    assert!(face.width("AV", 28.) < face.width("A", 28.) + face.width("V", 28.));
+    let text = "AV\r\noffice\ni";
+    let widest = text.lines().map(|s| face.width(s, 28.)).fold(0., f32::max);
+    let block = face.measure(text, 28.);
+    assert_eq!(face.width(text, 28.), widest);
+    assert_eq!(block.width, widest);
+    assert_eq!(block.height, 3. * face.measure("i", 28.).height);
+    assert_eq!(face.label(text, 28., 0).bold().measure(), block);
+    assert_eq!(face.measure("", 28.), TextSize::default());
+}
+
+#[test]
+fn face_labels_align_each_shaped_line_and_preserve_the_face() {
+    let face = Typeface::new(ttf_noto_sans::BOLD).unwrap().ligatures(false);
+    let view = Rect::new(8., 4., 240., 96.);
+    let text = "AVATAR\nfi";
+    let step = face.measure("fi", 24.).height;
+    let mut scene = Scene::<()>::default();
+    for (align, fraction) in [(Align::Center, 0.5), (Align::End, 1.)] {
+        scene.reset(view);
+        face.label(text, 24., 0xffffff)
+            .bold()
+            .align(align)
+            .paint(&mut scene, view);
+        assert_eq!(scene.primitives.len(), 2);
+        for (i, line) in text.lines().enumerate() {
+            let Primitive::Text {
+                x,
+                y,
+                typeface: Some(_),
+                bold: false,
+                ligatures: false,
+                ref range,
+                ..
+            } = scene.primitives[i]
+            else {
+                panic!("expected a shaped line");
+            };
+            assert_eq!(&scene.text[range.clone()], line);
+            let expected = view.x + (view.w - face.width(line, 24.)) * fraction;
+            assert!((x - expected).abs() < 0.001);
+            assert!((y - (view.y + view.h * 0.5 + (i as f32 - 1.) * step)).abs() < 0.001);
+        }
+    }
+}
+
+#[test]
+fn fitting_uses_the_whole_block_and_not_the_visible_intersection() {
+    let label = Label::new("AV ȘȚ\nA", 24., 0xffffff)
+        .bold()
+        .align(Align::End);
+    let mut scene = Scene::<()>::default();
+    reset(&mut scene, Rect::new(0., 0., 160., 100.));
+    let width = label.measure_in(&scene).width * 0.75 + 1.;
+    let area = Rect::new(15., 8., width, 76.);
+    let clip = area.at(width - 13., 0., 13., area.h);
+    let mut raster = Raster::new();
+    let mut render = |text: Label<'_>, region: Rect| {
+        reset(&mut scene, Rect::new(0., 0., 160., 100.));
+        scene.clip(region, |s| text.paint(s, area));
+        raster.prepare(&scene, 2.);
+        let mut pixels = vec![0; 320 * 200];
+        raster.software(&mut pixels, 320, 200);
+        pixels
+    };
+    let reference = Label::new("AV ȘȚ\nA", 18., 0xffffff)
+        .bold()
+        .align(Align::End);
+    let fitted = label.shrink_to_fit(10.);
+    let cropped = render(fitted, clip);
+    assert!(cropped.contains(&0xffffff));
+    assert_eq!(cropped, render(reference, clip));
+    assert_eq!(render(fitted, area), render(reference, area));
+    assert_eq!(fitted.measure().width, label.measure().width);
+}
+
+#[test]
+fn fitting_respects_the_floor_without_enlarging_short_labels() {
+    let mut scene = Scene::<()>::default();
+    for (width, floor, expected) in [(12., 15., 15.), (200., 10., 20.), (12., 40., 20.)] {
+        let area = Rect::new(7., 8., width, 32.);
+        reset(&mut scene, area);
+        Label::new("Minimum", 20., 0xffffff)
+            .align(Align::Center)
+            .shrink_to_fit(floor)
+            .paint(&mut scene, area);
+        let [xen::Primitive::Text { size, x, clip, .. }] = scene.primitives.as_slice() else {
+            panic!("expected one line");
+        };
+        let extent = Label::new("Minimum", expected, 0).measure_in(&scene).width;
+        assert_eq!(*size, expected);
+        assert_eq!(*clip, area);
+        assert!((*x + extent / 2. - (area.x + width / 2.)).abs() < 0.001);
+    }
+}
+
+#[test]
+fn measured_label_alignment_agrees_with_painted_pixels() {
+    let mut scene = Scene::<()>::default();
+    let mut raster = Raster::new();
+    let view = Rect::new(0., 0., 240., 96.);
+    for scale in [1., 1.5, 2.] {
+        let w = (view.w * scale) as usize;
+        let h = (view.h * scale) as usize;
+        let mut pixels = vec![0; w * h];
+        let mut edges = Vec::new();
+        for align in [Align::Start, Align::Center, Align::End] {
+            reset(&mut scene, view);
+            let label = Label::new("AV Și", 24., 0xffffff).bold().align(align);
+            let measured = label.measure_in(&scene);
+            #[cfg(feature = "bundled-font")]
+            assert_eq!(measured, label.measure());
+            let area = view.inset(12., 8.);
+            label.paint(&mut scene, area);
+            raster.prepare(&scene, scale);
+            raster.software(&mut pixels, w as u32, h as u32);
+            let ink = || {
+                pixels
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, color)| **color != 0)
+                    .map(|(i, _)| (i % w) as f32 / scale)
+            };
+            let left = ink().reduce(f32::min).unwrap();
+            let right = ink().reduce(f32::max).unwrap();
+            assert!((right - left - measured.width).abs() < 4.);
+            assert!(left >= 12. && right < 228.);
+            edges.push((left, right));
+        }
+        assert!((edges[0].0 - 12.).abs() < 2.);
+        assert!((edges[1].0 + edges[1].1 - 240.).abs() < 4.);
+        assert!((edges[2].1 - 228.).abs() < 4.);
+    }
+}
+
+#[test]
+fn multiline_metrics_and_overflow_match_the_font_and_clip() {
+    let mut scene = Scene::<()>::default();
+    reset(&mut scene, Rect::new(0., 0., 85., 60.));
+    let line = Label::new("Afișare", 17., 0xffffff).measure_in(&scene);
+    let block = Label::new("Afișare\ni", 17., 0xffffff).measure_in(&scene);
+    assert_eq!(block.height, 2. * line.height);
+    assert_eq!(block.width, line.width);
+    Label::new("MMMMMMMM", 24., 0xffffff).paint(&mut scene, Rect::new(12., 10., 32., 36.));
+    let mut raster = Raster::new();
+    raster.prepare(&scene, 1.);
+    let mut pixels = [0; 85 * 60];
+    raster.software(&mut pixels, 85, 60);
+    assert!(pixels.contains(&0xffffff));
+    assert!(pixels.iter().enumerate().all(|(i,c)|*c==0 ||((12..44).contains(&(i%85))&&(10..46).contains(&(i/85)))));
+}
+
+/// A variable face: Quicksand, every weight from 300 to 700 on one axis (SIL OFL 1.1, `tests/assets/Quicksand-OFL.txt`).
+const VARIABLE: &[u8] = include_bytes!("assets/Quicksand[wght].ttf");
+
+/// How much of the view a white run of `face` covers once drawn, and the weight its primitive carries.
+fn drawn(face: &Typeface, text: &str) -> (u64, u16) {
+    let view = Rect::new(0., 0., 320., 48.);
+    let mut scene = Scene::<()>::default();
+    scene.reset(view);
+    face.label(text, 32., 0xffffff).paint(&mut scene, view);
+    let [Primitive::Text { weight, .. }] = scene.primitives.as_slice() else {
+        panic!("expected one shaped run");
+    };
+    let mut raster = Raster::new();
+    raster.prepare(&scene, 1.);
+    let mut pixels = vec![0; 320 * 48];
+    raster.software(&mut pixels, 320, 48);
+    (
+        pixels.iter().map(|pixel| u64::from(pixel & 0xff)).sum(),
+        *weight,
+    )
+}
+
+#[test]
+fn a_weight_moves_a_variable_face_along_its_axis_and_leaves_a_static_face_alone() {
+    let face = Typeface::new(VARIABLE).unwrap();
+    let (light, bold) = (face.clone().weight(300), face.clone().weight(700));
+    let text = "mmmmmmmm";
+    // Measured: heavier letters are wider.
+    assert!(bold.width(text, 32.) > light.width(text, 32.) + 1.);
+    assert_eq!(
+        face.clone().weight(700).weight(0).width(text, 32.),
+        face.width(text, 32.)
+    );
+    // Drawn: the weight travels with the run, and one cache keeps the two weights of the same bytes apart.
+    let (light_ink, light_weight) = drawn(&light, text);
+    let (bold_ink, bold_weight) = drawn(&bold, text);
+    assert_eq!((light_weight, bold_weight), (300, 700));
+    assert!(light_ink > 0 && bold_ink * 10 > light_ink * 13);
+    // A face with one weight has no axis to move along.
+    let fixed = Typeface::new(ttf_noto_sans::REGULAR).unwrap();
+    assert_eq!(
+        fixed.clone().weight(700).width(text, 32.),
+        fixed.width(text, 32.)
+    );
+    assert_eq!(
+        drawn(&fixed.clone().weight(700), text).0,
+        drawn(&fixed, text).0
+    );
+}
+
+#[test]
+fn wrapped_text_stands_in_its_column_and_keeps_every_word() {
+    let face = Typeface::new(ttf_noto_sans::REGULAR).unwrap();
+    let text = "Pairing trusts the other device until you forget it.\nA file sent by code alone never does.";
+    let whole = face.width(text, 16.);
+
+    // Text that fits is the same text, not a copy of it.
+    assert!(
+        matches!(face.wrap(text, 16., whole), std::borrow::Cow::Borrowed(same) if same == text)
+    );
+
+    let column = whole / 3.;
+    let wrapped = face.wrap(text, 16., column);
+    assert!(wrapped.lines().count() > 2);
+    assert!(wrapped.lines().all(|line| face.width(line, 16.) <= column));
+    // Only spaces became breaks: the words and the break the text had are all there, in order.
+    assert_eq!(wrapped.replace('\n', " "), text.replace('\n', " "));
+    assert!(wrapped.contains("it.\nA"));
+    assert_eq!(
+        face.measure(&wrapped, 16.).height,
+        wrapped.lines().count() as f32 * face.measure("i", 16.).height
+    );
+
+    // A word wider than the column breaks between its letters and loses none.
+    let long = "abcdefghijklmnopqrstuvwxyz";
+    let narrow = face.width(long, 16.) / 4.;
+    let broken = face.wrap(long, 16., narrow);
+    assert!(broken.lines().count() >= 4);
+    assert!(broken.lines().all(|line| face.width(line, 16.) <= narrow));
+    assert_eq!(broken.replace('\n', ""), long);
+
+    // A column no letter fits in still ends: one letter a line.
+    assert_eq!(face.wrap("ab", 16., 0.), "a\nb");
+
+    // Cut after a number of lines: what stands in them is given back as it was wrapped.
+    assert_eq!(
+        face.clamp(text, 16., column, wrapped.lines().count()),
+        wrapped
+    );
+    assert!(
+        matches!(face.clamp(text, 16., whole, 2), std::borrow::Cow::Borrowed(same) if same == text)
+    );
+    // What does not ends in an ellipsis that still stands in the column, on the last line kept.
+    let cut = face.clamp(text, 16., column, 1);
+    let shown = cut
+        .strip_suffix('\u{2026}')
+        .expect("the cut line ends in an ellipsis");
+    assert!(
+        !shown.is_empty() && text.starts_with(shown) && !shown.ends_with(' '),
+        "{cut:?}"
+    );
+    assert!(face.width(&cut, 16.) <= column);
+    let two = face.clamp(long, 16., narrow, 2);
+    assert_eq!(two.lines().count(), 2);
+    assert_eq!(two.lines().next(), broken.lines().next());
+    assert!(two.ends_with('\u{2026}') && two.lines().all(|line| face.width(line, 16.) <= narrow));
+    // No lines asked for is one line; a column nothing fits in keeps the ellipsis alone.
+    assert_eq!(
+        face.clamp(long, 16., narrow, 0),
+        face.clamp(long, 16., narrow, 1)
+    );
+    assert_eq!(face.clamp("ab", 16., 0., 1), "\u{2026}");
+}
+
+#[cfg(not(target_os = "android"))]
+#[test]
+fn height_constrained_measurement_matches_the_advance_actually_painted() {
+    struct Sample {
+        face: Typeface,
+        scale: f32,
+        height: f32,
+        measured: TextSize,
+    }
+    impl xen::Render for Sample {
+        type Action = ();
+        fn render(&mut self, scene: &mut Scene<()>, view: Rect) -> Option<std::time::Duration> {
+            scene.text_scale = self.scale;
+            let label = self.face.label("Travel", 18., 0xffffff).align(Align::End);
+            self.measured = label.measure_at_height(scene, self.height);
+            label.paint(scene, view.band(0., self.height));
+            None
+        }
+    }
+    let mut h = xen::Headless::new(
+        Sample {
+            face: Typeface::new(ttf_noto_sans::REGULAR).unwrap(),
+            scale: 1.,
+            height: 30.,
+            measured: TextSize::default(),
+        },
+        500,
+        80,
+    );
+    for (scale, height) in [(1., 30.), (2., 68.), (2., 20.4)] {
+        h.app_mut().scale = scale;
+        h.app_mut().height = height;
+        h.frame();
+        let size = h.app().measured;
+        let [Primitive::Text { x, y, .. }] = h.scene().primitives.as_slice() else {
+            panic!("one line")
+        };
+        assert!((x + size.width - 500.).abs() < 0.001);
+        assert!((y * 2. + size.height - height).abs() < 0.001);
+    }
+}

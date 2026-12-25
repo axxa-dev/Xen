@@ -1,0 +1,19 @@
+[package]
+name="xen-vector"
+version.workspace=true
+edition="2024"
+description="SVG reader for the XEN UI engine: the painted outlines of a file as one tintable vector shape; no rasterizer, text or images"
+license.workspace=true
+rust-version.workspace=true
+repository.workspace=true
+homepage.workspace=true
+readme="README.md"
+keywords=["gui","svg","icons","ui"]
+categories=["gui","graphics"]
+[lib]
+name="xen_vector"
+[dependencies]
+xen-scene={path="../../core",version="=0.1.0-dev.7"}
+usvg={version="0.51.0",default-features=false}
+[dev-dependencies]
+xen={package="xen-ui",path="../..",version="=0.1.0-dev.7"}
