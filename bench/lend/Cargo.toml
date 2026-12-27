@@ -1,0 +1,16 @@
+[workspace]
+[package]
+name="lend-trial"
+version="0.1.0"
+edition="2024"
+description="Can the paint of a scene cross from one process to another and be the same there? The trial behind D-0049."
+publish=false
+default-run="lend-trial"
+[dependencies]
+xen={package="xen-ui",path="../.."}
+# `mallory` alone: what it says is the package's, and how it gets there is its own.
+xen-lend={path="../../extensions/lend"}
+blake3={version="1.8",default-features=false,features=["pure"]}
+snow={version="0.10.3",default-features=false,features=["std","use-blake2","use-chacha20poly1305","use-curve25519","use-getrandom"]}
+serde={version="1",features=["derive"]}
+postcard={version="1.2",default-features=false,features=["use-std"]}

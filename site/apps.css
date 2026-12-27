@@ -1,0 +1,28 @@
+.applications{padding-block:clamp(28px,4vw,56px) 88px}
+.applications h1{width:fit-content;font-size:clamp(36px,5vw,72px);line-height:1.12;letter-spacing:-.04em;margin-bottom:clamp(24px,3vw,40px)}
+/* The picture belongs to the whole card: it reaches its edges, and the words stand where it is calm. */
+.applications article{position:relative;isolation:isolate;display:flex;flex-direction:column;justify-content:center;min-height:clamp(440px,41vw,590px);margin-top:20px;padding:clamp(32px,4.4vw,72px);overflow:hidden;border:1px solid var(--line);border-radius:22px;background:#0b0b0c;transition:border-color .2s}
+.applications article:has(:target){border-color:#f2cb907a}
+.applications article>*{max-width:min(40%,440px)}
+.applications article h2{font-size:clamp(44px,4.6vw,68px);line-height:1.1;margin-bottom:20px;scroll-margin-top:34vh}
+.applications article p{margin:0 0 16px;font-size:clamp(16px,1.3vw,18px);line-height:1.65;color:#d4d0cb}
+.applications article p:has(img){position:absolute;inset:0;z-index:-1;max-width:none;margin:0}
+.applications img{display:block;width:100%;height:100%;object-fit:cover;object-position:100% 34%;mask-image:linear-gradient(to right,transparent 36%,black 64%)}
+.applications article strong{font-weight:500;color:var(--gold)}
+.applications article p:last-child:has(a){margin:12px 0 0;font-size:15px;word-spacing:6px;color:var(--line)}
+.applications article a{word-spacing:normal;color:var(--gold);white-space:nowrap;display:inline-block;padding-block:6px}
+.applications article a:hover{text-decoration:underline;text-underline-offset:4px}
+.applications .revision{display:inline-block;margin-top:32px;color:var(--mute);font:13px var(--mono)}
+/* What is still to come has an outline and no picture of its own yet. */
+.upcoming{margin-top:88px}.upcoming>h2{font-size:clamp(30px,3.2vw,46px);line-height:1.15;letter-spacing:-.035em}
+.upcoming article{min-height:clamp(320px,29vw,420px);border-style:dashed;border-color:#ffffff38;background:url(assets/astrolabe.svg) calc(100% - clamp(32px,7vw,112px)) 50%/clamp(230px,25vw,350px) no-repeat #050506}
+@media(max-width:1000px){.applications article>*{max-width:50%}.applications img{mask-image:linear-gradient(to right,transparent 44%,black 76%)}}
+@media(max-width:720px){
+  .applications article{justify-content:flex-start;min-height:0;padding:0 0 24px;border-radius:18px}
+  .applications article>*{max-width:none;margin-inline:20px!important}
+  .applications article p:has(img){position:relative;inset:auto;order:-1;height:clamp(250px,70vw,380px);margin:0 0 4px!important}
+  .applications img{object-position:88% 24%;mask-image:linear-gradient(black 66%,transparent)}
+  .applications article h2{font-size:44px;margin-bottom:14px}
+  .applications article p:last-child:has(a){word-spacing:0;font-size:14px}
+  .upcoming{margin-top:64px}.upcoming article{padding-top:236px;background-position:50% 28px;background-size:190px}
+}

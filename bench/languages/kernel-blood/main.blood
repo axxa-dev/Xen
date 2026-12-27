@@ -1,0 +1,231 @@
+/// The per-pixel and per-frame work of a software-rendered UI, with the algorithms of Xen's raster.
+namespace kernel
+
+const W: u64 = 980
+const H: u64 = 720
+const PAIR: u32 = 0x00ff_00ff
+const HALVES: u32 = 0x007f_007f
+
+@inline
+priv fn over_255(p: u32) -> u32 { ((p + 0x0001_0001 + ((p >> 8) & PAIR)) >> 8) & PAIR }
+
+@inline
+priv fn mix(d: u32, s: u32, a: u32) -> u32 {
+    let rest = 255 - a
+    let rb = over_255((s & PAIR) * a + (d & PAIR) * rest + HALVES)
+    let g = over_255(((s >> 8) & 255) * a + ((d >> 8) & 255) * rest + HALVES)
+    rb | (g << 8)
+}
+
+@inline
+priv fn blend(d: u32, s: u32, a: u32) -> u32 {
+    if a == 0 { d } else if a == 255 { s } else { mix(d, s, a) }
+}
+
+@inline
+priv fn rounded(v: f32) -> u32 {
+    let w = v.to_i32()
+    let t = if v - w.to_f32() >= 0.5 { w + 1 } else { w }
+    t.to_u32()
+}
+
+@derive(Copy, Eq)
+struct Item {
+    left: u32
+    top: u32
+    right: u32
+    bottom: u32
+    color: u32
+    radius: f32
+    offset: u32
+    stride: u32
+}
+
+@inline
+priv fn put(mut items: Vec<Item>, used: u64, one: Item) -> u64 {
+    if used < items.len() {
+        if items[used] != one {
+            items[used] = one
+            return 1
+        }
+        return 0
+    }
+    items.push(one)
+    1
+}
+
+priv fn compose(mut items: Vec<Item>, glyphs: u64, frame: u64) -> u64 {
+    let used: u64 = 0
+    let changed: u64 = 0
+    for i in 0..100u64 {
+        let x = (10 + 96 * (i % 10)).to_u32()
+        let y = (10 + 70 * (i / 10)).to_u32()
+        let color: u32 = if i == frame % 100 { 0x008844 } else { 0x343434 }
+        changed += put(mut items, used, Item { left: x, top: y, right: x + 90, bottom: y + 64, color, radius: 9.0, offset: 0, stride: 0 })
+        used += 1
+        for g in 0..10u64 {
+            let gx = x + 6 + g.to_u32() * 8
+            let gy = y + 24
+            changed += put(mut items, used, Item { left: gx, top: gy, right: gx + 8, bottom: gy + 11, color: 0xffffff, radius: 0.0, offset: ((i + g) % glyphs * 88).to_u32(), stride: 8 })
+            used += 1
+        }
+    }
+    changed
+}
+
+@inline
+priv fn glyph_row(mut row: [u32], mask: [u8], color: u32) {
+    for i in 0..row.len() { row[i] = blend(row[i], color, mask[i].to_u32()) }
+}
+
+@inline
+priv fn fill(mut row: [u32], color: u32) {
+    for i in 0..row.len() { row[i] = color }
+}
+
+priv fn paint(items: [Item], atlas: [u8], mut pixels: [u32]) {
+    fill(mut pixels, 0x121212)
+    for it in items {
+        let l = it.left.to_u64()
+        let r = it.right.to_u64()
+        if it.stride != 0 {
+            let src = it.offset.to_u64()
+            for y in it.top.to_u64()..it.bottom.to_u64() {
+                glyph_row(mut pixels[y * W + l..y * W + r], atlas[src..src + (r - l)], it.color)
+                src += it.stride.to_u64()
+            }
+        } else {
+            for y in it.top.to_u64()..it.bottom.to_u64() {
+                corner_row(mut pixels[y * W + l..y * W + r], it, y)
+            }
+        }
+    }
+}
+
+@inline
+priv fn corner_row(mut row: [u32], it: Item, y: u64) {
+    let rad = it.radius
+    let x0 = it.left.to_f32()
+    let x1 = it.right.to_f32()
+    let y0 = it.top.to_f32()
+    let y1 = it.bottom.to_f32()
+    let cy = y.to_f32() + 0.5
+    let dy = std.f32.max(y0 + rad - cy, cy - (y1 - rad))
+    if dy <= 0.0 {
+        fill(mut row, it.color)
+        return
+    }
+    let n = rad.to_u64()
+    let m = row.len()
+    fill(mut row[n..m - n], it.color)
+    for k in 0..2 * n {
+        let i = if k < n { k } else { m - 2 * n + k }
+        let x = (it.left.to_u64() + i).to_f32() + 0.5
+        let dx = std.f32.max(std.f32.max(x0 + rad - x, x - (x1 - rad)), 0.0)
+        let c = std.f32.min(std.f32.max(rad + 0.5 - (dx * dx + dy * dy).sqrt(), 0.0), 1.0)
+        row[i] = blend(row[i], it.color, rounded(c * 255.0))
+    }
+}
+
+priv fn shadow(mut pixels: [u32]) {
+    let t: f32 = 102.0
+    let b: f32 = 582.0
+    let rad: f32 = 54.0
+    for row in 60..630u64 {
+        let y = row.to_f32() + 0.5
+        let down = std.f32.max(t - y, y - b) + rad
+        shadow_row(mut pixels[row * W + 50..row * W + 930], down)
+    }
+}
+
+@inline
+priv fn shadow_row(mut line: [u32], down: f32) {
+    let l: f32 = 90.0
+    let r: f32 = 890.0
+    let rad: f32 = 54.0
+    let blur: f32 = 36.0
+    for i in 0..line.len() {
+        let x = (50 + i).to_u32().to_f32() + 0.5
+        let dx = std.f32.max(l - x, x - r) + rad
+        let corner = (dx * dx + down * down).sqrt()
+        let side = std.f32.max(dx, down)
+        let d = (if dx <= 0.0 || down <= 0.0 { side } else { corner }) - rad
+        let p = std.f32.min(std.f32.max(0.5 - d / (2.0 * blur), 0.0), 1.0)
+        let a = p * p * (3.0 - 2.0 * p)
+        line[i] = blend(line[i], 0x357df7, rounded(165.0 * a))
+    }
+}
+
+@inline
+priv fn weigh(window: [u32], kernel: [u32]) -> u32 {
+    let rb: u64 = 0
+    let g: u64 = 0
+    for k in 0..kernel.len() {
+        let p = window[k]
+        let w = kernel[k].to_u64()
+        rb += ((p & 0xff).to_u64() | (((p >> 16) & 0xff).to_u64() << 32)) * w
+        g += ((p >> 8) & 0xff).to_u64() * w
+    }
+    let lo = (((rb & 0xffff_ffff) + 32768) >> 16).to_u32()
+    let hi = (((rb >> 32) + 32768) >> 16).to_u32()
+    let mid = ((g + 32768) >> 16).to_u32()
+    lo | (mid << 8) | (hi << 16)
+}
+
+priv fn blur(src: [u32], mut out: [u32], kernel: [u32]) {
+    let n = kernel.len()
+    for y in 0..H {
+        for x in 0..W - n {
+            out[y * W + x] = weigh(src[y * W + x..y * W + x + n], kernel)
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn hash(pixels: [u32]) -> u64 {
+    let h: u64 = 0xcbf2_9ce4_8422_2325
+    for p in pixels { h = (h ^ p.to_u64()) * 0x100_0000_01b3 }
+    h
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let atlas: Vec<u8> = []
+    let s: u32 = 0x9e37_79b9
+    for _ in 0..11 * 88u64 {
+        s ^= s << 13
+        s ^= s >> 17
+        s ^= s << 5
+        let k = s % 10
+        atlas.push(if k < 5 { 0 } else if k < 8 { 255 } else { ((s >> 8) & 255).to_u8() })
+    }
+    let pixels: Vec<u32> = [0u32 for _ in 0..W * H]
+    let out: Vec<u32> = [0u32 for _ in 0..W * H]
+    let items: Vec<Item> = []
+    let kernel: Vec<u32> = []
+    for i in 0..25u32 {
+        let d = if i < 12 { i } else { 24 - i }
+        kernel.push(387 * (d + 1) + (if i == 12 { 131u32 } else { 0u32 }))
+    }
+    let t0: u64 = std.u64.MAX
+    let t1: u64 = std.u64.MAX
+    let t2: u64 = std.u64.MAX
+    let t3: u64 = std.u64.MAX
+    let sum: u64 = 0
+    for frame in 0..200u64 {
+        let a = std.perf.now_ns()
+        sum = sum.wrapping_add(compose(mut items, 11, frame))
+        let b = std.perf.now_ns()
+        paint(items, atlas, mut pixels)
+        let c = std.perf.now_ns()
+        shadow(mut pixels)
+        let d = std.perf.now_ns()
+        if frame % 10 == 0 { blur(pixels, mut out, kernel) }
+        let e = std.perf.now_ns()
+        t0 = std.num.min(t0, b - a)
+        t1 = std.num.min(t1, c - b)
+        t2 = std.num.min(t2, d - c)
+        if frame % 10 == 0 { t3 = std.num.min(t3, e - d) }
+        if frame % 50 == 0 { sum = sum.wrapping_mul(31).wrapping_add(hash(pixels)).wrapping_mul(31).wrapping_add(hash(out)) }
+    }
+    std.sys.Stdio.write_out("best ns: compose $t0 paint $t1 shadow $t2 blur $t3 sum $sum\n")?
+}

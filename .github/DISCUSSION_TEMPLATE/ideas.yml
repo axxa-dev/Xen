@@ -1,0 +1,35 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        XEN grows by primitives and mechanisms, not by variants for one application. A component is composed from the public API and belongs in `xen-kit` or in an extension crate; when something cannot be expressed that way, a primitive or a port is missing, and that is the idea worth describing here.
+
+        The reasons behind the current design are in [`docs/decisions/`](https://github.com/axxa-dev/Xen/tree/main/docs/decisions); what is already planned is in [`docs/roadmap/`](https://github.com/axxa-dev/Xen/tree/main/docs/roadmap).
+  - type: textarea
+    id: need
+    attributes:
+      label: What can you not express with XEN today?
+      description: The interface or behavior you wanted, and where the public API stopped you.
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: How do you work around it now?
+  - type: dropdown
+    id: layer
+    attributes:
+      label: Where would it live?
+      options:
+        - Scene primitive or event (xen-scene)
+        - Engine - host, input, text, backends (xen-ui)
+        - Standard component (xen-kit)
+        - Extension crate
+        - Documentation, examples or tooling
+        - Not sure
+  - type: textarea
+    id: sketch
+    attributes:
+      label: Sketch of the API or behavior
+      description: Optional. How it would read in `render` and `event`.
+      render: rust

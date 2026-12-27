@@ -1,0 +1,22 @@
+[workspace]
+[package]
+name="motion-lab"
+version="0.1.0"
+edition="2024"
+publish=false
+[lib]
+crate-type=["cdylib"]
+[dependencies]
+xen={package="xen-ui",path="../.."}
+xen-kit={path="../../kit"}
+[features]
+gl=[]
+vulkan=[]
+[profile.dev]
+debug=0
+[package.metadata.android]
+package="dev.motion.lab"
+build_targets=["aarch64-linux-android", "x86_64-linux-android"]
+[package.metadata.android.sdk]
+min_sdk_version=26
+target_sdk_version=35
