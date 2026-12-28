@@ -1,0 +1,14 @@
+{
+  "name": "xen-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test worker/*.test.js",
+    "reference": "node tools/reference.js"
+  },
+  "dependencies": {
+    "fflate": "0.8.4",
+    "markdown-it": "15.1.0",
+    "smol-toml": "1.9.1"
+  }
+}

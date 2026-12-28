@@ -1,0 +1,160 @@
+name: Platform checks
+# What the delivery gate cannot show on its own runner: real windows on each backend, the tests on
+# Windows and macOS, and the cost of a frame against the previous snapshot.
+# Started by hand. No result here is required for a publication; docs/development.md says what each one shows.
+on:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Revision to compare frame cost against. Empty uses the one backup/main-<sha7> a publication keeps.
+        required: false
+        type: string
+      tolerance:
+        description: Allowed growth of the instruction count, in percent.
+        required: false
+        default: '2'
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: platforms-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+defaults:
+  run:
+    shell: bash
+jobs:
+  windows:
+    name: Real windows (Linux, Wayland and X11)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: A headless compositor, a virtual X server and Mesa's software OpenGL ES and Vulkan drivers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends weston xvfb xauth libgl1-mesa-dri libegl1 libgles2 \
+            mesa-vulkan-drivers libvulkan1 libwayland-client0 libwayland-cursor0 libwayland-egl1 libxkbcommon0 \
+            libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1 libxrandr2
+      - run: cargo build --locked --release -p xen-kit --example gallery
+      # An explicit backend never falls back, so each pass is that backend or a failure.
+      # The runner has no GPU: OpenGL ES is llvmpipe and Vulkan is lavapipe, named explicitly so that Mesa
+      # does not try Zink, and a missing lavapipe driver file stops the job.
+      - name: The gallery drives itself in a Wayland window (software, Vulkan)
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/runtime"
+          mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+          VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+          test -n "$VK_DRIVER_FILES"
+          export VK_DRIVER_FILES
+          # OpenGL ES is not run here: llvmpipe on Mesa's Wayland platform offers window configurations only,
+          # and the backend needs one that also allows a pbuffer. sh tools/gate.sh --demo covers it on a GPU.
+          for backend in software vulkan; do
+            echo "== wayland $backend"
+            sh bench/demo.sh target/release/examples/gallery "$backend" --demo
+          done
+      - name: The gallery drives itself in an X11 window (software, OpenGL ES, Vulkan)
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+          test -n "$VK_DRIVER_FILES"
+          export VK_DRIVER_FILES
+          for backend in software gl vulkan; do
+            echo "== x11 $backend"
+            timeout -k 2 90 xvfb-run -a -s '-screen 0 1200x900x24' env -u WAYLAND_DISPLAY \
+              target/release/examples/gallery "$backend" --demo
+          done
+  tests:
+    name: Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      # Windowless tests only: they show that the engine builds and that input resolution, text and the
+      # software rasterizer behave the same here, not that a window opens on this system.
+      - run: cargo test --locked --workspace
+  cost:
+    name: Frame cost against the previous snapshot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+      - name: The baseline revision
+        id: baseline
+        env:
+          REQUESTED: ${{ inputs.baseline }}
+        run: |
+          ref=$REQUESTED
+          if [ -z "$ref" ]; then
+            # A publication keeps exactly one backup: the tip main had before this snapshot.
+            backups=$(git ls-remote --heads origin 'refs/heads/backup/main-*' | awk '{print $2}')
+            if [ "$(printf '%s\n' "$backups" | grep -c .)" -gt 1 ]; then
+              echo "No baseline: several backup/main-<sha7> branches exist; give the revision." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            ref=$backups
+          fi
+          if [ -z "$ref" ]; then
+            echo "No baseline: no backup/main-<sha7> branch and no revision given." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git fetch --no-tags --depth 1 origin "$ref"
+          git worktree add --detach "$RUNNER_TEMP/baseline" FETCH_HEAD
+          echo "revision=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Instructions executed by this revision
+        if: steps.baseline.outputs.revision
+        run: |
+          cargo build --locked --release --examples -p xen-ui
+          python3 tools/frame-cost.py count target/release/examples > "$RUNNER_TEMP/change.tsv"
+      # Both revisions are built and counted on this one runner, each with the compiler it declares.
+      - name: Instructions executed by the baseline
+        if: steps.baseline.outputs.revision
+        working-directory: ${{ runner.temp }}/baseline
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/baseline-target
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          cargo build --locked --release --examples -p xen-ui
+          python3 "$GITHUB_WORKSPACE/tools/frame-cost.py" count "$CARGO_TARGET_DIR/release/examples" > "$RUNNER_TEMP/baseline.tsv"
+      - name: Compare
+        if: steps.baseline.outputs.revision
+        env:
+          TOLERANCE: ${{ inputs.tolerance }}
+          BASELINE: ${{ steps.baseline.outputs.revision }}
+        run: |
+          {
+            echo "### Frame cost against \`${BASELINE:0:9}\`"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          python3 tools/frame-cost.py compare "$RUNNER_TEMP/baseline.tsv" "$RUNNER_TEMP/change.tsv" \
+            --tolerance "$TOLERANCE" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question
+    url: https://github.com/axxa-dev/Xen/discussions/new?category=q-a
+    about: Ask how to do something with XEN. The agent guide, the wiki and docs/semantics.md answer most first questions.
+  - name: Idea to discuss first
+    url: https://github.com/axxa-dev/Xen/discussions/new?category=ideas
+    about: A direction, a missing primitive or a design you want opinions on before it becomes a request.
+  - name: Security vulnerability
+    url: https://github.com/axxa-dev/Xen/security/policy
+    about: Do not open a public issue. Read the security policy and report privately.

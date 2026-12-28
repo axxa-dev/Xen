@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="-280 -280 560 560" fill="none">
+ <defs>
+  <linearGradient id="g" x1=".04" x2="1" y1=".08" y2=".95"><stop stop-color="#6c4420"/><stop offset=".13" stop-color="#f1cd8d"/><stop offset=".21" stop-color="#fff5c3"/><stop offset=".36" stop-color="#96632d"/><stop offset=".56" stop-color="#ffde97"/><stop offset=".7" stop-color="#654022"/><stop offset=".92" stop-color="#deb777"/><stop offset="1" stop-color="#654022"/></linearGradient>
+  <radialGradient id="b" fx=".27" fy=".19"><stop stop-color="#fffde6"/><stop offset=".25" stop-color="#f5cb83"/><stop offset=".72" stop-color="#946031"/><stop offset=".97" stop-color="#432b19"/><stop offset="1" stop-color="#fbe2a5"/></radialGradient>
+  <radialGradient id="light"><stop stop-color="#fffcd3"/><stop offset=".12" stop-color="#fdb650" stop-opacity=".8"/><stop offset=".36" stop-color="#fbaf4c" stop-opacity=".24"/><stop offset="1" stop-color="#fdb650" stop-opacity="0"/></radialGradient>
+  <g id="axis" stroke="url(#g)"><ellipse rx="202" ry="67" stroke-width="6"/><ellipse rx="202" ry="71"/><ellipse rx="202" ry="58" stroke-dasharray="1 6" stroke-width="8"/><ellipse rx="202" ry="50" stroke-opacity=".6"/><circle cx="-202" r="8" fill="url(#b)"/><circle cx="202" r="8" fill="url(#b)"/></g>
+  <g id="tick"><path d="M0 -258V-196M-4 -224L0 -246 4 -224 0 -208Z" stroke="#edc587"/><circle cy="-249" r="3" fill="url(#b)"/></g>
+  <g id="quarter"><use xlink:href="#tick"/><use xlink:href="#tick" transform="rotate(30)"/><use xlink:href="#tick" transform="rotate(60)"/></g>
+  <g id="star"><path d="M0 -121Q5 -10 19 -19Q10 -5 121 0Q10 5 19 19Q5 10 0 121Q-5 10 -19 19Q-10 5 -121 0Q-10 -5 -19 -19Q-5 -10 0 -121" fill="url(#g)"/></g>
+ </defs>
+ <g stroke="url(#g)">
+  <circle r="244" stroke-width=".6"/><circle r="227" stroke-width=".8"/><circle r="217" stroke-dasharray="1 2.79" stroke-width="12"/>
+  <circle r="216" stroke-dasharray="2 16.85" stroke-width="22"/><circle r="206" stroke-width="4"/><circle r="199"/><circle r="171" stroke-dasharray="1 8"/>
+  <circle r="154" stroke-width=".5"/><circle r="117" stroke-width="2"/><circle r="113" stroke-width=".6"/><circle r="95" stroke-dasharray="1 4" stroke-width="9"/>
+  <path d="M-188 0 0 -188 188 0 0 188Z M-133 -133H133V133H-133Z" stroke-width=".7"/><circle r="44"/>
+ </g>
+ <use xlink:href="#quarter"/><use xlink:href="#quarter" transform="rotate(90)"/><use xlink:href="#quarter" transform="rotate(180)"/><use xlink:href="#quarter" transform="rotate(270)"/>
+ <use xlink:href="#axis" transform="rotate(-35)"/><use xlink:href="#axis" transform="rotate(25)"/><use xlink:href="#axis" transform="rotate(85)"/>
+ <g fill="url(#b)"><circle r="19" cx="100" cy="-169"/><circle r="10" cx="192" cy="59"/><circle r="13" cx="-158" cy="119"/><circle r="6" cx="-80" cy="-78"/></g>
+ <use xlink:href="#star" transform="rotate(45) scale(.63)"/><use xlink:href="#star"/><circle r="105" fill="url(#light)"/><circle r="12" fill="#ffecb3"/>
+</svg>

@@ -1,0 +1,25 @@
+[package]
+name="xen-kit"
+version.workspace=true
+edition="2024"
+description="Standard components for the XEN UI engine: button, switch, slider, tabs, text field, list, dialog, with an explicit theme"
+license.workspace=true
+rust-version.workspace=true
+repository.workspace=true
+homepage.workspace=true
+readme="README.md"
+keywords=["gui","ui","widgets","components"]
+categories=["gui"]
+[lib]
+name="xen_kit"
+[features]
+default=["bundled-font","gl","vulkan","metal"]
+bundled-font=["xen/bundled-font"]
+# The graphics renderers of the engine (D-0067).
+gl=["xen/gl"]
+vulkan=["xen/vulkan"]
+metal=["xen/metal"]
+[dependencies]
+xen={package="xen-ui",path="..",version="=0.1.0-dev.10",default-features=false}
+[dev-dependencies]
+ttf-noto-sans.workspace=true

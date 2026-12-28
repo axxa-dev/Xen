@@ -1,0 +1,57 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Show an application, a component, an extension or an experiment built with XEN. Screenshots and short clips can be dropped into any text field below.
+
+        Applications can also be listed on [the Apps page](https://xen.axxa.dev/apps): a profile is one Markdown file in [`docs/apps/`](https://github.com/axxa-dev/Xen/tree/main/docs/apps).
+  - type: input
+    id: name
+    attributes:
+      label: Name
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What is it?
+      description: What it does and who it is for, in a few sentences. Add a picture if you can.
+    validations:
+      required: true
+  - type: input
+    id: link
+    attributes:
+      label: Link
+      description: Repository, site or video, if it is public.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - Application
+        - Component or kit addition
+        - Extension crate
+        - Experiment or demo
+    validations:
+      required: true
+  - type: dropdown
+    id: platforms
+    attributes:
+      label: Runs on
+      multiple: true
+      options:
+        - Linux
+        - Android
+        - Windows
+        - macOS
+  - type: textarea
+    id: notes
+    attributes:
+      label: What worked well, and what was hard?
+      description: Optional, and the part other people learn the most from.
+  - type: checkboxes
+    id: listing
+    attributes:
+      label: Apps page
+      options:
+        - label: The maintainers may list this project on the Apps page of the XEN site.
