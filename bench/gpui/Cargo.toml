@@ -1,0 +1,9 @@
+[workspace]
+[package]
+name="pulse-gpui"
+version="0.1.0"
+edition="2024"
+publish=false
+[dependencies]
+gpui={package="gpui-pre",version="=0.3.16"}
+gpui_platform={package="gpui-pre-platform",version="=0.3.16",features=["wayland"]}

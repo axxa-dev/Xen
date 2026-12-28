@@ -1,0 +1,21 @@
+[package]
+name = "xen-android-ime"
+version.workspace = true
+edition = "2024"
+description = "Android text-input bridge used by the XEN UI engine; not an application API"
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["android", "ime", "gui"]
+categories = ["gui", "os::android-apis"]
+
+[package.metadata.docs.rs]
+default-target="aarch64-linux-android"
+targets=["aarch64-linux-android"]
+
+[dependencies]
+jni = "0.22.5"
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity.workspace=true

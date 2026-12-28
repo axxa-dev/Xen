@@ -1,0 +1,89 @@
+name: Bug report
+description: Report a reproducible defect in the engine, the kit or an extension crate.
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not post security vulnerabilities here; read [the security policy](https://github.com/axxa-dev/Xen/security/policy) for private reporting. A question about how to do something belongs in [Discussions](https://github.com/axxa-dev/Xen/discussions/new?category=q-a).
+
+        Use synthetic data. Remove private paths, device identifiers and any text typed by your users.
+  - type: input
+    id: version
+    attributes:
+      label: XEN version or commit
+      description: The exact development release or the commit of the checkout. The API can change between any two development releases.
+      placeholder: 0.1.0-dev.1
+    validations:
+      required: true
+  - type: dropdown
+    id: crate
+    attributes:
+      label: Where does it show?
+      options:
+        - Scene, layout or events (xen-scene)
+        - Engine - window, input, text, rendering (xen-ui)
+        - Standard components (xen-kit)
+        - An extension crate
+        - Documentation, examples or tooling
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      multiple: true
+      options:
+        - Linux, Wayland
+        - Linux, X11
+        - Android
+        - Windows
+        - macOS
+    validations:
+      required: true
+  - type: dropdown
+    id: renderer
+    attributes:
+      label: Renderer
+      description: The backends on which you saw it. If XEN chose the backend, name the one it chose.
+      multiple: true
+      options:
+        - Software
+        - OpenGL ES
+        - Vulkan
+        - Not relevant
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Compositor or window manager, GPU and driver, display scale, device model for Android. Whatever applies.
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: What to run and what to do in the window. A gallery piece that shows the defect is the shortest report.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Minimal example
+      description: The smallest `Render` implementation that shows it, if the gallery does not.
+      render: rust
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Actual result
+      description: The error or panic message, or a screenshot. Say whether it happens every time.
+    validations:
+      required: true

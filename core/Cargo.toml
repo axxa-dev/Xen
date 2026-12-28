@@ -1,0 +1,12 @@
+[package]
+name="xen-scene"
+version.workspace=true
+edition="2024"
+description="Scene, layout, event and key vocabulary of the XEN UI engine; no window, GPU or file knowledge"
+license.workspace=true
+rust-version.workspace=true
+repository.workspace=true
+homepage.workspace=true
+readme="README.md"
+keywords=["gui","ui","scene","layout"]
+categories=["gui","rendering::data-formats"]

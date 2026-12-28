@@ -1,0 +1,22 @@
+[package]
+name = "xen-device-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# An external application, not an engine workspace member.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+xen = { package = "xen-ui", path = "../../.." }
+xen-kit = { path = "../../../kit" }
+xen-terminal = { path = "../../../extensions/terminal" }
+log = "0.4"
+serde_json = "1"
+ttf-noto-sans = "0.1.2"
+
+[profile.dev]
+debug = 0
