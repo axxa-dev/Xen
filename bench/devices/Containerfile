@@ -1,0 +1,22 @@
+# The guest of run.py: a Linux with two desktops, whose kernel takes devices that a program makes.
+FROM registry.fedoraproject.org/fedora:45
+RUN dnf -y install --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
+      systemd systemd-udev systemd-pam kernel-core kernel-modules-core kernel-modules dracut e2fsprogs \
+      gnome-shell mutter xorg-x11-server-Xwayland labwc \
+      dbus-daemon mesa-dri-drivers mesa-libgbm mesa-libEGL mesa-libGLES \
+      python3 python3-evdev dejavu-sans-fonts procps-ng util-linux passwd \
+      gtk3 gtk4 libxkbcommon-x11 fontconfig \
+    && dnf clean all
+RUN useradd -m -G video,input,render person && passwd -d person && passwd -d root
+RUN set -e; v=$(ls /usr/lib/modules | head -1); \
+    dracut --no-hostonly --kver "$v" --add-drivers "virtio_blk virtio_pci virtio_gpu ext4 9p 9pnet_virtio uinput evdev" \
+      --omit "plymouth network nfs lvm mdraid crypt" -f /boot/devices-initramfs.img; \
+    cp /usr/lib/modules/$v/vmlinuz /boot/devices-vmlinuz
+RUN printf '%s\n' '[Unit]' 'After=systemd-user-sessions.service dbus.service systemd-logind.service' \
+      '[Service]' 'Type=oneshot' 'TimeoutStartSec=infinity' \
+      'ExecStart=/bin/sh -c "modprobe 9pnet_virtio; mount -t 9p -o trans=virtio,version=9p2000.L,msize=262144 share /mnt && exec /bin/bash /mnt/guest.sh"' \
+      '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/devices.service \
+    && systemctl enable devices.service && systemctl mask getty@tty1.service systemd-homed.service systemd-firstboot.service \
+    && echo devices > /etc/hostname && : > /etc/fstab && mkdir -p /home/person/.config/labwc \
+    && printf '<labwc_config><theme><titlebar><height>1</height></titlebar></theme></labwc_config>\n' > /home/person/.config/labwc/rc.xml \
+    && chown -R person: /home/person

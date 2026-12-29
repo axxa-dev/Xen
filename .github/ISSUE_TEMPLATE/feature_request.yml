@@ -1,0 +1,43 @@
+name: Feature request
+description: Ask for a primitive, a port, a component or a tool that XEN does not have.
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        XEN grows by primitives and mechanisms, not by variants for one application. A policy (a duration, a threshold, a size, a color) is a mechanism with a default the application replaces. A component is composed from the public API and lives in `xen-kit` or in an extension crate.
+
+        An open-ended direction is better started in [Discussions](https://github.com/axxa-dev/Xen/discussions/new?category=ideas). What is already planned is in [`docs/roadmap/`](https://github.com/axxa-dev/Xen/tree/main/docs/roadmap).
+  - type: textarea
+    id: need
+    attributes:
+      label: What can you not express with XEN today?
+      description: The interface or behavior you wanted, and where the public API stopped you. Describe the result on screen, not only the function you expected to find.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What should XEN provide?
+      description: How it would read in `render` and `event`, what the default is and how an application changes it.
+    validations:
+      required: true
+  - type: dropdown
+    id: layer
+    attributes:
+      label: Where would it live?
+      options:
+        - Scene primitive or event (xen-scene)
+        - Engine - host, input, text, backends (xen-ui)
+        - Standard component (xen-kit)
+        - Extension crate
+        - Documentation, examples or tooling
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and workarounds
+      description: What you do now, and what other toolkits do that you would or would not want here.

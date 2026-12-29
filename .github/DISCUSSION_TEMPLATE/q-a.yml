@@ -1,0 +1,49 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ask how to do something with XEN. The [agent guide](https://github.com/axxa-dev/Xen/blob/main/skills/xen/SKILL.md), the [wiki](https://github.com/axxa-dev/Xen/wiki) and [`docs/semantics.md`](https://github.com/axxa-dev/Xen/blob/main/docs/semantics.md) answer most first questions.
+
+        Something that looks like a defect belongs in an [issue](https://github.com/axxa-dev/Xen/issues/new/choose). Do not post secrets, private paths or text typed by your users.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      description: The behavior you want on screen, not the API you expected to find.
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you tried?
+      description: The smallest `Render` implementation, or the part of `render` and `event` that matters. Synthetic data only.
+      render: rust
+  - type: input
+    id: version
+    attributes:
+      label: XEN version or commit
+      placeholder: 0.1.0-dev.1
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      multiple: true
+      options:
+        - Linux, Wayland
+        - Linux, X11
+        - Android
+        - Windows
+        - macOS
+        - Not relevant
+  - type: dropdown
+    id: renderer
+    attributes:
+      label: Renderer
+      options:
+        - Auto
+        - Software
+        - OpenGL ES
+        - Vulkan
+        - Not relevant
